@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Clock3, Mail, Pause, Play, Plus, RotateCcw, Trash2, Zap } from 'lucide-react';
-import type { Audience, Flow, FlowStep, Issue } from '../shared/model';
+import type { Flow, FlowStep, Issue } from '../shared/model';
+import { useStudioData } from './studio-data';
 import { api, dateLabel, getIssue, localPath, request } from './api';
 import { flowPath, issuePath, usePageTitle } from './publication';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, Modal, PageHeading, Pending, Stats, navigate, useAction, useData } from './ui';
@@ -12,10 +13,10 @@ const pathFor = (id: string) => '/api/flows/' + localPath(id);
 
 export function Automations() {
   const flows = useData(() => api<StudioFlow[]>('/api/flows'));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const [starting, setStarting] = useState(false);
   return <>
-    <PageHeading eyebrow="Reader journeys" title="Automations" description="Welcome newly confirmed readers with a sequence tied to one audience." actions={<AddButton onClick={() => setStarting(true)}>New flow</AddButton>} />
+    <PageHeading title="Automations" actions={<AddButton onClick={() => setStarting(true)}>New flow</AddButton>} />
     {flows.error && <LoadError error={flows.error} retry={flows.refresh} />}
     {flows.loading && !flows.data && <Pending label="Loading automations…" />}
     {flows.data?.length ? <div className="table-wrap"><table>
@@ -27,7 +28,7 @@ export function Automations() {
 }
 
 function NewFlow({ onClose }: { onClose: () => void }) {
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const action = useAction();
   const [name, setName] = useState('');
   const [audience, setAudience] = useState('');
@@ -59,7 +60,7 @@ export function FlowEditor({ id }: { id: string }) {
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
   const activity = useData(() => api<FlowEvent[]>(address + '/activity'), id);
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const action = useAction();
   const [flow, setFlow] = useState<StudioFlow>();
   const [name, setName] = useState('');
@@ -103,7 +104,7 @@ export function FlowEditor({ id }: { id: string }) {
 
   return <>
     <Link className="text-link back-link" href="/studio/automations"><ArrowLeft size={16} aria-hidden="true" />Back to automations</Link>
-    <PageHeading eyebrow="Welcome flow" title={flow.name} actions={<div className="row-actions"><Chip state={flow.status} /><Button onClick={refresh}>Refresh flow</Button>
+    <PageHeading title={flow.name} actions={<div className="row-actions"><Chip state={flow.status} /><Button onClick={refresh}>Refresh flow</Button>
       {flow.status === 'live' && <Button onClick={() => void action.run(() => patch({ status: 'paused' }), 'Flow paused.')} disabled={action.busy}><Pause size={16} aria-hidden="true" />Pause</Button>}
       {['paused', 'draft'].includes(flow.status) && <Button variant="primary" onClick={() => void action.run(() => patch({ status: 'live' }), 'Flow is live.')} disabled={action.busy}><Play size={16} aria-hidden="true" />{flow.status === 'paused' ? 'Resume' : 'Activate flow'}</Button>}
       {frozen ? <Button onClick={() => void action.run(() => patch({ status: 'draft' }), 'Flow restored as a draft.')} disabled={action.busy}><RotateCcw size={16} aria-hidden="true" />Restore to draft</Button> :

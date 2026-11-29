@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Eye, Monitor, Redo2, Send, Smartphone, Sparkles, Undo2 } from 'lucide-react';
-import type { Issue, Template, Audience } from '../shared/model';
-import { api, authored, getIssue, getSettings, reconcile, request } from './api';
+import type { Issue, Template } from '../shared/model';
+import { api, authored, getIssue, reconcile, request } from './api';
+import { useStudioData } from './studio-data';
 import { useDraft } from './draft';
 import { Assistant } from './editor-assistant';
 import { Blocks } from './editor-blocks';
 import { Design } from './editor-design';
 import { SendDialog } from './delivery';
-import { flowPath, issuePath, usePageTitle } from './publication';
-import { Button, Chip, Feedback, Field, IconButton, Link, LoadError, Modal, Pending, navigate, useAction, useData, useRoute } from './ui';
+import { CampaignStatus, flowPath, issuePath, usePageTitle } from './publication';
+import { Button, Feedback, Field, IconButton, Link, LoadError, Modal, Pending, navigate, useAction, useData, useRoute } from './ui';
 import './editor.css';
 
 export function Editor({ id }: { id: string }) {
@@ -31,9 +32,12 @@ function IssueEditor({ seed }: { seed: Issue }) {
   const route = issuePath(issue.id);
   const location = useRoute();
   const deliveryOpen = new URL(location, window.location.origin).searchParams.get('view') === 'delivery';
-  const canOpenDelivery = issue.flowId ? !readOnly : !hasReport;
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
-  const settings = useData(getSettings);
+  const canOpenDelivery = !readOnly;
+  const audiences = useStudioData('audiences');
+  const settings = useStudioData('settings');
+  const showAssistant = !!settings.data && (settings.data.mailMode !== 'resend' ||
+    (settings.data.assistantProvider === 'openai' && settings.data.assistantEnabled !== false));
+  const activeScreen = screen === 'assistant' && !showAssistant ? 'edit' : screen;
   const audienceId = issue.audienceId || settings.data?.defaultAudienceId || '';
   const audience = audiences.data?.find(list => list.id === audienceId);
   const back = issue.flowId ? flowPath(issue.flowId) : '/studio/mail';
@@ -63,18 +67,18 @@ function IssueEditor({ seed }: { seed: Issue }) {
       void draft.flush().then(() => navigate(back)).catch(() => undefined);
     }}><ArrowLeft size={16} aria-hidden="true" />{issue.flowId ? 'Back to flow' : 'All campaigns'}</Link>
     <div className="editor-heading">
-      <div><div className="editor-meta"><Chip state={issue.status} /><span className="save-state" role="status">{draft.saveState === 'saved' && <Check size={14} aria-hidden="true" />}{({ saved: 'Saved', unsaved: 'Unsaved changes', saving: 'Saving…', error: 'Save failed' })[draft.saveState]}</span></div>
+      <div><div className="editor-meta"><CampaignStatus issue={issue} /><span className="save-state" role="status">{draft.saveState === 'saved' && <Check size={14} aria-hidden="true" />}{({ saved: 'Saved', unsaved: 'Unsaved changes', saving: 'Saving…', error: 'Save failed' })[draft.saveState]}</span></div>
         <h1>{issue.subject || 'Untitled issue'}</h1>
       </div>
       <div className="heading-actions">
         <Button onClick={() => setDialog('preview')}><Eye size={17} aria-hidden="true" />Preview</Button>
-        {canOpenDelivery && <Button variant="primary" onClick={() => setDialog('send')}><Send size={16} aria-hidden="true" />{issue.flowId ? 'Send test' : issue.status === 'scheduled' ? 'Manage send' : 'Review & send'}</Button>}
+        {canOpenDelivery && <Button variant={hasReport ? 'secondary' : 'primary'} onClick={() => setDialog('send')}><Send size={16} aria-hidden="true" />{issue.flowId || hasReport ? 'Send test' : issue.status === 'scheduled' ? 'Manage send' : 'Review & send'}</Button>}
         {hasReport && !issue.flowId && <Link className="button button--primary" href={route + '/report'}>Delivery results <ArrowRight size={16} aria-hidden="true" /></Link>}
       </div>
     </div>
     <div className="toolbar editor-toolbar">
       <nav className="tabs" aria-label="Issue workspace">
-        {(['edit', 'design', 'assistant'] as const).map((section) => <button type="button" key={section} aria-pressed={screen === section} onClick={() => { setScreen(section); if (section === 'assistant') setBlockId(undefined); }}>{section === 'assistant' && <Sparkles size={15} aria-hidden="true" />}{section === 'edit' ? 'Compose' : section.charAt(0).toUpperCase() + section.slice(1)}</button>)}
+        {(['edit', 'design', 'assistant'] as const).filter(section => section !== 'assistant' || showAssistant).map((section) => <button type="button" key={section} aria-pressed={activeScreen === section} onClick={() => { setScreen(section); if (section === 'assistant') setBlockId(undefined); }}>{section === 'assistant' && <Sparkles size={15} aria-hidden="true" />}{section === 'edit' ? 'Compose' : section.charAt(0).toUpperCase() + section.slice(1)}</button>)}
       </nav>
       {!readOnly && <div className="row-actions">
         <IconButton label="Undo" disabled={!draft.historyCount.undo} onClick={() => draft.restore('undo')}><Undo2 size={17} /></IconButton>
@@ -85,10 +89,10 @@ function IssueEditor({ seed }: { seed: Issue }) {
     </div>
     <Feedback error={draft.saveError} note={draft.conflict || note} />
     {issue.deliveryDetail && <Feedback note={issue.deliveryDetail} />}
-    {screen !== 'assistant' && <Blocks issue={issue} settings={settings.data} readOnly={readOnly} mobile={device === 'mobile'}
+    {activeScreen !== 'assistant' && <Blocks issue={issue} settings={settings.data} readOnly={readOnly} mobile={device === 'mobile'}
       onChange={(change, key) => draft.change(current => ({ ...current, content: change(current.content) }), key)}
-      onAssist={id => { setBlockId(id); setScreen('assistant'); }}
-      aside={screen === 'design' ? <Design issue={issue} readOnly={readOnly} device={device} onDevice={setDevice} onChange={(patch, key) => draft.change(current => ({ ...current, ...patch }), key)} /> :
+      onAssist={showAssistant ? id => { setBlockId(id); setScreen('assistant'); } : undefined}
+      aside={activeScreen === 'design' ? <Design issue={issue} readOnly={readOnly} device={device} onDevice={setDevice} onChange={(patch, key) => draft.change(current => ({ ...current, ...patch }), key)} /> :
       <aside className="editor-aside" aria-label="Inbox details">
         <section className="panel stack audience-card">
           <h2>Recipients</h2>
@@ -112,7 +116,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
         <details className="panel tokens"><summary>Personalization fields</summary><p>Use a reader’s name with a fallback, for example <code>{'{{ first_name | friend }}'}</code>.</p><ul>{['first_name', 'last_name', 'email'].map((key) => <li key={key}><code>{'{{ ' + key + ' }}'}</code></li>)}</ul></details>
       </aside>} />}
 
-    {screen === 'assistant' && <Assistant issue={issue} blockId={blockId} readOnly={readOnly} onClearTarget={() => setBlockId(undefined)} onApply={(starting, proposal) => {
+    {activeScreen === 'assistant' && settings.data && <Assistant issue={issue} settings={settings.data} prepareIssue={draft.flush} blockId={blockId} readOnly={readOnly} onClearTarget={() => setBlockId(undefined)} onApply={(starting, proposal) => {
       draft.change((current) => ({ ...current, ...authored(reconcile(starting, proposal, current)) }));
       setNote('Assistant changes applied.');
     }} onUndo={() => draft.restore('undo')} undoable={draft.historyCount.undo > 0} />}

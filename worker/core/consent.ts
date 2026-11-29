@@ -1,8 +1,9 @@
 import { liveMail } from '../provider/resend';
 import { dispatchNotice } from '../provider/confirmations';
+import { webhookSigningSecret } from '../provider/tracking';
 import type { Audience, Member, MemberState } from '../../shared/model';
 import { escapeHtml, safeUrl } from './render';
-import { audienceExists, firstAudience, getNow, getSettings, senderReadiness } from './store';
+import { audienceExists, firstAudience, getNow, getSettings, readNow, senderReadiness } from './store';
 import { CoreError, field, normalizeEmail, nowOffset, validEmail } from './values';
 
 export interface MemberRow {
@@ -35,7 +36,7 @@ interface AudienceRow {
 
 export const eligiblePending = (alias: string) => `${alias}.status = 'pending'
   AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.email = ${alias}.email)
-  AND (${alias}.source = 'signup-pending' OR NOT EXISTS
+  AND ((${alias}.source='signup-pending' AND ${alias}.imported_pending=0) OR NOT EXISTS
     (SELECT 1 FROM list_optouts o WHERE o.audience_id = ${alias}.audience_id AND o.email = ${alias}.email))`;
 
 function asMember(row: MemberRow) {
@@ -54,17 +55,19 @@ function asAudience(row: AudienceRow) {
     firstDue: row.first_due, reminderDue: row.reminder_due } satisfies Audience & Record<string, unknown>;
 }
 
-function operatorDue() {
-  return `m.confirmation_count < 3 AND (m.last_confirmation_at IS NULL OR m.last_confirmation_at <= ?)`;
-}
+const noOutstandingNotice = `NOT EXISTS (SELECT 1 FROM mailbox b
+  WHERE b.kind='confirmation' AND b.notice_member=m.id AND b.notice_token=m.confirmation_token
+    AND b.result IN ('queued','pending-response'))`;
+const operatorDue = `m.confirmation_count < 3 AND (m.last_confirmation_at IS NULL OR m.last_confirmation_at <= ?)
+  AND ${noOutstandingNotice}`;
 
 export async function listAudiences(db: D1Database) {
-  const yesterday = nowOffset(await getNow(db), -86400000);
+  const yesterday = nowOffset(await readNow(db), -86400000);
   const { results } = await db.prepare(`SELECT a.id, a.name, count(m.id) AS total,
     count(CASE WHEN m.status = 'subscribed' THEN 1 END) AS subscribed,
     count(CASE WHEN m.status = 'pending' THEN 1 END) AS pending,
-    count(CASE WHEN ${eligiblePending('m')} AND m.confirmation_count = 0 THEN 1 END) AS first_due,
-    count(CASE WHEN ${eligiblePending('m')} AND m.confirmation_count > 0 AND ${operatorDue()} THEN 1 END) AS reminder_due
+    count(CASE WHEN ${eligiblePending('m')} AND m.confirmation_count = 0 AND ${noOutstandingNotice} THEN 1 END) AS first_due,
+    count(CASE WHEN ${eligiblePending('m')} AND m.confirmation_count > 0 AND ${operatorDue} THEN 1 END) AS reminder_due
     FROM audiences a LEFT JOIN members m ON m.audience_id = a.id GROUP BY a.id ORDER BY a.rowid`).bind(yesterday).all<AudienceRow>();
   return results.map(asAudience);
 }
@@ -101,9 +104,9 @@ export async function listMembers(db: D1Database, audience: string, query: Recor
   const page = numeric(query.page, 1, 1, 10000);
   const offset = numeric(query.offset, (page - 1) * limit, 0, 5000000);
   const where = filters.join(' AND ');
-  const yesterday = nowOffset(await getNow(db), -86400000);
+  const yesterday = nowOffset(await readNow(db), -86400000);
   const [rows, count] = await db.batch<MemberRow>([
-    db.prepare(`SELECT m.*, CASE WHEN ${eligiblePending('m')} AND ${operatorDue()}
+    db.prepare(`SELECT m.*, CASE WHEN ${eligiblePending('m')} AND ${operatorDue}
       THEN CASE WHEN m.confirmation_count = 0 THEN 'first' ELSE 'reminder' END END AS confirmation_due
       FROM members m WHERE ${where} ORDER BY m.email, m.id LIMIT ? OFFSET ?`).bind(yesterday, ...bind, limit, offset),
     db.prepare(`SELECT count(*) AS total FROM members m WHERE ${where}`).bind(...bind),
@@ -176,53 +179,86 @@ async function confirmationFault(db: D1Database, email: string, sender: string) 
   return '';
 }
 
-async function sendConfirmation(db: D1Database, member: Pick<MemberRow,'id'|'email'>, origin: string, operator: boolean, now: string, settings: Awaited<ReturnType<typeof getSettings>>) {
+type PendingMember = { id: string; email: string; unsubscribe_token: string; confirmation_token: string | null; confirmation_expires_at: string | null };
+const pendingFields = 'id,email,unsubscribe_token,confirmation_token,confirmation_expires_at';
+
+async function sendConfirmations(db: D1Database, members: PendingMember[], origin: string, operator: boolean, now: string) {
+  const totals = { sent: 0, failed: 0, queued: 0, due: members.length };
+  if (!members.length) return totals;
+  const settings = await getSettings(db);
   const readiness = senderReadiness(settings);
-  const error = readiness.status !== 'ready' ? readiness.detail : liveMail() ? '' : await confirmationFault(db, member.email, readiness.sender.email);
-  if (error || readiness.status !== 'ready') {
-    await db.prepare(`UPDATE members AS m SET confirmation_error = ? WHERE id = ? AND ${eligiblePending('m')}`).bind(error, member.id).run();
-    return false;
-  }
-  const value = token();
-  const id = crypto.randomUUID();
-  const action = new URL(`/confirm/${value}`, origin).toString();
-  const key = `confirmation:${member.id}:${value}`;
-  const title = `Confirm your email for ${settings.publication.replace(/[\r\n]+/g, ' ')}`;
-  const html = `<p>Confirm that you want to receive ${escapeHtml(settings.publication)}.</p><p><a href="${escapeHtml(action)}">Confirm subscription</a></p><p>This link expires in seven days.</p>`;
-  const optout = await db.prepare('SELECT unsubscribe_token FROM members WHERE id=?').bind(member.id).first<string>('unsubscribe_token');
-  if (!optout) return false;
   const live = Boolean(liveMail());
-  const headers = JSON.stringify({ 'List-Unsubscribe': '<' + new URL('/unsubscribe/' + encodeURIComponent(optout),origin).href + '>',
-    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click', From: `${readiness.sender.name} <${readiness.sender.email}>`, To: member.email, Subject: title });
-  const limit = operator ? operatorDue() : '(m.last_confirmation_at IS NULL OR m.last_confirmation_at <= ?)';
+  const setupError = live && !await webhookSigningSecret(db) ? 'Configure the Resend webhook under Settings before sending confirmations.' : null;
+  if (readiness.status !== 'ready' || setupError) {
+    await db.prepare(`UPDATE members AS m SET confirmation_error=? WHERE id IN (SELECT value FROM json_each(?))
+      AND ${eligiblePending('m')}`).bind(setupError || readiness.detail, JSON.stringify(members.map(m => m.id))).run();
+    return { ...totals, failed: members.length };
+  }
+  const { sender } = readiness;
+  const title = `Confirm your email for ${settings.publication.replace(/[\r\n]+/g, ' ')}`;
+  const notices = [];
+  for (const member of members) {
+    const error = live ? '' : await confirmationFault(db, member.email, sender.email);
+    if (error) {
+      await db.prepare(`UPDATE members AS m SET confirmation_error=? WHERE id=? AND ${eligiblePending('m')}`).bind(error, member.id).run();
+      continue;
+    }
+    const value = member.confirmation_token && member.confirmation_expires_at && member.confirmation_expires_at > now
+      ? member.confirmation_token : token();
+    const id = crypto.randomUUID();
+    const action = new URL('/confirm/' + value, origin).toString();
+    const html = `<p>Confirm that you want to receive ${escapeHtml(settings.publication)}.</p><p><a href="${escapeHtml(action)}">Confirm subscription</a></p><p>This link expires seven days after a notice is sent.</p>`;
+    const headers = JSON.stringify({ 'List-Unsubscribe': '<' + new URL('/unsubscribe/' + encodeURIComponent(member.unsubscribe_token), origin).href + '>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click', From: `${sender.name} <${sender.email}>`, To: member.email, Subject: title });
+    notices.push({ id, member: member.id, value, previous: member.confirmation_token, expires: member.confirmation_expires_at, html, headers });
+  }
+  if (!notices.length) return { ...totals, failed: members.length };
+  const limit = operator ? operatorDue : `(m.last_confirmation_at IS NULL OR m.last_confirmation_at<=?)
+    AND ${noOutstandingNotice} AND NOT EXISTS (SELECT 1 FROM mailbox b
+      WHERE b.kind='confirmation' AND b.notice_member=m.id AND b.notice_token=m.confirmation_token AND b.created_at>?)`;
   const cooldown = nowOffset(now, operator ? -86400000 : -600000);
-  const [intent] = await db.batch([
+  const input = JSON.stringify(notices);
+  const [intent] = await db.batch<{ id: string }>([
     db.prepare(`INSERT INTO mailbox(id,kind,recipient,subject,html,headers,created_at,sender,receipt,message_key,result,notice_member,notice_token,provider_due_at)
-      SELECT ?,'confirmation',m.email,?,?,?,?,?,?,?,?,m.id,?,? FROM members m WHERE m.id = ?
-      AND ${eligiblePending('m')} AND ${limit}`)
-      .bind(id, title, html, headers, now, readiness.sender.email, live ? null : `local-${id}`, key, live ? 'queued' : 'accepted', value, live ? now : null, member.id, cooldown),
-    db.prepare(`UPDATE members SET confirmation_token = ?, confirmation_expires_at = ?,
-      last_confirmation_at = ?, confirmation_count = confirmation_count + 1, confirmation_error = NULL
-      WHERE id = ? AND EXISTS (SELECT 1 FROM mailbox WHERE id = ?)`)
-      .bind(value, nowOffset(now, 7 * 86400000), now, member.id, id),
+      SELECT json_extract(n.value,'$.id'),'confirmation',m.email,?,json_extract(n.value,'$.html'),json_extract(n.value,'$.headers'),
+        ?,?,CASE WHEN ?=0 THEN 'local-'||json_extract(n.value,'$.id') END,'confirmation:'||json_extract(n.value,'$.id'),
+        ?,m.id,json_extract(n.value,'$.value'),?
+      FROM json_each(?) n JOIN members m ON m.id=json_extract(n.value,'$.member')
+      WHERE m.confirmation_token IS json_extract(n.value,'$.previous') AND m.confirmation_expires_at IS json_extract(n.value,'$.expires')
+        AND ${eligiblePending('m')} AND ${limit}
+      RETURNING id`)
+      .bind(title, now, sender.email, Number(live), live ? 'queued' : 'accepted', live ? now : null, input, cooldown, ...(operator ? [] : [cooldown])),
+    db.prepare(`UPDATE members SET confirmation_token=b.notice_token,
+      confirmation_expires_at=CASE WHEN b.result='accepted' OR confirmation_token IS NOT b.notice_token THEN ? ELSE confirmation_expires_at END,
+      last_confirmation_at=CASE WHEN b.result='accepted' THEN b.created_at ELSE last_confirmation_at END,
+      confirmation_count=confirmation_count+(b.result='accepted'),confirmation_error=NULL
+      FROM mailbox b WHERE b.notice_member=members.id
+        AND b.id IN (SELECT json_extract(value,'$.id') FROM json_each(?))`)
+      .bind(nowOffset(now, 7 * 86400000), input),
   ]);
-  return live && intent.meta.changes ? dispatchNotice(db, id, now) : !!intent.meta.changes;
+  const inserted = intent.results.length;
+  if (live && inserted === 1 && members.length === 1) {
+    const result = await dispatchNotice(db, intent.results[0].id, now);
+    totals.sent = Number(result === 'accepted');
+    totals.queued = Number(result === 'queued');
+  } else if (live) {
+    totals.queued = inserted;
+  } else {
+    totals.sent = inserted;
+  }
+  totals.failed = totals.due - totals.sent - totals.queued;
+  return totals;
 }
 
 export async function sendReminders(db: D1Database, audience: string, origin: string, memberId?: string) {
   await audienceExists(db, audience);
   const now = await getNow(db);
-  const settings = await getSettings(db);
   const where = memberId ? ' AND m.id = ?' : '';
-  const rows = await db.prepare(`SELECT m.id,m.email FROM members m WHERE audience_id = ?
-    AND ${eligiblePending('m')} AND ${operatorDue()}${where}
+  const rows = await db.prepare(`SELECT ${pendingFields} FROM members m WHERE audience_id = ?
+    AND ${eligiblePending('m')} AND ${operatorDue}${where}
     ORDER BY m.last_confirmation_at, m.created_at, m.id LIMIT 500`)
-    .bind(audience, nowOffset(now, -86400000), ...(memberId ? [memberId] : [])).all<Pick<MemberRow,'id'|'email'>>();
-  let sent = 0;
-  for (const member of rows.results) {
-    if (await sendConfirmation(db, member, origin, true, now, settings)) sent += 1;
-  }
-  return { sent, failed: rows.results.length - sent, due: rows.results.length };
+    .bind(audience, nowOffset(now, -86400000), ...(memberId ? [memberId] : [])).all<PendingMember>();
+  return sendConfirmations(db, rows.results, origin, true, now);
 }
 
 export function signupAudienceId(input: Record<string, unknown>) {
@@ -258,27 +294,27 @@ export async function signup(db: D1Database, input: Record<string, unknown>, ori
     ON CONFLICT(audience_id,email) DO UPDATE SET
       first_name = CASE WHEN excluded.first_name = '' THEN members.first_name ELSE excluded.first_name END,
       last_name = CASE WHEN excluded.last_name = '' THEN members.last_name ELSE excluded.last_name END,
-      source = 'signup-pending',status = 'pending',
+      source = 'signup-pending',status = 'pending',imported_pending=0,
       confirmation_count = CASE WHEN members.status = 'unsubscribed' THEN 0 ELSE members.confirmation_count END,
       last_confirmation_at = CASE WHEN members.status = 'unsubscribed' THEN NULL ELSE members.last_confirmation_at END
-    WHERE members.status IN ('pending','unsubscribed') RETURNING id,email`)
+    WHERE members.status IN ('pending','unsubscribed') RETURNING ${pendingFields}`)
     .bind(crypto.randomUUID(), audience, email, field(input.firstName, 140) || field(input.first_name, 140),
       field(input.lastName, 140) || field(input.last_name, 140), token(), now, email, audience, email)
-    .first<Pick<MemberRow,'id'|'email'>>();
-  if (result) await sendConfirmation(db, result, origin, false, now, await getSettings(db));
+    .first<PendingMember>();
+  if (result) await sendConfirmations(db, [result], origin, false, now);
 }
 
 const confirmationIdentity = `m.confirmation_token = ? AND m.confirmation_expires_at > ? AND ${eligiblePending('m')}`;
 
 export async function canConfirm(db: D1Database, value: string) {
-  return !!await db.prepare(`SELECT m.id FROM members m WHERE ${confirmationIdentity}`).bind(value, await getNow(db)).first();
+  return !!await db.prepare(`SELECT m.id FROM members m WHERE ${confirmationIdentity}`).bind(value, await readNow(db)).first();
 }
 
 export async function confirm(db: D1Database, value: string) {
   const now = await getNow(db);
   const eventId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
-  const source = "CASE WHEN m.source = 'signup-pending' THEN 'signup' ELSE 'operator-confirmation' END";
+  const source = "CASE WHEN m.imported_pending=1 THEN m.source WHEN m.source='signup-pending' THEN 'signup' ELSE 'operator-confirmation' END";
   const evidence = 'Reader confirmed through a single-use email link.';
   const results = await db.batch([
     db.prepare(`INSERT INTO consent_history(id,member_id,audience_id,email,action,source,evidence,created_at)
@@ -288,9 +324,11 @@ export async function confirm(db: D1Database, value: string) {
       evidence = e.evidence, confirmation_error = NULL, confirmation_token = NULL, confirmation_expires_at = NULL
       FROM consent_history e WHERE e.id = ? AND members.id = e.member_id`).bind(auditId),
     db.prepare(`DELETE FROM list_optouts WHERE (audience_id,email) IN
-      (SELECT audience_id,email FROM consent_history WHERE id = ? AND source = 'signup')`).bind(auditId),
+      (SELECT h.audience_id,h.email FROM consent_history h JOIN members m ON m.id=h.member_id
+        WHERE h.id=? AND h.source='signup' AND m.imported_pending=0)`).bind(auditId),
     db.prepare(`INSERT INTO consent_events(id,member_id,audience_id,source,created_at)
-      SELECT ?,member_id,audience_id,source,created_at FROM consent_history WHERE id = ?`).bind(eventId, auditId),
+      SELECT ?,h.member_id,h.audience_id,CASE WHEN m.imported_pending=1 THEN 'import-confirmation' ELSE h.source END,h.created_at
+      FROM consent_history h JOIN members m ON m.id=h.member_id WHERE h.id=?`).bind(eventId, auditId),
   ]);
   return !!results[0].meta.changes;
 }

@@ -1,30 +1,31 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Clipboard, Download, MailCheck, Plus, Trash2, Upload, Users } from 'lucide-react';
 import type { Audience, Issue, Member, Settings } from '../shared/model';
-import { api, apiPage, dateLabel, getSettings, localPath, memberNames, request } from './api';
+import { api, apiPage, dateLabel, localPath, memberNames, request } from './api';
+import type { StudioReads } from './studio-cache';
+import { useStudioData } from './studio-data';
 import { CsvImport, CrmImport } from './imports';
 import { issuePath } from './publication';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, Modal, PageHeading, Pager, Pending, Stats, navigate, useAction, useData } from './ui';
 
-type List = Audience & { pending?: number; firstDue?: number; reminderDue?: number };
+type List = StudioReads['audiences'][number];
 type Contact = Member & { consentAt?: string; optedOutAt?: string; withdrawnAt?: string; confirmationDue?: 'first' | 'reminder' | null; confirmationError?: string };
 type Inactivity = { eligible: number; waiting: number; removed: number; ready: boolean; reason?: string; earliest?: string };
 const audiencePath = (id: string) => '/api/audiences/' + localPath(id);
 
 export function AudiencePage({ search }: { search: string }) {
-  const list = useData(() => api<List[]>('/api/audiences'));
-  const settings = useData(getSettings);
+  const list = useStudioData('audiences');
+  const settings = useStudioData('settings');
   const [showNew, setShowNew] = useState(false);
   const requested = new URLSearchParams(search).get('list');
   const current = list.data?.find((item) => item.id === requested) ?? list.data?.find((item) => item.id === settings.data?.defaultAudienceId) ?? list.data?.[0];
   return <>
-    <PageHeading eyebrow="Readership" title="Audience" description="Manage lists, record consent, and give new readers a place to sign up." actions={<AddButton onClick={() => setShowNew(true)}>New audience</AddButton>} />
+    <PageHeading title="Audience" actions={<AddButton onClick={() => setShowNew(true)}>New audience</AddButton>} />
     {list.error && <LoadError error={list.error} retry={list.refresh} />}
     {list.loading && !list.data && <Pending label="Loading audiences…" />}
     {current && <div className="toolbar audience-picker"><Field label="Selected audience"><select value={current.id} onChange={(event) => navigate('/studio/audience?list=' + localPath(event.target.value))}>{list.data?.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></Field></div>}
     {current ? <AudienceDetail key={current.id} list={current} settings={settings.data} refreshList={list.refresh} /> : list.data && <Empty title="Create your first audience" description="Create a list to collect confirmed readers."><AddButton onClick={() => setShowNew(true)}>New audience</AddButton></Empty>}
     {showNew && <CreateAudience onClose={() => setShowNew(false)} onSaved={(id) => {
-      list.refresh();
       navigate('/studio/audience?list=' + localPath(id));
     }} />}
   </>;
@@ -70,9 +71,10 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
     if (currentPage && page !== safePage) setPage(safePage);
   }, [currentPage, page, safePage]);
   const remind = (memberId?: string) => void action.run(async () => {
-    const result = await request<{ sent: number; failed?: number }>(route + '/remind', 'POST', memberId ? { memberId } : {});
+    const result = await request<{ sent: number; queued?: number; failed?: number }>(route + '/remind', 'POST', memberId ? { memberId } : {});
     refresh();
-    action.setNote(result.sent + ' confirmation ' + (result.sent === 1 ? 'email sent' : 'emails sent') + (result.failed ? ' · ' + result.failed + ' failed.' : '.'));
+    const outcomes = [result.sent + ' sent', result.queued ? result.queued + ' queued' : '', result.failed ? result.failed + ' failed' : ''].filter(Boolean);
+    action.setNote('Confirmation emails · ' + outcomes.join(' · '));
   });
   return <>
     <Stats values={[
@@ -86,7 +88,7 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
       <div className="toolbar audience-actions"><div className="row-actions">
         <AddButton onClick={() => setAdd(true)}>Add member</AddButton>
         <Button onClick={() => setCsv(true)}><Upload size={16} aria-hidden="true" />Import CSV</Button>
-        <Button onClick={() => setCrm(true)} disabled={!settings?.crmEnabled} title={settings?.crmEnabled ? undefined : 'Enable the simulated CRM in Settings.'}><Users size={16} aria-hidden="true" />Import from CRM</Button>
+        {settings && settings.mailMode !== 'resend' && <Button onClick={() => setCrm(true)} disabled={!settings.crmEnabled} title={settings.crmEnabled ? undefined : 'Enable the simulated CRM in Settings.'}><Users size={16} aria-hidden="true" />Import from CRM</Button>}
         <a href={route + '/export'} download className="button button--secondary"><Download size={16} aria-hidden="true" />Export CSV</a>
       </div><Button onClick={() => remind()} disabled={action.busy}><MailCheck size={17} aria-hidden="true" />Send due confirmations</Button></div>
       <Feedback error={action.error} note={action.note} />

@@ -1,6 +1,6 @@
 import { Monitor, RotateCcw, Smartphone } from 'lucide-react';
-import { defaultTheme } from '../shared/email-design';
-import { emailPadding, themeColor, themeFor } from '../shared/email';
+import { defaultTheme, fonts } from '../shared/email-design';
+import { emailPadding, pagePadding, themeColor, themeFor } from '../shared/email';
 import type { Issue, Template, Theme } from '../shared/model';
 import { api } from './api';
 import { ColorField, NumberField } from './editor-blocks';
@@ -14,7 +14,7 @@ const typeSizes: Array<[string, string, number, number, number?]> = [
   ['fontWeight', 'Body weight', 100, 900, 100], ['titleWeight', 'Heading weight', 100, 900, 100],
 ];
 const layout: typeof typeSizes = [
-  ['spacing', 'Block spacing', 0, 100], ['padding', 'Issue padding', 0, 100], ['radius', 'Issue corner radius', 0, 80],
+  ['spacing', 'Block spacing', 0, 100], ['padding', 'Issue padding', 0, 100], ['pagePadding', 'Page padding', 0, 48], ['radius', 'Issue corner radius', 0, 80],
   ['imageRadius', 'Image corner radius', 0, 80], ['buttonRadius', 'Button corner radius', 0, 80], ['buttonPadding', 'Button padding', 0, 40],
 ];
 
@@ -37,7 +37,8 @@ export function Design({ issue, onChange, readOnly, device, onDevice }: {
       onChange({ theme: updated }, 'design:' + key);
     } else {
       const changes = { ...issue.mobileTheme };
-      const inherited = key === 'padding' ? emailPadding(desktop, true) : desktop[key];
+      const inherited = key === 'padding' ? emailPadding(desktop, true)
+        : key === 'pagePadding' && desktop.pagePadding !== undefined ? pagePadding(desktop, true).block : desktop[key];
       if (value === undefined || value === inherited) delete changes[key];
       else changes[key] = value;
       onChange({ mobileTheme: changes }, 'mobile:' + key);
@@ -45,10 +46,12 @@ export function Design({ issue, onChange, readOnly, device, onDevice }: {
   };
   const drawColors = (items: string[][]) => items.map(([key, label]) => <ColorField key={key} label={label} value={String(theme[key])} onChange={value => set(key, value)} required={!mobile} />);
   const drawNumbers = (items: typeof typeSizes) => items.map(([key, label, min, max, step]) => <NumberField key={key} label={label}
-    value={key === 'padding' ? emailPadding(theme, mobile, issue.mobileTheme) : Number(theme[key])}
+    value={key === 'padding' ? emailPadding(theme, mobile, issue.mobileTheme)
+      : key === 'pagePadding' ? pagePadding(theme, mobile, issue.mobileTheme).block : Number(theme[key])}
     min={min} max={max} step={step} onChange={value => set(key, value)} />);
   const typeface = (key: 'headingFont' | 'bodyFont', label: string) => <Field label={label}><select value={String((mobile ? issue.mobileTheme?.[key] : issue.theme[key]) ?? '')} onChange={event => set(key, event.target.value || undefined)}>
-    <option value="">{mobile ? 'Inherit desktop' : 'Inherit default'}</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Monospace</option>
+    <option value="">{mobile ? 'Inherit desktop' : 'Inherit default'}</option>
+    {Object.entries(fonts).map(([value, font]) => <option key={value} value={value}>{font.label}</option>)}
   </select></Field>;
   const toggle = (key: string, label: string, checked: boolean) => <label className="check"><input type="checkbox" checked={checked} onChange={event => set(key, event.target.checked)} />{label}</label>;
 

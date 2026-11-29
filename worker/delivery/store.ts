@@ -110,7 +110,7 @@ export type Intent = {
   subject: string | null; html: string | null; headers: string | null; status: DeliveryStatus;
   detail: string | null; attempts: number; cycle_attempts: number; provider_id: string | null;
   created_at: string; first_attempt_at: string | null; attempted_at: string | null; accepted_at: string | null;
-  write_token: string | null;
+  write_token: string | null; resend_key: string | null;
 };
 export type Step = FlowStep & { createdRevision?: number };
 export type FlowRow = {

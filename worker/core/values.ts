@@ -1,5 +1,5 @@
 import type { Block, Content, Theme } from '../../shared/model';
-import { defaultTheme, validColor } from '../../shared/email-design';
+import { defaultTheme, fonts, inheritedMobilePadding, validColor } from '../../shared/email-design';
 export { defaultTheme, line, subjectFrom, validColor } from '../../shared/email-design';
 
 export class CoreError extends Error {
@@ -47,6 +47,7 @@ const numberRanges: Record<string, [number, number]> = {
   titleWeight: [100, 900],
   spacing: [0, 100],
   padding: [0, 100],
+  pagePadding: [0, 48],
   radius: [0, 80],
   buttonRadius: [0, 80],
   imageRadius: [0, 80],
@@ -54,7 +55,6 @@ const numberRanges: Record<string, [number, number]> = {
 };
 const colorKeys = new Set(['paper', 'surface', 'ink', 'accent', 'secondary', 'link', 'border', 'buttonText']);
 const booleanKeys = new Set(['showHeader', 'showFooter', 'autoButtonText']);
-const fonts = new Set(['serif', 'sans', 'mono']);
 const categories = new Set(['heading', 'text', 'image', 'button', 'divider', 'spacer', 'html', 'quote', 'list', 'columns']);
 const presets = new Set(['display', 'heading', 'subheading', 'body', 'eyebrow', 'deck']);
 const alignments = new Set(['left', 'center', 'right']);
@@ -69,7 +69,7 @@ export function themeFields(value: unknown): Partial<Theme> {
       clean[key] = item;
     } else if (booleanKeys.has(key) && typeof item === 'boolean') {
       clean[key] = item;
-    } else if (['font', 'bodyFont', 'headingFont'].includes(key) && typeof item === 'string' && fonts.has(item)) {
+    } else if (['font', 'bodyFont', 'headingFont'].includes(key) && typeof item === 'string' && Object.hasOwn(fonts, item)) {
       clean[key] = item;
     } else {
       throw new CoreError(`Invalid design setting: ${key}.`);
@@ -85,7 +85,8 @@ export function cleanTheme(value: unknown, base: Theme = defaultTheme): Theme {
 export function mobileTheme(value: unknown, desktop: Theme): Partial<Theme> | null {
   if (value == null) return null;
   const differences = Object.fromEntries(Object.entries(themeFields(value)).filter(([key, item]) => {
-    const inherited = key === 'padding' ? Math.min(Number(desktop[key] ?? defaultTheme.padding), 24) : desktop[key];
+    const inherited = key === 'padding' || (key === 'pagePadding' && desktop[key] !== undefined)
+      ? inheritedMobilePadding(key, Number(desktop[key])) : desktop[key];
     return inherited !== item;
   }));
   return Object.keys(differences).length ? differences as Partial<Theme> : null;
@@ -105,7 +106,7 @@ export function cleanContent(value: unknown): Content {
     if (item.text != null && typeof item.text !== 'string') throw new CoreError('Block text must be text.');
     ids.add(id);
     const block: Block = { id, kind: item.kind as Block['kind'], text: typeof item.text === 'string' ? item.text.slice(0, 40000) : '' };
-    for (const name of ['url', 'alt', 'attribution'] as const) {
+    for (const name of ['url', 'href', 'alt', 'attribution'] as const) {
       if (item[name] != null) block[name] = field(item[name], 2048);
     }
     for (const name of ['outline', 'fullWidth', 'ordered'] as const) {

@@ -2,7 +2,7 @@ import { Webhook } from 'standardwebhooks';
 import { HTTPException } from 'hono/http-exception';
 import { recordEvent } from '../delivery/events';
 import { finalizeBroadcast } from '../delivery/broadcast';
-import { liveMail } from './resend';
+import { webhookSigningSecret } from './tracking';
 
 type ResendEvent = { type?: string; created_at?: string; data?: { email_id?: string; to?: string[]; bounce?: {type?: string}; tags?: {name:string;value:string}[] | Record<string,string> } };
 function trackingType(event: ResendEvent) {
@@ -11,7 +11,7 @@ function trackingType(event: ResendEvent) {
 }
 
 export async function resendWebhook(db: D1Database, request: Request) {
-  const secret = liveMail()?.RESEND_WEBHOOK_SECRET;
+  const secret = await webhookSigningSecret(db);
   if (!secret) throw new HTTPException(404, { message: 'Webhook unavailable.' });
   const body = await request.text();
   if (body.length > 128_000) throw new HTTPException(413);
@@ -32,14 +32,15 @@ export async function resendWebhook(db: D1Database, request: Request) {
   if (!Number.isFinite(date.getTime())) throw new HTTPException(400, { message: 'Invalid event occurrence.' });
   const at = date.toISOString();
   const delivery = await db.prepare(`SELECT id,email,issue_id,kind,provider_id,first_attempt_at FROM deliveries
-    WHERE attempts>0 AND (provider_id=? OR id=?) LIMIT 1`).bind(receipt,tag || '').first<{
+    WHERE attempts>0 AND first_attempt_at IS NOT NULL AND (provider_id=? OR id=?) LIMIT 1`).bind(receipt,tag || '').first<{
     id:string; email:string; issue_id:string; kind:string; provider_id:string|null; first_attempt_at:string }>();
   if (!delivery) {
     // Only a notice actually submitted from this installation may suppress a pending subscriber.
     const notice = await db.prepare(`SELECT id,recipient FROM mailbox WHERE kind='confirmation' AND provider_attempts>0
       AND (receipt=? OR (id=? AND receipt IS NULL))`).bind(receipt,tag || '').first<{id:string;recipient:string}>();
     if (!notice || !event.data?.to?.some(email => email.toLowerCase() === notice.recipient)) return { ignored: true };
-    const changes = [db.prepare("UPDATE mailbox SET receipt=?,result='accepted',provider_due_at=NULL WHERE id=?").bind(receipt,notice.id)];
+    const changes = [db.prepare(`UPDATE mailbox SET receipt=?,result='accepted',provider_due_at=NULL,
+      provider_accepted_at=coalesce(provider_accepted_at,?) WHERE id=? AND (receipt IS NULL OR receipt=?)`).bind(receipt,now,notice.id,receipt)];
     if (type === 'complaint' || type === 'hard-bounce') {
       changes.push(db.prepare(`INSERT INTO suppressions(email,reason,created_at) VALUES(?,?,?)
         ON CONFLICT(email) DO UPDATE SET reason=CASE WHEN suppressions.reason='complaint' THEN 'complaint' ELSE excluded.reason END`).bind(notice.recipient,type,at),
@@ -56,7 +57,7 @@ export async function resendWebhook(db: D1Database, request: Request) {
       db.prepare(`UPDATE deliveries SET status='accepted',provider_id=?,accepted_at=coalesce(accepted_at,first_attempt_at),detail=NULL
         WHERE id=? AND provider_id IS NULL AND status='uncertain' AND html IS NOT NULL`).bind(receipt,delivery.id),
       db.prepare(`INSERT OR IGNORE INTO mailbox(id,kind,recipient,subject,html,headers,created_at,delivery_id,sender,receipt,message_key)
-        SELECT 'mail-'||id,kind,email,subject,html,headers,first_attempt_at,id,json_extract(snapshot,'$.sender.email'),provider_id,id
+        SELECT 'mail-'||id,kind,email,subject,html,headers,first_attempt_at,id,json_extract(snapshot,'$.sender.email'),provider_id,coalesce(resend_key,id)
         FROM deliveries WHERE id=? AND provider_id=?`).bind(delivery.id,receipt),
       db.prepare(`UPDATE delivery_jobs SET status='done',detail=NULL WHERE id=? AND EXISTS (SELECT 1 FROM deliveries WHERE id=? AND provider_id=?)`).bind('delivery-'+delivery.id,delivery.id,receipt),
       db.prepare(`UPDATE delivery_jobs SET due_at=? WHERE kind='flow' AND status='queued' AND ref=(SELECT enrollment_id FROM deliveries WHERE id=? AND provider_id=?)`).bind(now,delivery.id,receipt),

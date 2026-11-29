@@ -1,10 +1,13 @@
-import type { Issue } from '../../shared/model';
+import type { GitHubSource, Issue } from '../../shared/model';
+import { githubSourcesConfig, readGitHubCommits } from '../provider/github';
+import { openAIConfig, proposeWithOpenAI, type EditorialOperation } from '../provider/openai';
+import { liveMail } from '../provider/resend';
 import { applyContacts, type ImportedContact } from './csv';
 import { getNow, getSettings, requireIssue } from './store';
 import { cleanContent, cleanTheme, CoreError, field, line, mobileTheme, object, subjectFrom } from './values';
 
 interface SourceRow { id: string; repo: string; branch: string; }
-type SourceState = 'connected' | 'disconnected' | 'private' | 'unavailable';
+type SourceState = GitHubSource['status'];
 
 function sourceState(source: SourceRow, connected: boolean): SourceState {
   if (!connected) return 'disconnected';
@@ -14,8 +17,15 @@ function sourceState(source: SourceRow, connected: boolean): SourceState {
   return 'connected';
 }
 
-export async function listSources(db: D1Database) {
+export async function listSources(db: D1Database): Promise<GitHubSource[]> {
   const settings = await getSettings(db);
+  const live = liveMail();
+  if (live) {
+    const github = githubSourcesConfig(live);
+    if (!github) return [];
+    const { results } = await db.prepare('SELECT id,repo,branch FROM sources WHERE repo = ?').bind(github.repo).all<SourceRow>();
+    return results.map(source => ({ ...source, status: settings.githubEnabled ? 'connected' : 'disconnected' }));
+  }
   const { results } = await db.prepare('SELECT id,repo,branch FROM sources ORDER BY rowid').all<SourceRow>();
   return results.map(source => ({ ...source, status: sourceState(source, settings.githubEnabled) }));
 }
@@ -39,6 +49,14 @@ export async function addSource(db: D1Database, input: Record<string, unknown>) 
   repo = repo.toLowerCase();
   const branch = field(input.branch, 100) || 'main';
   if (!/^[a-z\d][a-z\d/._-]*$/i.test(branch) || branch.includes('..') || branch.endsWith('/')) throw new CoreError('Enter a valid branch name.');
+  const live = liveMail();
+  const settings = await getSettings(db);
+  if (live) {
+    const github = githubSourcesConfig(live);
+    if (!github || github.repo !== repo) throw new CoreError('Choose the repository assigned to the GitHub App.');
+    if (!settings.githubEnabled) throw new CoreError('Enable GitHub Sources in Settings first.', 503);
+    await readGitHubCommits(github, branch, 1);
+  }
   const saved = await db.prepare(`INSERT INTO sources(id,repo,branch,created_at)
     SELECT ?,?,?,now FROM pilot_clock WHERE id = 1 AND (SELECT count(*) FROM sources) < 10
     ON CONFLICT(repo) DO NOTHING RETURNING id,repo,branch`).bind(crypto.randomUUID(), repo, branch).first<SourceRow>();
@@ -48,11 +66,14 @@ export async function addSource(db: D1Database, input: Record<string, unknown>) 
     }
     throw new CoreError('Connect up to ten repositories.', 409);
   }
-  return { ...saved, status: sourceState(saved, (await getSettings(db)).githubEnabled) };
+  return { ...saved, status: live ? 'connected' : sourceState(saved, settings.githubEnabled) };
 }
 
 export async function removeSource(db: D1Database, id: string) {
-  if (!(await db.prepare('DELETE FROM sources WHERE id = ?').bind(id).run()).meta.changes) {
+  const live = liveMail();
+  const repo = live ? githubSourcesConfig(live)?.repo : null;
+  if ((live && !repo) ||
+      !(await db.prepare('DELETE FROM sources WHERE id = ? AND (? IS NULL OR repo = ?)').bind(id, repo, repo).run()).meta.changes) {
     throw new CoreError('This repository is not configured.', 404);
   }
 }
@@ -74,24 +95,41 @@ function syntheticCommits(source: SourceRow) {
 export async function listCommits(db: D1Database, id: string, query = '') {
   const source = (await listSources(db)).find(item => item.id === id);
   if (!source) throw new CoreError('This repository is not configured.', 404);
+  const github = githubSourcesConfig(liveMail());
   if (source.status !== 'connected') {
     const explanation = {
-      disconnected: 'Connect the simulated GitHub integration in Settings.',
+      disconnected: github ? 'Enable GitHub Sources in Settings.' : 'Connect the simulated GitHub integration in Settings.',
       private: 'The simulated repository is private. Choose a readable repository.',
       unavailable: 'The simulated repository is unavailable. Choose another repository or retry.',
     };
     throw new CoreError(explanation[source.status], 503);
   }
   const term = query.trim().toLowerCase();
-  return syntheticCommits(source).filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
+  const commits = github ? await readGitHubCommits(github, source.branch) : syntheticCommits(source);
+  return commits.filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
 }
 
-type Operation = 'draft' | 'rewrite' | 'design' | 'subject' | 'preheader' | 'image';
+async function liveRepositoryContext(db: D1Database, ids: unknown) {
+  if (ids == null || (Array.isArray(ids) && !ids.length)) return [];
+  if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') {
+    throw new CoreError('Choose the GitHub source configured in Settings.');
+  }
+  const github = githubSourcesConfig(liveMail());
+  const source = github && (await listSources(db)).find(item => item.id === ids[0]);
+  if (!github || !source) throw new CoreError('Choose the GitHub source configured in Settings.');
+  if (source.status !== 'connected') throw new CoreError('Enable GitHub Sources in Settings.', 503);
+  const commits = await readGitHubCommits(github, source.branch, 5);
+  if (!commits.length) throw new CoreError('The selected GitHub branch has no recent commit subjects.');
+  return commits.map(({ sha, title, date }) => ({ repo: source.repo, branch: source.branch, sha, title, date }));
+}
+
+type Operation = EditorialOperation;
 const operations = ['draft', 'rewrite', 'design', 'subject', 'preheader', 'image'];
 const repeatInstruction = /^(?:please\s+)?(?:(?:use|repeat|apply|follow)\s+(?:the\s+)?)?(?:same (?:instruction|change|edit|request)(?:s)?|(?:do|try) (?:that|it) again)[.!?]*$/i;
 const insertionRequest = /\b(?:insert|add|place|include|embed)\b[^.!?\n]{0,75}\b(?:image|photo|picture|illustration|attachment)\b/i;
+const placementOnly = /^(?:please\s+)?(?:insert|add|place|include|embed)\s+(?:(?:the|this|an?|my|attached)\s+)*(?:image|photo|picture|illustration|attachment)(?:\s+(?:here|below|above|at the end|after (?:the )?selected blocks?))?[.!?]*$/i;
 
-function operationOf(input: Record<string, unknown>, prompt: string, selected: boolean, insertImage: boolean, prior?: Operation): Operation {
+function requestedOperation(input: Record<string, unknown>): Operation | undefined {
   const requested = field(input.mode, 30).toLowerCase();
   if (requested && requested !== 'auto') {
     if (requested === 'style') return 'design';
@@ -99,7 +137,9 @@ function operationOf(input: Record<string, unknown>, prompt: string, selected: b
     if (operations.includes(requested)) return requested as Operation;
     throw new CoreError('Choose draft, rewrite, design, subject, preheader or image.');
   }
-  if (prior) return prior;
+}
+
+function operationOf(prompt: string, selected: boolean, insertImage: boolean): Operation {
   if (/\b(?:design|style|color|colour|theme|font|spacing|padding|foreground|background)\b/i.test(prompt)) return 'design';
   if (/\b(?:rewrite|revise|edit|shorten|tighten|concise)\b/i.test(prompt)) return 'rewrite';
   if (insertImage) return 'image';
@@ -139,7 +179,7 @@ interface ConversationRow {
 export async function assistantHistory(db: D1Database, issueId: string) {
   await requireIssue(db, issueId);
   const { results } = await db.prepare(`SELECT id,prompt,reply,sources,operation,created_at,block_ids FROM assistant_history
-    WHERE issue_id = ? ORDER BY rowid DESC LIMIT 75`).bind(issueId).all<ConversationRow>();
+    WHERE issue_id = ? AND provider = ? ORDER BY rowid DESC LIMIT 75`).bind(issueId, liveMail() ? 'openai' : 'capture').all<ConversationRow>();
   return results.reverse().map(row => ({ id: row.id, prompt: row.prompt, reply: row.reply, sources: JSON.parse(row.sources),
     operation: row.operation, blockIds: JSON.parse(row.block_ids), createdAt: row.created_at }));
 }
@@ -165,43 +205,8 @@ async function attachedImage(input: unknown, images: R2Bucket) {
   return { url, alt: field(value.alt, 400) };
 }
 
-export async function proposeEdit(db: D1Database, input: Record<string, unknown>, images: R2Bucket) {
-  const settings = await getSettings(db);
-  if (!settings.assistantEnabled) throw new CoreError('Enable the simulated assistant in Settings.', 503);
-  if (!settings.assistantAvailable) throw new CoreError('The simulated assistant is temporarily unavailable.', 503);
-  const request = field(input.prompt, 2500);
-  if (!request) throw new CoreError('Enter an instruction for the assistant.');
-  const raw = object(input.issue);
-  const current = await requireIssue(db, field(raw.id, 128));
-  if (current.revision !== raw.revision) throw new CoreError('Refresh the issue before asking for an assistant edit.', 409);
-  const issue: Issue = {
-    ...current,
-    content: raw.content ? cleanContent(raw.content) : current.content,
-    theme: raw.theme ? cleanTheme(raw.theme, current.theme) : current.theme,
-    preheader: typeof raw.preheader === 'string' ? line(raw.preheader).slice(0, 150) : current.preheader,
-    subject: typeof raw.subject === 'string' ? line(raw.subject).slice(0, 300) : current.subject,
-  };
-  issue.mobileTheme = mobileTheme(Object.hasOwn(raw, 'mobileTheme') ? raw.mobileTheme : current.mobileTheme, issue.theme);
-  const followUp = repeatInstruction.test(request);
-  const prior = followUp ? await db.prepare(`SELECT COALESCE(effective_prompt,prompt) AS prompt,operation,block_ids
-    FROM assistant_history WHERE issue_id=? ORDER BY rowid DESC LIMIT 1`).bind(issue.id)
-    .first<Pick<ConversationRow, 'prompt' | 'operation' | 'block_ids'>>() : null;
-  if (followUp && !prior) throw new CoreError('Start with an instruction for this issue before asking to repeat it.');
-  const prompt = prior?.prompt ?? request;
-  const targets = selectedBlocks(input, issue, prior?.block_ids);
-  const attachment = await attachedImage(input.attachment, images);
-  const insertImage = input.insertImage === true || prior?.operation === 'image' ||
-    ((attachment || /^(?:please\s+)?(?:insert|add|place|include|embed)\b/i.test(prompt)) && insertionRequest.test(prompt));
-  const operation = operationOf(input, prompt, targets.size > 0, insertImage, prior?.operation);
-  if ((insertImage || operation === 'image') && !attachment) throw new CoreError('Attach an image to insert it.');
-  if (attachment && !insertImage && operation !== 'image' &&
-      /\b(?:describ\w*|analy[sz]\w*|identif\w*|caption|recogniz\w*|what is|what does)\b[^.!?\n]{0,60}\b(?:image|photo|picture|illustration|attachment)\b/i.test(prompt)) {
-    throw new CoreError('Image analysis is unavailable in the simulated assistant. You can place the attachment using your own alternative text.');
-  }
-  if (targets.size && operation !== 'rewrite' && operation !== 'design' && operation !== 'image') {
-    throw new CoreError('Choose rewrite, design or image placement for selected blocks.');
-  }
-
+async function simulateEdit(db: D1Database, input: Record<string, unknown>, issue: Issue, prompt: string,
+  targets: Set<string>, operation: Operation) {
   let configured = await listSources(db);
   if (input.sourceIds != null) {
     if (!Array.isArray(input.sourceIds) || input.sourceIds.some(id => !configured.some(source => source.id === id))) {
@@ -270,13 +275,74 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
     if (issue.subject === subjectFrom(issue.content)) proposed.subject = subjectFrom(proposed.content);
     reply = targets.size ? `Prepared a rewrite for ${targets.size} selected ${targets.size === 1 ? 'block' : 'blocks'}.` : 'Prepared a rewrite for the first text-bearing block.';
   }
+  return { proposed, reply, sources };
+}
 
+export async function proposeEdit(db: D1Database, input: Record<string, unknown>, images: R2Bucket) {
+  const settings = await getSettings(db);
+  const live = liveMail();
+  const openai = openAIConfig(live);
+  const provider = live ? 'openai' : 'capture';
+  if (!settings.assistantEnabled) throw new CoreError('Enable the editorial assistant in Settings.', 503);
+  if (live && !openai) throw new CoreError('Configure OPENAI_API_KEY on the Worker to use the editorial assistant.', 503);
+  if (!live && !settings.assistantAvailable) throw new CoreError('The simulated assistant is temporarily unavailable.', 503);
+  const request = field(input.prompt, 2500);
+  if (!request) throw new CoreError('Enter an instruction for the assistant.');
+  const raw = object(input.issue);
+  const current = await requireIssue(db, field(raw.id, 128));
+  if (current.status === 'sending') throw new CoreError('Wait until the current send finishes before editing this issue.', 409);
+  if (current.revision !== raw.revision) throw new CoreError('Refresh the issue before asking for an assistant edit.', 409);
+  const issue: Issue = {
+    ...current,
+    content: raw.content ? cleanContent(raw.content) : current.content,
+    theme: raw.theme ? cleanTheme(raw.theme, current.theme) : current.theme,
+    preheader: typeof raw.preheader === 'string' ? line(raw.preheader).slice(0, 150) : current.preheader,
+    subject: typeof raw.subject === 'string' ? line(raw.subject).slice(0, 300) : current.subject,
+  };
+  issue.mobileTheme = mobileTheme(Object.hasOwn(raw, 'mobileTheme') ? raw.mobileTheme : current.mobileTheme, issue.theme);
+  const followUp = repeatInstruction.test(request);
+  const prior = followUp ? await db.prepare(`SELECT COALESCE(effective_prompt,prompt) AS prompt,operation,block_ids
+    FROM assistant_history WHERE issue_id=? AND provider=? ORDER BY rowid DESC LIMIT 1`).bind(issue.id, provider)
+    .first<Pick<ConversationRow, 'prompt' | 'operation' | 'block_ids'>>() : null;
+  if (followUp && !prior) throw new CoreError('Start with an instruction for this issue before asking to repeat it.');
+  const prompt = prior?.prompt ?? request;
+  const targets = selectedBlocks(input, issue, prior?.block_ids);
+  const attachment = await attachedImage(input.attachment, images);
+  const insertImage = input.insertImage === true || prior?.operation === 'image' ||
+    ((attachment || /^(?:please\s+)?(?:insert|add|place|include|embed)\b/i.test(prompt)) && insertionRequest.test(prompt));
+  const requested = requestedOperation(input) ?? prior?.operation;
+  const initialOperation = requested ?? (live ? (placementOnly.test(prompt) ? 'image' : undefined) : operationOf(prompt, targets.size > 0, insertImage));
+  if ((insertImage || initialOperation === 'image') && !attachment) throw new CoreError('Attach an image to insert it.');
+  if (attachment && !insertImage && initialOperation !== 'image' &&
+      /\b(?:describ\w*|analy[sz]\w*|identif\w*|caption|recogniz\w*|what is|what does)\b[^.!?\n]{0,60}\b(?:image|photo|picture|illustration|attachment)\b/i.test(prompt)) {
+    throw new CoreError(live ? 'Use the attachment to place an image with your own alternative text.'
+      : 'Image analysis is unavailable in the simulated assistant. You can place the attachment using your own alternative text.');
+  }
+  if (targets.size && initialOperation && !['rewrite','design','image','answer'].includes(initialOperation)) {
+    throw new CoreError('Choose rewrite, design or image placement for selected blocks.');
+  }
+  let operation = initialOperation ?? 'draft';
+  let proposed = issue;
+  let reply = '';
+  let sources: string[] = [];
+  if (openai && operation !== 'image') {
+    const repositoryCommits = await liveRepositoryContext(db, input.sourceIds);
+    sources = repositoryCommits.map(commit => `${commit.repo}@${commit.branch} · ${commit.sha.slice(0, 8)} · ${commit.title}`);
+    const { results } = await db.prepare(`SELECT prompt,reply FROM assistant_history
+      WHERE issue_id=? AND provider='openai' AND (sources='[]' OR ?) ORDER BY rowid DESC LIMIT 6`)
+      .bind(issue.id, repositoryCommits.length ? 1 : 0).all<{ prompt: string; reply: string }>();
+    const history = results.reverse().map(turn => ({ prompt: turn.prompt.slice(0, 1200), reply: turn.reply.slice(0, 1200) }));
+    ({ operation, proposed, reply } = await proposeWithOpenAI(openai, { prompt, mode: initialOperation, issue, targets, history, repositoryCommits }));
+  } else if (!live) {
+    ({ proposed, reply, sources } = await simulateEdit(db, input, issue, prompt, targets, operation));
+  }
   if (attachment && (insertImage || operation === 'image')) {
     const blocks = [...proposed.content.blocks];
     const lastTarget = blocks.map(block => block.id).reduce((last, id, index) => targets.has(id) ? index : last, -1);
     blocks.splice(lastTarget < 0 ? blocks.length : lastTarget + 1, 0,
       { id: crypto.randomUUID(), kind: 'image', text: '', ...attachment });
     proposed = { ...proposed, content: cleanContent({ ...proposed.content, blocks }) };
+    if (operation === 'answer') operation = 'image';
     reply = [reply, 'Placed the attached image in the proposal.'].filter(Boolean).join(' ');
   } else if (attachment) {
     reply += ' The attached image is available for placement with a separate request.';
@@ -287,9 +353,9 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
 
   const id = crypto.randomUUID();
   const now = await getNow(db);
-  const written = await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at,effective_prompt,block_ids)
-    SELECT ?,id,?,?,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`)
-    .bind(id, request, reply, JSON.stringify(sources), operation, now, prompt, JSON.stringify([...targets]), current.id, current.revision).run();
+  const written = await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at,effective_prompt,block_ids,provider)
+    SELECT ?,id,?,?,?,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`)
+    .bind(id, request, reply, JSON.stringify(sources), operation, now, prompt, JSON.stringify([...targets]), provider, current.id, current.revision).run();
   if (!written.meta.changes) throw new CoreError('The issue changed. Refresh it and try again.', 409);
   return { id, prompt: request, reply, issue: proposed, sources, operation, blockIds: [...targets], createdAt: now };
 }

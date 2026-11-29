@@ -92,9 +92,9 @@ export function Chip({ state, children }: { state: string; children?: ReactNode 
   return <span className={`chip chip--${state.toLowerCase().replace(/[^a-z-]/g, '')}`}><i aria-hidden="true" />{children ?? (state.charAt(0).toUpperCase() + state.slice(1))}</span>;
 }
 
-export function PageHeading({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode }) {
+export function PageHeading({ title, actions }: { title: string; actions?: ReactNode }) {
   return <div className="page-heading">
-    <div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>
+    <div><h1>{title}</h1></div>
     {actions && <div className="heading-actions">{actions}</div>}
   </div>;
 }

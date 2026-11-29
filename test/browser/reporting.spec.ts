@@ -1,6 +1,34 @@
 import { expect, test } from '@playwright/test';
 import type { Audience, Issue } from '../../shared/model';
-import { modal, readApi, runId } from './support';
+import { modal, openSection, readApi, runId } from './support';
+
+test('reuses publication data during navigation and refreshes summaries after deleting a campaign', async ({ page, request }) => {
+  const title = 'Cache review ' + runId;
+  expect((await request.post('/api/issues', { data: { subject: title } })).ok()).toBeTruthy();
+  const reads = new Map([['/api/settings', 0], ['/api/audiences', 0], ['/api/issues?view=summary', 0]]);
+  page.on('request', request => {
+    const url = new URL(request.url());
+    const path = url.pathname + url.search;
+    if (request.method() === 'GET' && reads.has(path)) reads.set(path, reads.get(path)! + 1);
+  });
+  await page.goto('/studio/overview');
+  await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Confirmed memberships \d+/ })).toBeVisible();
+  await openSection(page, 'Campaigns');
+  const row = page.getByRole('row').filter({ hasText: title });
+  await expect(row).toBeVisible();
+  await openSection(page, 'Settings');
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await openSection(page, 'Campaigns');
+  await expect(row).toBeVisible();
+  expect([...reads.values()]).toEqual([1, 1, 1]);
+  await row.getByRole('button', { name: 'Delete ' + title }).click();
+  await modal(page, 'Delete this draft?').getByRole('button', { name: 'Delete draft', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect(reads.get('/api/issues?view=summary')).toBe(2);
+  await openSection(page, 'Overview');
+  await expect(page.getByRole('link', { name: title, exact: true })).toHaveCount(0);
+});
 
 test('explains a missed send, shows bounce details and cancels a removed schedule', async ({ page, request }) => {
   const accepted = async (path: string, data: object) => {
@@ -39,6 +67,16 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await page.getByRole('link', { name: 'Back to issue' }).click();
   await expect(page.getByRole('button', { name: 'Save as template' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(0);
+  await page.getByLabel('Preview text').fill('Updated for a test after the campaign');
+  await page.getByRole('button', { name: 'Send test', exact: true }).click();
+  const retest = modal(page, 'Send a test email');
+  await expect(retest.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+  await retest.getByLabel('Send test to').fill('after-send@example.test');
+  await retest.getByRole('button', { name: 'Send test email' }).click();
+  await expect(retest.getByText('Test sent to after-send@example.test.')).toBeVisible();
+  const inbox = await readApi<{ mailbox: {recipient: string; kind: string; html: string}[] }>(request, '/api/lab');
+  expect(inbox.mailbox.find(mail => mail.recipient === 'after-send@example.test' && mail.kind === 'test')?.html).toContain('Updated for a test after the campaign');
+  await retest.getByRole('button', { name: 'Done' }).click();
 
   const duplicate: Issue = await (await accepted(route + '/duplicate', {})).json();
   const copyRoute = '/api/issues/' + duplicate.id;

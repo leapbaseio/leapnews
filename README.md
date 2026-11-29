@@ -25,7 +25,7 @@ npm test
 
 ## Live Resend delivery
 
-A separate production Worker supports real email and unattended scheduling. Its sender, signed webhooks, public subscription URLs, authentication and dedicated storage are documented in [Production mail](docs/production-mail.md). Run `npm run test:resend` to verify this integration using a local provider fixture.
+A separate production Worker supports Resend delivery, unattended scheduling, an optional OpenAI editorial assistant and read-only GitHub Sources. Capture mode simulates the assistant, GitHub Sources and CRM. See [Production mail and connected services](docs/production-mail.md) for setup, legacy subscription links and the remaining integrations. Run `npm run test:resend` to verify the production Worker with local provider fixtures.
 
 ## Local comparison
 

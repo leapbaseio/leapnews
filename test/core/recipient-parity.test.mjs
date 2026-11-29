@@ -180,3 +180,37 @@ test('copied inactivity drafts limit immediate, retry and scheduled delivery to 
   assert.match(queuedMessage?.html, /href="[^"]+\/keep\/[^"]+"/);
   assert.notEqual(retryMessage.html.match(/\/keep\/[^"]+/)[0], queuedMessage.html.match(/\/keep\/[^"]+/)[0]);
 });
+
+test('legacy link migration retains issued actions without overriding newer consent', async () => {
+  const list = await newAudience();
+  const path = '/api/audiences/' + list.id;
+  const pending = 'legacy-confirm@example.test';
+  const inactive = 'legacy-keep@example.test';
+  const current = new Date((await api('/api/clock')).now).getTime();
+  const originalSend = new Date(current - 86400000).toISOString();
+  const originalRemoval = new Date(current - 2 * 86400000).toISOString();
+  const contactId = () => 'con_' + randomUUID().replaceAll('-', '');
+  await api(path + '/import', { csv: 'email,status,source,evidence,withdrawn_at\n'
+    + pending + ',pending,signup_form,,\n'
+    + inactive + ',unsubscribed,signup_form,' + proof + ',' + originalRemoval });
+  const token = randomUUID().replaceAll('-', '');
+  const data = { links: [
+    { email: pending, contactId: contactId(), confirmation: { token, sentAt: originalSend, count: 1 } },
+    { email: inactive, contactId: contactId(), keep: true, inactiveAt: originalRemoval },
+  ] };
+  const confirm = origin + '/api/confirm?token=' + token;
+  const keep = origin + '/api/keep?c=' + data.links[1].contactId;
+  const unsubscribe = origin + '/api/unsubscribe?c=' + data.links[1].contactId;
+  assert.equal((await fetch(confirm)).status, 410);
+  assert.deepEqual(await api(path + '/legacy-links', data), { matched: 2, unsubscribeLinks: 2, confirmationLinks: 1, keepLinks: 1 });
+  assert.deepEqual(await api(path + '/legacy-links', data), { matched: 2, unsubscribeLinks: 0, confirmationLinks: 0, keepLinks: 0 });
+  assert.equal((await fetch(confirm)).status, 200);
+  assert.equal((await members(list.id)).find(row => row.email === pending).status, 'pending');
+  assert.equal((await fetch(confirm, { method: 'POST' })).status, 200);
+  assert.equal((await fetch(confirm, { method: 'POST' })).status, 410);
+  assert.equal((await fetch(keep)).status, 200);
+  assert.equal((await members(list.id)).find(row => row.email === inactive).status, 'subscribed');
+  assert.equal((await fetch(unsubscribe, { method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) })).status, 200);
+  assert.equal((await fetch(keep)).status, 410);
+  assert.equal((await members(list.id)).find(row => row.email === inactive).status, 'unsubscribed');
+});

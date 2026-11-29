@@ -1,4 +1,22 @@
-import type { Block, Content, Theme } from './model';
+import type { Block, Content, Theme, ThemeFont } from './model';
+
+export const fonts: Record<ThemeFont, { label: string; stack: string }> = {
+  serif: { label: 'Serif', stack: 'Georgia, Times New Roman, serif' },
+  sans: { label: 'Sans serif', stack: 'Arial, Helvetica, sans-serif' },
+  mono: { label: 'Monospace', stack: 'Courier New, monospace' },
+  georgia: { label: 'Georgia', stack: 'Georgia, "Times New Roman", Times, serif' },
+  newsreader: { label: 'Newsreader', stack: 'Newsreader, Georgia, "Times New Roman", serif' },
+  iowan: { label: 'Iowan Old Style', stack: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif' },
+  inter: { label: 'Inter', stack: 'Inter, system-ui, "Segoe UI", Arial, sans-serif' },
+  system: { label: 'System', stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif' },
+};
+
+export const defaultPagePadding = { block: 18, inline: 10 };
+
+export function inheritedMobilePadding(key: string, value: number | undefined) {
+  return key === 'padding' ? Math.min(value ?? Number(defaultTheme.padding), 24)
+    : Math.min(value ?? defaultPagePadding.block, 12);
+}
 
 export const defaultTheme: Theme = {
   paper: '#f4f0e8',

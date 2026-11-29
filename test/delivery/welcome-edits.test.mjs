@@ -146,3 +146,46 @@ test('trailing waits do not defer completion after the last email', async () => 
   assert.equal(activity.filter(row => row.action === 'waiting').length, 0);
   assert.equal(activity.find(row => row.action === 'completed').stepId, flow.steps.at(-1).id);
 });
+
+test('operator confirmation does not enroll people created by CSV', async () => {
+  const audience = await api.audience('Imported confirmation provenance');
+  const flow = await update(await start(audience.id), { status: 'live' });
+  const imported = 'import-origin@example.test';
+  const manual = 'manual-origin@example.test';
+  await api.post('/api/audiences/' + audience.id + '/import', {
+    csv: 'email,status,consent_source\n' + imported + ',pending,manual',
+  });
+  await api.post('/api/audiences/' + audience.id + '/members', { email: manual }, 201);
+  assert.equal((await api.post('/api/audiences/' + audience.id + '/remind')).sent, 2);
+  for (const email of [imported, manual]) {
+    const notice = (await api.lab()).mailbox.find(row => row.recipient === email && row.kind === 'confirmation');
+    await api.request(actionLink(notice, 'confirm', api.origin), { method: 'POST' });
+    assert.equal((await api.member(audience.id, email)).status, 'subscribed');
+  }
+  await api.tick({});
+  assert.equal((await api.member(audience.id, imported)).source, 'manual');
+  assert.deepEqual((await activities(flow)).filter(row => row.action === 'enrolled').map(row => row.email), [manual]);
+  assert.equal((await copiesFor(await api.member(audience.id, imported))).length, 0);
+  assert.equal((await copiesFor(await api.member(audience.id, manual))).length, 1);
+});
+
+test('a bounce during an uncertain welcome handoff preserves the accepted step count', async () => {
+  const audience = await api.audience('Welcome acceptance before exit');
+  const flow = await update(await start(audience.id), { status: 'live' });
+  const step = flow.steps[0];
+  const member = await confirm(audience, 'welcome-bounce');
+  await api.fault(member.email, 'timeout-after-accept');
+  await api.tick({ jobId: (await jobFor(flow, member)).id });
+  const delivery = await forMember(step, member);
+  await api.tick({ jobId: 'delivery-' + delivery.id });
+  const [mail] = await copiesFor(member);
+  assert.ok(mail.providerId);
+  const stamp = (await api.lab()).now;
+  await api.providerEvent({ eventId: randomUUID(), providerId: mail.providerId, type: 'hard-bounce', at: stamp });
+  await api.tick({});
+  const activity = await activities(flow);
+  assert.equal(activity.filter(row => row.stepId === step.id && row.action === 'sent').length, 1);
+  assert.equal(activity.filter(row => row.action === 'exited').length, 1);
+  await api.tick({ minutes: 7 * day });
+  assert.equal((await copiesFor(member)).length, 1);
+});

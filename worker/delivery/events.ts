@@ -84,9 +84,6 @@ export async function recordEvent(db: D1Database, input: unknown, now: string) {
   const outcome = await db.batch(statements);
   if (outcome[0].meta.changes && delivery.kind === 'broadcast') {
     await finalizeBroadcast(db, delivery.issue_id, now);
-    await db.prepare(`UPDATE issues SET status='sent',delivery_detail=NULL,updated_at=?,revision=revision+1
-      WHERE id=? AND status='failed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.id=? AND d.status='accepted')`)
-      .bind(now, delivery.issue_id, delivery.id).run();
   }
   return { eventId: id, deliveryId: delivery.id, duplicate: !outcome[0].meta.changes };
 }
@@ -109,7 +106,8 @@ export async function report(db: D1Database, id: string) {
       min(CASE WHEN e.type='complaint' THEN e.occurred_at END) AS complained
       FROM deliveries d LEFT JOIN provider_events e ON e.delivery_id=d.id WHERE d.issue_id=?
       GROUP BY d.id ORDER BY d.email,d.id`).bind(id),
-    db.prepare(`SELECT json_extract(snapshot,'$.settings.tracking') AS tracking,began_at AS beganAt,completed_at AS completedAt
+    db.prepare(`SELECT json_extract(snapshot,'$.settings.tracking') AS tracking,json_extract(snapshot,'$.sender.email') AS senderEmail,
+      began_at AS beganAt,completed_at AS completedAt
       FROM broadcasts WHERE issue_id=?`).bind(id)
   ]);
   const counts = { total: records.results.length, queued: 0, accepted: 0, skipped: 0, failed: 0, uncertain: 0,
@@ -129,8 +127,9 @@ export async function report(db: D1Database, id: string) {
       bounceType: row.hard_bounce ? 'hard-bounce' : row.soft_bounce ? 'soft-bounce' : null
     };
   });
-  const broadcast = facts.results[0] as unknown as { tracking: number; beganAt: string; completedAt: string | null } | undefined;
+  const broadcast = facts.results[0] as unknown as { tracking: number; senderEmail: string; beganAt: string; completedAt: string | null } | undefined;
   return { counts, recipients, beganAt: broadcast?.beganAt ?? null, completedAt: broadcast?.completedAt ?? null,
+    senderEmail: broadcast?.senderEmail ?? null,
     tracking: Boolean(broadcast?.tracking), trackingDetail: broadcast?.tracking ?
       'Opens depend on image loading and can be triggered by privacy software.' : 'Open and click tracking was off for this broadcast.' };
 }

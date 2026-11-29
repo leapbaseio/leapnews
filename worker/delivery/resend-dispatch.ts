@@ -1,4 +1,5 @@
-import { sendViaResend, type Envelope, type Handoff } from '../provider/resend';
+import { reserveResendSlot, sendViaResend, type Envelope, type Handoff } from '../provider/resend';
+import { webhookSigningSecret } from '../provider/tracking';
 import { finalizeBroadcast } from './broadcast';
 import { reengagementStillNeeded } from './inactivity';
 import {
@@ -7,7 +8,7 @@ import {
 } from './store';
 
 type DueIntent = Intent & { eligible: number; ready: number };
-type Outcome = { status: DeliveryStatus; detail: string | null; retryAt?: string; receipt?: string };
+type Outcome = { status: DeliveryStatus; detail: string | null; retryAt?: string; receipt?: string; rateLimited?: boolean };
 
 const eligible = (delivery: string) => '(' + intentEligible(delivery) + ' AND ' + reengagementStillNeeded(delivery) + ')';
 const matchesDue = `id=? AND status=? AND attempts=? AND write_token IS ? AND ${intentActive('deliveries')}
@@ -35,6 +36,11 @@ function closeWithoutAttempt(intent: DueIntent, now: string): Outcome | undefine
 
 function handoffOutcome(handoff: Handoff, intent: DueIntent, now: string): Outcome {
   if (handoff.state === 'accepted') return { status: 'accepted', detail: null, receipt: handoff.receipt };
+  if (handoff.state === 'throttled') {
+    const deadline = intent.first_attempt_at && addTime(intent.first_attempt_at, DEDUP_WINDOW - MINUTE);
+    const retryAt = intent.status === 'uncertain' && deadline && deadline < handoff.retryAt ? deadline : handoff.retryAt;
+    return { status: intent.status, detail: handoff.detail, retryAt, rateLimited: true };
+  }
   const uncertain = handoff.state === 'uncertain' || intent.status === 'uncertain';
   const canRetry = intent.cycle_attempts + 1 < RETRY_LIMIT && handoff.state !== 'failed';
   const retryAt = canRetry ? addTime(now, (intent.cycle_attempts + 1) * MINUTE) : undefined;
@@ -47,13 +53,15 @@ async function settle(db: D1Database, job: Job, intent: DueIntent, now: string, 
   const condition = claim ? "id=? AND status='uncertain' AND write_token=?" : matchesDue;
   const result = await db.batch([
     db.prepare(`UPDATE deliveries SET status=?,detail=?,provider_id=coalesce(provider_id,?),
-      accepted_at=coalesce(accepted_at,?),write_token=? WHERE ${condition}`)
+      accepted_at=coalesce(accepted_at,?),write_token=?,cycle_attempts=cycle_attempts-?,
+      first_attempt_at=CASE WHEN ? THEN NULL ELSE first_attempt_at END WHERE ${condition}`)
       .bind(outcome.status, outcome.detail, outcome.receipt ?? null, outcome.receipt ? now : null, token,
+        Number(Boolean(outcome.rateLimited)), Number(Boolean(outcome.rateLimited) && intent.status === 'queued'),
         ...(claim ? [intent.id, claim] : guardArguments(intent, job, now))),
     db.prepare(`UPDATE delivery_jobs SET status=?,due_at=?,detail=? WHERE id=? AND status='queued' AND ${settled}`)
       .bind(outcome.retryAt ? 'queued' : 'done', outcome.retryAt ?? job.due_at, outcome.detail, job.id, intent.id, token),
     db.prepare(`INSERT OR IGNORE INTO mailbox (id,kind,recipient,subject,html,headers,created_at,delivery_id,sender,receipt,message_key)
-      SELECT 'mail-'||id,kind,email,subject,html,headers,first_attempt_at,id,json_extract(snapshot,'$.sender.email'),provider_id,id
+      SELECT 'mail-'||id,kind,email,subject,html,headers,first_attempt_at,id,json_extract(snapshot,'$.sender.email'),provider_id,coalesce(resend_key,id)
       FROM deliveries WHERE id=? AND write_token=? AND status='accepted' AND provider_id IS NOT NULL`)
       .bind(intent.id, token),
     db.prepare(`UPDATE inactivity_asks SET status='excluded' WHERE delivery_id=? AND status='waiting'
@@ -68,9 +76,23 @@ async function settle(db: D1Database, job: Job, intent: DueIntent, now: string, 
 }
 
 export async function dispatchResend(db: D1Database, job: Job, intent: DueIntent, envelope: Envelope) {
-  const now = new Date().toISOString();
+  let now = new Date().toISOString();
   const closed = closeWithoutAttempt(intent, now);
   if (closed) return await settle(db, job, intent, now, closed);
+  const signing = await webhookSigningSecret(db);
+  const retryAt = signing ? await reserveResendSlot(db) : addTime(now, MINUTE);
+  now = new Date().toISOString();
+  const expired = closeWithoutAttempt(intent, now);
+  if (expired) return await settle(db, job, intent, now, expired);
+  if (retryAt) {
+    const deadline = intent.status === 'uncertain' && intent.first_attempt_at && addTime(intent.first_attempt_at, DEDUP_WINDOW - MINUTE);
+    const resumeAt = deadline && deadline < retryAt ? deadline : retryAt;
+    const detail = signing ? 'Waiting for Resend’s request limit.' : 'Set up signed delivery events under Settings → Integrations.';
+    await db.prepare(`UPDATE delivery_jobs SET due_at=?,detail=? WHERE id=? AND status='queued' AND due_at=?
+      AND EXISTS (SELECT 1 FROM deliveries WHERE ${matchesDue})`)
+      .bind(resumeAt, detail, job.id, job.due_at, ...guardArguments(intent, job, now)).run();
+    return;
+  }
   const token = uid();
   const leaseEnd = addTime(now, MINUTE);
   // A pre-network claim freezes the payload and treats process loss as uncertain acceptance.
@@ -89,6 +111,6 @@ export async function dispatchResend(db: D1Database, job: Job, intent: DueIntent
       AND ${intentActive('d')} AND ${eligible('d')} AND ${intentMayHandOff('d')}`)
     .bind(job.id, leaseEnd, token).first();
   if (!liveClaim || Date.now() >= Date.parse(leaseEnd)) return;
-  const handoff = await sendViaResend(envelope, intent.id, intent.id);
+  const handoff = await sendViaResend(db, envelope, intent.resend_key ?? intent.id, intent.id);
   await settle(db, job, intent, now, handoffOutcome(handoff, intent, now), token);
 }

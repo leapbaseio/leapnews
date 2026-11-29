@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Clock3, Copy, FilePenLine, Plus, Send, Trash2, Users } from 'lucide-react';
-import type { Audience, Issue, Template } from '../shared/model';
+import type { Issue, IssueSummary, Template } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
+import { useStudioData } from './studio-data';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, Link, LoadError, Modal, PageHeading, Pending, navigate, useAction, useData } from './ui';
 
 export const issuePath = (id: string) => '/studio/mail/' + localPath(id);
 export const flowPath = (id: string) => '/studio/automations/' + localPath(id);
+const campaignState = (issue: IssueSummary) => issue.deliveryPartial ? 'partial' : issue.status;
+
+export function CampaignStatus({ issue }: { issue: IssueSummary }) {
+  return issue.deliveryPartial ? <Chip state="warning">Partial send</Chip> : <Chip state={issue.status} />;
+}
 
 export function NewIssue({ onClose, template }: { onClose: () => void; template?: Template }) {
   const library = useData(() => api<Template[]>('/api/templates'));
@@ -36,25 +42,25 @@ export function NewIssue({ onClose, template }: { onClose: () => void; template?
 }
 
 export function Overview() {
-  const issues = useData(() => api<Issue[]>('/api/issues'));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const issues = useStudioData('campaigns');
+  const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
   return <>
     <PageHeading title="Overview" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
     <div className="queue-counts" aria-label="Publication totals">
-      {['draft','scheduled','sent'].map(status => <Link key={status} href={'/studio/mail?status=' + status}><span>{status === 'draft' ? 'Drafts' : status === 'sent' ? 'Sent' : 'Scheduled'}</span><strong>{issues.data?.filter(issue => issue.status === status).length ?? '—'}</strong></Link>)}
+      {['draft','scheduled','sent'].map(status => <Link key={status} href={'/studio/mail?status=' + status}><span>{status === 'draft' ? 'Drafts' : status === 'sent' ? 'Sent' : 'Scheduled'}</span><strong>{issues.data?.filter(issue => campaignState(issue) === status).length ?? '—'}</strong></Link>)}
       <Link href="/studio/audience"><span>Confirmed memberships</span><strong>{audiences.data?.reduce((n,a) => n + a.subscribed,0) ?? '—'}</strong></Link>
     </div>
     <div className="two-up">
       <section className="panel stack"><h2>Recent campaigns</h2>
         {issues.error && <LoadError error={issues.error} retry={issues.refresh} />}
-        {issues.loading && <Pending label="Loading campaigns…" />}
-        {issues.data?.slice(0,5).map(issue => <div className="section-heading" key={issue.id}><Link className="table-link" href={issuePath(issue.id)}>{issue.subject}</Link><Chip state={issue.status} /></div>)}
+        {issues.loading && !issues.data && <Pending label="Loading campaigns…" />}
+        {issues.data?.slice(0,5).map(issue => <div className="section-heading" key={issue.id}><Link className="table-link" href={issuePath(issue.id)}>{issue.subject}</Link><CampaignStatus issue={issue} /></div>)}
         {issues.data?.length === 0 && <p>No campaigns yet.</p>}<Link className="text-link" href="/studio/mail">All campaigns</Link>
       </section>
       <section className="panel stack"><h2>Audiences</h2>
         {audiences.error && <LoadError error={audiences.error} retry={audiences.refresh} />}
-        {audiences.loading && <Pending label="Loading audiences…" />}
+        {audiences.loading && !audiences.data && <Pending label="Loading audiences…" />}
         {audiences.data?.map(list => <div className="section-heading" key={list.id}><Link className="table-link" href={'/studio/audience?list=' + localPath(list.id)}>{list.name}</Link><span>{list.subscribed} confirmed</span></div>)}
         {audiences.data?.length === 0 && <p>No audiences yet.</p>}
       </section>
@@ -62,16 +68,16 @@ export function Overview() {
   </>;
 }
 export function Mail({ search }: { search: string }) {
-  const list = useData(() => api<Issue[]>('/api/issues'));
+  const list = useStudioData('campaigns');
   const clock = useData(() => api<{ now: string }>('/api/clock').catch(() => ({ now: '' })));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
-  const [remove, setRemove] = useState<Issue>();
+  const [remove, setRemove] = useState<IssueSummary>();
   const [query, setQuery] = useState('');
   const action = useAction();
   const status = new URLSearchParams(search).get('status') || 'all';
-  const filtered = (list.data ?? []).filter((item) => (status === 'all' || item.status === status) && (item.subject || 'Untitled issue').toLowerCase().includes(query.toLowerCase()));
-  const duplicate = (issue: Issue) => void action.run(async () => navigate(issuePath((await request<Issue>('/api/issues/' + localPath(issue.id) + '/duplicate', 'POST')).id)));
+  const filtered = (list.data ?? []).filter((item) => (status === 'all' || campaignState(item) === status) && (item.subject || 'Untitled issue').toLowerCase().includes(query.toLowerCase()));
+  const duplicate = (issue: IssueSummary) => void action.run(async () => navigate(issuePath((await request<Issue>('/api/issues/' + localPath(issue.id) + '/duplicate', 'POST')).id)));
   return <>
     <PageHeading title="Campaigns" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
     <section className="queue-counts" aria-label="Campaign totals">
@@ -82,7 +88,7 @@ export function Mail({ search }: { search: string }) {
       ] as const).map(({ label, status, Icon }) =>
         <Link key={status} href={'/studio/mail?status=' + status}>
           <span><Icon size={15} aria-hidden="true" />{label}</span>
-          <strong>{list.data ? list.data.filter(issue => issue.status === status).length : '—'}</strong>
+          <strong>{list.data ? list.data.filter(issue => campaignState(issue) === status).length : '—'}</strong>
         </Link>
       )}
       <Link href="/studio/audience">
@@ -92,7 +98,7 @@ export function Mail({ search }: { search: string }) {
     </section>
     <div className="toolbar">
       <nav className="tabs" aria-label="Filter issues">
-        {['all', 'draft', 'scheduled', 'sending', 'sent', 'failed'].map((state) => <Link aria-current={state === status ? 'page' : undefined} href={'/studio/mail' + (state === 'all' ? '' : '?status=' + state)} key={state}>{state === 'all' ? 'All campaigns' : state.charAt(0).toUpperCase() + state.slice(1)}</Link>)}
+        {['all', 'draft', 'scheduled', 'sending', 'sent', 'partial', 'failed'].map((state) => <Link aria-current={state === status ? 'page' : undefined} href={'/studio/mail' + (state === 'all' ? '' : '?status=' + state)} key={state}>{state === 'all' ? 'All campaigns' : state === 'partial' ? 'Partial sends' : state.charAt(0).toUpperCase() + state.slice(1)}</Link>)}
       </nav>
       <input type="search" aria-label="Search campaigns" placeholder="Search campaigns" value={query} onChange={(event) => setQuery(event.target.value)} />
     </div>
@@ -103,7 +109,7 @@ export function Mail({ search }: { search: string }) {
       <thead><tr><th>Campaign</th><th>Status</th><th>Audience</th><th>Last edited</th><th><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{filtered.map((item) => <tr key={item.id}>
         <td><Link className="table-link" href={issuePath(item.id)}>{item.subject || 'Untitled issue'}</Link>{item.preheader && <small className="block-text">{item.preheader}</small>}{item.deliveryDetail && <small className="block-text">{item.deliveryDetail}</small>}</td>
-        <td><Chip state={item.status} />{item.scheduledAt && <small className="block-text">{clock.data?.now && clock.data.now >= item.scheduledAt ? 'Overdue · ' : ''}{dateLabel(item.scheduledAt, true)}</small>}</td>
+        <td><CampaignStatus issue={item} />{item.scheduledAt && <small className="block-text">{clock.data?.now && clock.data.now >= item.scheduledAt ? 'Overdue · ' : ''}{dateLabel(item.scheduledAt, true)}</small>}</td>
         <td>{audiences.data?.find((list) => list.id === item.audienceId)?.name || '—'}</td><td>{dateLabel(item.updatedAt)}</td>
         <td><div className="row-actions">{['sending', 'sent', 'failed'].includes(item.status) && <Link className="text-link" href={issuePath(item.id) + '/report'}>Results</Link>}
           <Button variant="quiet" onClick={() => duplicate(item)} disabled={action.busy} aria-label={'Duplicate ' + (item.subject || 'issue')}><Copy size={16} aria-hidden="true" /></Button>
@@ -114,7 +120,6 @@ export function Mail({ search }: { search: string }) {
     {creating && <NewIssue onClose={() => setCreating(false)} />}
     {remove && <Confirm title={remove.status === 'draft' ? 'Delete this draft?' : 'Delete this campaign?'} action={remove.status === 'draft' ? 'Delete draft' : 'Delete campaign'} onClose={() => setRemove(undefined)} onConfirm={async () => {
       await request('/api/issues/' + localPath(remove.id), 'DELETE');
-      list.refresh();
     }}><p>“{remove.subject || 'Untitled issue'}” will be deleted.{remove.status === 'scheduled' ? ' Its scheduled send will be cancelled.' : ''}</p></Confirm>}
   </>;
 }
@@ -124,7 +129,7 @@ export function Templates() {
   const [creating, setCreating] = useState<Template>();
   const [remove, setRemove] = useState<Template>();
   return <>
-    <PageHeading eyebrow="Design library" title="Templates" description="Start from an editorial layout, or reuse a design saved from one of your issues." actions={<Link className="button button--secondary" href="/studio/mail">Open campaigns <ArrowRight size={16} aria-hidden="true" /></Link>} />
+    <PageHeading title="Templates" actions={<Link className="button button--secondary" href="/studio/mail">Open campaigns <ArrowRight size={16} aria-hidden="true" /></Link>} />
     {catalog.error && <LoadError error={catalog.error} retry={catalog.refresh} />}
     {catalog.loading && !catalog.data && <Pending label="Loading the library…" />}
     {catalog.data && [true, false].map((builtIn) => {

@@ -1,5 +1,5 @@
-import { createIssue, getSettings } from '../core/store';
-import { addTime, audienceExists, clock, DAY, eligibility, GRACE_DAYS, invalid, conflict, type Job } from './store';
+import { createIssue, getSettings, readNow } from '../core/store';
+import { addTime, audienceExists, DAY, eligibility, GRACE_DAYS, invalid, conflict, type Job } from './store';
 
 export function inactivityDays(value: unknown) {
   if (value === null || value === undefined || value === '') return 90;
@@ -14,12 +14,20 @@ export const engagementSince = (email: string, since: string) => `(
     WHERE tracked_mail.email=${email} AND engagement_event.type IN ('open','click') AND engagement_event.occurred_at>=${since}
   ) OR EXISTS (
     SELECT 1 FROM inactivity_asks k WHERE k.email=${email} AND k.kept_at>=${since}
+  ) OR EXISTS (
+    SELECT 1 FROM legacy_keep_links k WHERE k.email=${email} AND k.kept_at>=${since}
   )
 )`;
 
+function sendEligibilityCutoff(delivery: string) {
+  return `strftime('%Y-%m-%dT%H:%M:%fZ',${delivery}.created_at,printf('-%d days',
+    coalesce(json_extract(${delivery}.snapshot,'$.issue.inactivityDays'),
+      (SELECT i.inactivity_days FROM issues i WHERE i.id=${delivery}.issue_id),90)))`;
+}
+
 export const reengagementStillNeeded = (delivery: string) => `(
   ${delivery}.keep_token IS NULL OR (
-    NOT ${engagementSince(`${delivery}.email`, `${delivery}.created_at`)}
+    NOT ${engagementSince(`${delivery}.email`, sendEligibilityCutoff(delivery))}
     AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=${delivery}.member_id AND m.consent_at>=${delivery}.created_at)
     AND EXISTS (SELECT 1 FROM settings WHERE tracking=1 AND tracking_started_at<=${delivery}.created_at)
   )
@@ -37,7 +45,8 @@ export function inactivityEligible(member: string) {
         AND p.occurred_at>=max(${member}.created_at,coalesce(${member}.consent_at,''),rules.tracking_at,coalesce((
           SELECT max(e.occurred_at) FROM provider_events e JOIN deliveries tracked ON tracked.id=e.delivery_id
           WHERE tracked.email=${member}.email AND e.type IN ('open','click')
-        ),''),coalesce((SELECT max(k.kept_at) FROM inactivity_asks k WHERE k.email=${member}.email),''))
+        ),''),coalesce((SELECT max(k.kept_at) FROM inactivity_asks k WHERE k.email=${member}.email),''),
+          coalesce((SELECT max(k.kept_at) FROM legacy_keep_links k WHERE k.email=${member}.email),''))
     )>=5
   `;
 }
@@ -46,7 +55,7 @@ const askStillEligible = (ask: string) => `(
   EXISTS (
     SELECT 1 FROM members m WHERE m.id=${ask}.member_id AND m.audience_id=${ask}.audience_id
       AND m.email=${ask}.email AND ${eligibility('m')} AND coalesce(m.consent_at,'')<${ask}.began_at
-  ) AND NOT ${engagementSince(`${ask}.email`, `${ask}.began_at`)}
+  ) AND NOT ${engagementSince(`${ask}.email`, `(SELECT ${sendEligibilityCutoff('prior')} FROM deliveries prior WHERE prior.id=${ask}.delivery_id)`)}
   AND NOT EXISTS (
     SELECT 1 FROM provider_events e WHERE e.delivery_id=${ask}.delivery_id AND e.type IN ('soft-bounce','hard-bounce','complaint')
   )
@@ -75,7 +84,7 @@ export async function inactivityHealth(db: D1Database, now: string, days: number
 
 export async function inactivityReview(db: D1Database, audienceId: string, days: number) {
   await audienceExists(db, audienceId);
-  const now = await clock(db);
+  const now = await readNow(db);
   const health = await inactivityHealth(db, now, days);
   const qualified = health.ready ? await db.prepare(`SELECT count(*) AS count FROM members m
     CROSS JOIN (SELECT ? AS cutoff, ? AS tracking_at) rules WHERE m.audience_id=? AND ${inactivityEligible('m')}`)

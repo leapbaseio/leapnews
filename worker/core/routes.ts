@@ -1,26 +1,33 @@
-import { liveMail, publicationOrigin } from '../provider/resend';
+import { githubSourcesConfig } from '../provider/github';
+import { openAIConfig } from '../provider/openai';
+import { liveMail, publicationOrigin, verifiedSenderDomains } from '../provider/resend';
+import { configureTracking, trackingSetup } from '../provider/tracking';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env';
 import type { Issue } from '../../shared/model';
 import { canConfirm, confirm, createAudience, createMember, listAudiences, listMembers, publicPage, subscriptionPagePolicy, removeMember, sendReminders, signup, signupAudienceId, unsubscribe, unsubscribeIdentity } from './consent';
 import { exportContacts, importCsv } from './csv';
+import { importLegacyLinks, originalContactId } from './legacy-links';
 import { addSource, assistantHistory, importCrm, listCommits, listCrm, listSources, proposeEdit, removeSource } from './integrations';
 import { escapeHtml, renderBlock, renderEmail, type Recipient } from './render';
 import { previewKeepLink, primaryDisplayId } from '../../shared/email';
-import { audienceExists, createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
+import { audienceExists, createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listIssueSummaries, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
 import { cleanContent, cleanTheme, CoreError, emptyContent, field, line, mobileTheme, object, subjectFrom } from './values';
 
 const core = new Hono<AppEnv>();
 
 core.onError((error, c) => {
   if (error instanceof CoreError) return c.json({ error: error.message }, error.status);
+  if (error instanceof HTTPException) return error.res ?? c.json({ error: error.message }, error.status);
   if (error instanceof SyntaxError) return c.json({ error: 'The request contains invalid data.' }, 400);
   console.error(error);
   return c.json({ error: 'The operation could not be completed.' }, 500);
 });
 
-core.get('/api/issues', async c => c.json(await listIssues(c.env.DB)));
+core.get('/api/issues', async c => c.json(c.req.query('view') === 'summary'
+  ? await listIssueSummaries(c.env.DB) : await listIssues(c.env.DB)));
 core.post('/api/issues', async c => {
   const input = object(await c.req.json());
   const issue = await createIssue(c.env.DB, {
@@ -52,7 +59,7 @@ core.delete('/api/issues/:id', async c => {
 core.post('/api/issues/:id/duplicate', async c => c.json(await duplicateIssue(c.env.DB, c.req.param('id')), 201));
 
 const sample: Recipient = { email: 'ari@example.test', firstName: 'Ari', lastName: 'Silva' };
-const htmlPolicy = "default-src 'none'; img-src http: https:; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
+const templatePreviewPolicy = "default-src 'none'; img-src http: https:; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
 core.post('/api/preview', async c => {
   const input = object(await c.req.json());
   const raw = object(input.issue);
@@ -85,8 +92,11 @@ core.get('/api/templates/:id/preview', async c => {
     ...template, subject: subjectFrom(template.content), preheader: '', status: 'draft', audienceId: null,
     templateId: template.id, scheduledAt: null, createdAt: '', updatedAt: '', revision: 0,
   };
-  c.header('Content-Security-Policy', htmlPolicy);
-  return c.html(renderEmail(issue, await getSettings(c.env.DB), sample, { origin: publicationOrigin(new URL(c.req.url).origin) }));
+  const html = renderEmail(issue, await getSettings(c.env.DB), sample, { origin: publicationOrigin(new URL(c.req.url).origin) });
+  return c.html(html, 200, {
+    'Content-Security-Policy': templatePreviewPolicy,
+    'X-Frame-Options': 'SAMEORIGIN',
+  });
 });
 core.delete('/api/templates/:id', async c => {
   await deleteTemplate(c.env.DB, c.req.param('id'));
@@ -95,10 +105,30 @@ core.delete('/api/templates/:id', async c => {
 
 function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
   const senders = [senderReadiness(settings), ...(settings.senders ?? []).map(sender => senderReadiness(settings, sender.email))];
-  return { ...settings, mailMode: liveMail() ? 'resend' : 'capture', senderReadiness: senders };
+  const live = liveMail();
+  const assistant = openAIConfig(live);
+  const github = githubSourcesConfig(live);
+  return { ...settings, mailMode: live ? 'resend' : 'capture', senderReadiness: senders,
+    assistantProvider: live ? (assistant ? 'openai' : null) : 'capture', assistantModel: assistant?.model ?? null,
+    githubSourceRepo: github?.repo ?? null,
+    ...(live ? { assistantEnabled: !!assistant && settings.assistantEnabled, assistantAvailable: !!assistant,
+      githubEnabled: !!github && settings.githubEnabled, crmEnabled: false, crmAvailable: false } : {}) };
 }
-core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
-core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
+core.get('/api/settings', async c => c.json({
+  ...presentedSettings(await getSettings(c.env.DB)),
+  operator: c.get('operator'),
+}));
+core.patch('/api/settings', async c => c.json({
+  ...presentedSettings(await updateSettings(c.env.DB, await c.req.json())),
+  operator: c.get('operator'),
+}));
+core.get('/api/settings/senders', async c => liveMail() ? c.json({ domains: await verifiedSenderDomains() }) : c.notFound());
+core.get('/api/tracking', async c => liveMail() ? c.json(await trackingSetup(c.env.DB, new URL(c.req.url).origin)) : c.notFound());
+core.post('/api/tracking', async c => c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin)));
+core.put('/api/tracking/secret', async c => {
+  const input = object(await c.req.json());
+  return c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin, { secret: input.secret }));
+});
 core.get('/api/audiences', async c => c.json(await listAudiences(c.env.DB)));
 core.post('/api/audiences', async c => c.json(await createAudience(c.env.DB, object(await c.req.json()).name), 201));
 core.get('/api/audiences/:id/members', async c => {
@@ -118,6 +148,11 @@ core.get('/api/audiences/:id/export', async c => {
   return c.body(result);
 });
 core.post('/api/audiences/:id/import', async c => c.json(await importCsv(c.env.DB, c.req.param('id'), object(await c.req.json()))));
+core.post('/api/audiences/:id/legacy-links', async c => {
+  const raw = await c.req.text();
+  if (raw.length > 400_000) throw new CoreError('This link import is too large.', 413);
+  return c.json(await importLegacyLinks(c.env.DB, c.req.param('id'), object(JSON.parse(raw))));
+});
 core.post('/api/audiences/:id/remind', async c => {
   const text = await c.req.text();
   const input = text.trim() ? object(JSON.parse(text)) : {};
@@ -125,13 +160,14 @@ core.post('/api/audiences/:id/remind', async c => {
 });
 core.get('/api/crm/contacts', async c => c.json(await listCrm(c.env.DB, c.req.query())));
 core.post('/api/audiences/:id/import-crm', async c => c.json(await importCrm(c.env.DB, c.req.param('id'), object(await c.req.json()))));
-core.get('/api/sources', async c => c.json(await listSources(c.env.DB)));
+core.get('/api/sources', async c => c.json(await listSources(c.env.DB), 200, { 'Cache-Control': 'private, no-store' }));
 core.post('/api/sources', async c => c.json(await addSource(c.env.DB, object(await c.req.json())), 201));
 core.delete('/api/sources/:id', async c => {
   await removeSource(c.env.DB, c.req.param('id'));
   return c.json({ ok: true });
 });
-core.get('/api/sources/:id/commits', async c => c.json(await listCommits(c.env.DB, c.req.param('id'), c.req.query('q'))));
+core.get('/api/sources/:id/commits', async c => c.json(await listCommits(c.env.DB, c.req.param('id'), c.req.query('q')), 200,
+  { 'Cache-Control': 'private, no-store' }));
 core.get('/api/issues/:id/assistant', async c => c.json(await assistantHistory(c.env.DB, c.req.param('id'))));
 core.post('/api/assistant', async c => c.json(await proposeEdit(c.env.DB, object(await c.req.json()), c.env.IMAGES)));
 
@@ -258,7 +294,7 @@ core.on(['GET', 'POST'], '/api/confirm', c => {
 });
 core.on(['GET', 'POST'], '/api/unsubscribe', c => {
   const value = c.req.query('c') ?? '';
-  const token = /^con_[a-f0-9]{32}$/.test(value) ? value : 'expired';
+  const token = originalContactId.test(value) ? value : 'expired';
   return c.redirect('/unsubscribe/' + encodeURIComponent(token), 307);
 });
 core.get('/confirm/:token', async c => {
