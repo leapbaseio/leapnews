@@ -179,7 +179,7 @@ input:disabled, select:disabled, textarea:disabled { opacity: .63; }
 fieldset { min-width: 0; padding: 13px; margin: 0; border: 1px solid var(--rule); border-radius: 4px; }
 .plain-fieldset { padding: 0; border: 0; }
 legend { padding: 0 5px; font-weight: 650; color: var(--muted); }
-.table-wrap { overflow: auto; min-width: 0; max-width: 100%; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); }
+.table-wrap { position: relative; overflow: auto; min-width: 0; max-width: 100%; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th { background: #f0ebe1; font-size: 12px; font-weight: 720; }
 td, th { padding: 12px 15px; vertical-align: top; overflow-wrap: anywhere; }
