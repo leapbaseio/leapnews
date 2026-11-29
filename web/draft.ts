@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Issue } from '../shared/model';
 import { ApiError, authored, localPath, message, reconcile, request, same, subjectOf } from './api';
-import type { IssueEdits } from './api';
+
 
 type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
+type AuthoredEdit = { before: Issue; after: Issue };
 
 export function useDraft(seed: Issue) {
   const [issue, setIssue] = useState(seed);
@@ -15,8 +16,8 @@ export function useDraft(seed: Issue) {
   const base = useRef(seed);
   const currentSave = useRef<Promise<Issue> | null>(null);
   const timer = useRef<number>(undefined);
-  const undo = useRef<IssueEdits[]>([]);
-  const redo = useRef<IssueEdits[]>([]);
+  const undo = useRef<AuthoredEdit[]>([]);
+  const redo = useRef<AuthoredEdit[]>([]);
   const lastEdit = useRef({ key: '', time: 0 });
 
   const apply = useCallback((value: Issue) => {
@@ -45,7 +46,10 @@ export function useDraft(seed: Issue) {
           const remote = failure instanceof ApiError && failure.status === 409 ? failure.data.issue as Issue | undefined : undefined;
           if (remote && races++ < 4) {
             const merged = reconcile(basis, active.current, remote);
-            if (!same(basis.content, merged.content)) merged.subject = subjectOf(merged);
+            const editor = active.current;
+            if (!same(basis.content, editor.content) && editor.subject === subjectOf(editor) && (remote.subject === subjectOf(remote) || editor.subject !== basis.subject)) {
+              merged.subject = subjectOf(merged);
+            }
             base.current = remote;
             apply(merged);
             setConflict('Merged changes from another editor. Your edits took precedence where they overlapped.');
@@ -77,12 +81,19 @@ export function useDraft(seed: Issue) {
   function change(update: (issue: Issue) => Issue, key = '') {
     const previous = active.current;
     const next = update(previous);
-    if (!same(previous.content, next.content) && previous.subject === next.subject) next.subject = subjectOf(next);
+    if (!same(previous.content, next.content) && previous.subject === next.subject) {
+      const before = subjectOf(previous);
+      const after = subjectOf(next);
+      if (before !== after || previous.subject === before) next.subject = after;
+    }
     if (same(previous, next)) return;
     if (!same(authored(previous), authored(next))) {
       const time = Date.now();
       if (!key || key !== lastEdit.current.key || time - lastEdit.current.time > 1100) {
-        undo.current = [...undo.current.slice(-39), authored(previous)];
+        undo.current = [...undo.current.slice(-39), { before: previous, after: next }];
+      } else {
+        const latest = undo.current.at(-1);
+        if (latest) latest.after = next;
       }
       lastEdit.current = { key, time };
       redo.current = [];
@@ -95,12 +106,14 @@ export function useDraft(seed: Issue) {
   function restore(direction: 'undo' | 'redo') {
     const from = direction === 'undo' ? undo : redo;
     const to = direction === 'undo' ? redo : undo;
-    const previous = from.current.pop();
-    if (!previous) return;
-    to.current = [...to.current.slice(-39), authored(active.current)];
+    const edit = from.current.pop();
+    if (!edit) return;
+    to.current = [...to.current.slice(-39), edit];
     lastEdit.current = { key: '', time: 0 };
     setHistoryCount({ undo: undo.current.length, redo: redo.current.length });
-    apply({ ...active.current, ...previous });
+    const [starting, intended] = direction === 'undo' ? [edit.after, edit.before] : [edit.before, edit.after];
+    const merged = reconcile(starting, intended, active.current);
+    apply({ ...active.current, ...authored(merged) });
     queue();
   }
 

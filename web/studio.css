@@ -316,7 +316,7 @@ pre.code-input { max-height: 400px; overflow: auto; padding: 9px; margin: 0; bac
 }
 @media (max-width: 630px) {
   .sidebar { padding-inline: 14px; }
-  .sidebar-nav { margin-inline: -14px; padding-inline: 14px; }
+  .sidebar-nav { margin-inline: 0; padding-inline: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
   .sidebar-nav a { font-size: 13px; gap: 5px; padding-inline: 8px; }
   .sidebar-nav svg { width: 15px; height: 15px; }
   .sidebar-footer > a svg:last-child { display: none; }
@@ -338,7 +338,6 @@ pre.code-input { max-height: 400px; overflow: auto; padding: 9px; margin: 0; bac
   .desk-counts a:nth-child(n + 3) { border-top: 1px solid var(--rule); }
   .desk-counts strong { font-size: 42px; }
   .desk-bottom, .editor-grid, .two-up, .assistant-grid, .flow-grid { grid-template-columns: 1fr; }
-  .editor-aside { grid-row: 1; }
   .editor-heading { display: grid; align-items: start; gap: 13px; }
   .editor-heading h1 { font-size: clamp(48px, 12vw, 62px); }
   .heading-actions { flex: auto; }
@@ -357,6 +356,7 @@ pre.code-input { max-height: 400px; overflow: auto; padding: 9px; margin: 0; bac
 @media (max-width: 380px) {
   .brand strong { font-size: 23px; }
   .brand small { font-size: 9px; }
+  .sidebar-nav a { padding-inline: 5px; gap: 4px; font-size: 12px; }
   .sidebar-footer > a { font-size: 12px; }
   .recent-list a { gap: 7px; padding-inline: 11px; }
   .recent-arrow { display: none; }

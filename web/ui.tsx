@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
@@ -116,7 +116,14 @@ export function LoadError({ error, retry }: { error: string; retry: () => void }
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+  const id = useId();
+  return <label className="field">
+    <span id={id}>{label}</span>
+    {Children.map(children, (child) => isValidElement<{ 'aria-labelledby'?: string; 'aria-describedby'?: string }>(child) && ['input', 'select', 'textarea'].includes(String(child.type))
+      ? cloneElement(child, { 'aria-labelledby': id, 'aria-describedby': hint ? id + '-hint' : child.props['aria-describedby'] })
+      : child)}
+    {hint && <small id={id + '-hint'}>{hint}</small>}
+  </label>;
 }
 
 export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {

@@ -48,7 +48,7 @@ export function subjectOf(issue: Issue) {
   const display = issue.content.blocks.find((block) => block.kind === 'heading' && block.preset === 'display' && block.text.trim());
   const heading = issue.content.blocks.find((block) => block.kind === 'heading' && block.text.trim());
   const body = issue.content.blocks.find((block) => block.kind === 'text' && block.text.trim());
-  return (display?.text || issue.content.title.trim() || heading?.text || body?.text.slice(0, 80) || 'Untitled issue').trim().replace(/\s+/g, ' ');
+  return (issue.content.title.trim() || display?.text || heading?.text || body?.text.slice(0, 80) || 'Untitled issue').trim().replace(/\s+/g, ' ');
 }
 
 export interface IssueEdits {
