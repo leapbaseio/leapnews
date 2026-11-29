@@ -18,6 +18,15 @@ app.use('*', async (c,next) => {
   const path = c.req.path;
   const config = liveMail();
   if (config) {
+    const url = new URL(c.req.url);
+    if (url.protocol !== 'https:') {
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.text('Use HTTPS for this request.', 400);
+      const destination = new URL(config.PUBLIC_ORIGIN!);
+      destination.pathname = url.pathname;
+      destination.search = url.search;
+      return c.redirect(destination.href, 308);
+    }
+    c.header('Strict-Transport-Security', 'max-age=31536000');
     const localOnly = /^\/api\/(?:lab|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$/;
     const assistant = /^\/api\/assistant(?:\/|$)|^\/api\/issues\/[^/]+\/assistant\/?$/;
     if (path === '/api/provider/events' || localOnly.test(path) || path.startsWith('/studio/lab') ||
