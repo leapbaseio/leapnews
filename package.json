@@ -18,6 +18,8 @@
     "test:browser": "node scripts/verify.mjs browser"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "5.3.0",
+    "@fontsource/instrument-serif": "5.3.0",
     "hono": "4.13.23",
     "lucide-react": "1.84.0",
     "marked": "18.3.0",
