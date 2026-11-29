@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import test from 'node:test';
+
+const origin = process.env.PILOT_URL;
+assert.ok(origin, 'Set PILOT_URL to the isolated local Worker.');
+const day = 1440;
+
+async function api(path, input, method = input === undefined ? 'GET' : 'POST', expected) {
+  const response = await fetch(origin + path, {
+    method, headers: { 'Content-Type': 'application/json' },
+    body: input === undefined ? undefined : JSON.stringify(input)
+  });
+  const result = await response.json();
+  if (expected) assert.equal(response.status, expected, JSON.stringify(result));
+  else assert.ok(response.ok, method + ' ' + path + ' ' + JSON.stringify(result));
+  return result;
+}
+
+const lab = () => api('/api/lab');
+const tick = (minutes = 0, options = {}) => api('/api/lab/tick', { minutes, ...options });
+const fault = (email, mode) => api('/api/lab/fault', { email, mode });
+const results = id => api(`/api/issues/${id}/report`);
+const newAddress = (prefix, key) => prefix + '-' + key + '@example.test';
+
+async function audience() {
+  const key = randomUUID().slice(0, 12);
+  const list = await api('/api/audiences', { name: 'Delivery verification ' + key });
+  return { ...list, key };
+}
+
+async function issue(audienceId, title) {
+  const created = await api('/api/issues', { audienceId, subject: title });
+  const content = { title, eyebrow: '', deck: '', blocks: [{ id: 'sample-body', kind: 'text', text: 'Hello {{first_name|reader}}.' }] };
+  return await api(`/api/issues/${created.id}`, { revision: created.revision, content, subject: title }, 'PATCH');
+}
+
+async function signup(list, prefix) {
+  const email = newAddress(prefix, list.key);
+  await api('/api/subscribe', { audienceId: list.id, email, firstName: prefix });
+  const message = (await lab()).mailbox.find(item => item.recipient === email && item.kind === 'confirmation');
+  assert.ok(message?.html);
+  const link = message.html.match(/https?:\/\/[^"'\s<]+\/confirm\/[^"'\s<]+/i)?.[0];
+  assert.ok(link, message.html);
+  const before = await fetch(link);
+  assert.ok(before.ok);
+  const confirmed = await fetch(link, { method: 'POST', body: new URLSearchParams() });
+  assert.ok(confirmed.ok, await confirmed.text());
+  const member = (await api(`/api/audiences/${list.id}/members`)).find(item => item.email === email);
+  assert.equal(member?.status, 'subscribed');
+  return member;
+}
+
+function captured(mailbox, deliveryId) {
+  return mailbox.filter(message => message.deliveryId === deliveryId);
+}
+
+async function event(deliveryId, type, at, eventId = randomUUID()) {
+  return await api('/api/lab/event', { eventId, deliveryId, type, at });
+}
+
+test('one broadcast snapshot survives concurrent starts, withdrawals, partial failure and uncertain acceptance', async () => {
+  const list = await audience();
+  const normal = await signup(list, 'normal');
+  const failed = await signup(list, 'failed');
+  const uncertain = await signup(list, 'uncertain');
+  const withdrawn = await signup(list, 'withdrawn');
+  const original = await issue(list.id, 'Frozen approval ' + list.key);
+  const withdrawalProof = await issue(list.id, 'Withdrawal proof ' + list.key);
+  await api(`/api/issues/${withdrawalProof.id}/send`, { audienceId: list.id });
+  await tick();
+  const proof = (await results(withdrawalProof.id)).recipients.find(row => row.memberId === withdrawn.id);
+  const listUrl = captured((await lab()).mailbox, proof.id)[0].headers['List-Unsubscribe'].slice(1, -1);
+  await fault(failed.email, 'reject-once');
+  await fault(uncertain.email, 'timeout-after-accept');
+  const starts = await Promise.all(Array.from({ length: 3 }, () =>
+    api(`/api/issues/${original.id}/send`, { audienceId: list.id })));
+  assert.equal(starts.filter(run => !run.duplicate).length, 1);
+  assert.equal(starts.reduce((sum, run) => sum + run.queued, 0), 4);
+  const before = await results(original.id);
+  assert.equal(before.counts.queued, 4);
+  assert.equal((await fetch(listUrl)).status, 200);
+  assert.equal((await api(`/api/audiences/${list.id}/members`)).find(row => row.id === withdrawn.id).status, 'subscribed');
+  assert.ok((await fetch(listUrl, { method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) })).ok);
+  await signup(list, 'late');
+  await tick();
+  const partial = await results(original.id);
+  assert.deepEqual(partial.recipients.map(row => [row.memberId, row.status]).sort(),
+    [[normal.id, 'accepted'], [failed.id, 'failed'], [uncertain.id, 'uncertain'], [withdrawn.id, 'skipped']].sort());
+  assert.equal(partial.counts.accepted, 1);
+  assert.equal(partial.counts.uncertain, 1);
+  assert.equal((await api(`/api/issues/${original.id}/retry`, {})).queued, 1);
+  await tick(1);
+  const completed = await results(original.id);
+  assert.equal(completed.counts.accepted, 3);
+  assert.equal(completed.counts.skipped, 1);
+  assert.equal((await api(`/api/issues/${original.id}`)).status, 'sent');
+  const outbox = (await lab()).mailbox;
+  for (const row of completed.recipients) {
+    const seen = captured(outbox, row.id);
+    assert.equal(seen.length, row.status === 'accepted' ? 1 : 0);
+    if (seen.length) {
+      assert.equal(seen[0].providerId, row.providerId);
+      assert.equal(seen[0].key, row.id);
+      assert.equal(seen[0].subject, original.subject);
+      assert.match(seen[0].html, new RegExp(row.email.split('-')[0], 'i'));
+    }
+  }
+  await fault(uncertain.email, 'none');
+  const target = completed.recipients.find(row => row.memberId === uncertain.id);
+  const at = (await lab()).now;
+  const click = await event(target.providerId, 'click', at);
+  assert.equal((await event(target.providerId, 'click', at, click.eventId)).duplicate, true);
+  await event(target.id, 'delivered', captured(outbox, target.id)[0].createdAt);
+  await event(target.id, 'click', at);
+  const measured = await results(original.id);
+  assert.equal(measured.counts.clicked, 1);
+  assert.equal(measured.counts.delivered, 1);
+  assert.equal(measured.recipients.find(row => row.id === target.id).acceptedAt, captured(outbox, target.id)[0].createdAt);
+});
+
+test('a cancelled same-instant booking and early job replay do not select recipients', async () => {
+  const list = await audience();
+  const original = await issue(list.id, 'Same instant ' + list.key);
+  const now = (await lab()).now;
+  const at = new Date(Date.parse(now) + 60_000).toISOString();
+  const first = await api(`/api/issues/${original.id}/schedule`, { audienceId: list.id, at });
+  assert.equal((await tick(0, { jobId: first.jobId })).early, true);
+  await api(`/api/issues/${original.id}/unschedule`, {});
+  const second = await api(`/api/issues/${original.id}/schedule`, { audienceId: list.id, at });
+  assert.notEqual(second.jobId, first.jobId);
+  const member = await signup(list, 'confirmed-after-schedule');
+  assert.equal((await tick(1, { jobId: first.jobId })).job.status, 'cancelled');
+  assert.equal((await results(original.id)).counts.total, 0);
+  assert.equal((await tick(0, { jobId: second.jobId })).job.status, 'done');
+  await tick(0, { jobId: second.jobId });
+  await tick();
+  const { recipients } = await results(original.id);
+  assert.equal(recipients.length, 1);
+  assert.equal(recipients[0].memberId, member.id);
+  assert.equal(captured((await lab()).mailbox, recipients[0].id).length, 1);
+});
+
+test('expired reconciliation retains one accepted simulation and authenticates later callbacks', async () => {
+  const list = await audience();
+  const member = await signup(list, 'expired');
+  const original = await issue(list.id, 'Expired acknowledgment ' + list.key);
+  await fault(member.email, 'timeout-after-accept');
+  await api(`/api/issues/${original.id}/send`, {});
+  await tick();
+  await tick(day);
+  const stopped = (await results(original.id)).recipients[0];
+  assert.equal(stopped.status, 'uncertain');
+  assert.equal(stopped.attempts, 1);
+  const copy = captured((await lab()).mailbox, stopped.id);
+  assert.equal(copy.length, 1);
+  const timestamp = (await lab()).now;
+  const body = JSON.stringify({ eventId: randomUUID(), deliveryId: stopped.id, type: 'delivered', at: copy[0].createdAt });
+  const sign = at => createHmac('sha256', 'opennewsletter.local.adapter.v1').update(at + '.' + body).digest('hex');
+  const request = async (at, signature) => await fetch(origin + '/api/provider/events', { method: 'POST', body,
+    headers: { 'X-Pilot-Timestamp': at, 'X-Pilot-Signature': signature } });
+  assert.equal((await request(timestamp, 'abc')).status, 401);
+  assert.equal((await request(copy[0].createdAt, sign(copy[0].createdAt))).status, 401);
+  assert.equal((await request(timestamp, sign(timestamp))).status, 200);
+  assert.equal((await results(original.id)).counts.delivered, 1);
+  await event(stopped.id, 'soft-bounce');
+  await event(stopped.id, 'hard-bounce');
+  await event(stopped.id, 'delivered');
+  assert.equal((await results(original.id)).recipients[0].bounceType, 'hard-bounce');
+  assert.equal((await api(`/api/audiences/${list.id}/members`))[0].status, 'bounced');
+  await fault(member.email, 'none');
+});
+
+test('welcome mail advances on days zero, three, and seven and pauses at a booked deadline', async () => {
+  const list = await audience();
+  const start = await api('/api/flows', { name: 'Welcome ' + list.key, audienceId: list.id, starter: 'welcome' });
+  assert.deepEqual(start.steps.map(step => step.kind), ['email', 'delay', 'email', 'delay', 'email', 'end']);
+  let flow = await api(`/api/flows/${start.id}`, { status: 'live', revision: start.revision }, 'PATCH');
+  const member = await signup(list, 'welcome');
+  const welcomeCopies = async () => (await lab()).mailbox.filter(row => row.kind === 'welcome' && row.recipient === member.email);
+  await tick();
+  assert.equal((await welcomeCopies()).length, 1);
+  flow = await api(`/api/flows/${start.id}`, { status: 'paused', revision: flow.revision }, 'PATCH');
+  await tick(3 * day);
+  assert.equal((await welcomeCopies()).length, 1);
+  flow = await api(`/api/flows/${start.id}`, { status: 'live', revision: flow.revision }, 'PATCH');
+  await tick();
+  assert.equal((await welcomeCopies()).length, 2);
+  await tick(4 * day);
+  const copies = await welcomeCopies();
+  assert.equal(copies.length, 3);
+  assert.equal(new Set(copies.map(copy => copy.deliveryId)).size, 3);
+  assert.equal((await api(`/api/flows/${start.id}`)).completed, 1);
+  assert.equal((await api(`/api/flows/${start.id}/activity`)).filter(row => row.action === 'sent').length, 3);
+});

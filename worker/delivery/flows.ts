@@ -40,7 +40,7 @@ async function flowRow(db: D1Database, id: string) {
 }
 
 async function serializeFlow(db: D1Database, row: FlowRow) {
-  const [enrollments, activity] = await db.batch([
+  const [enrollments, activity] = await db.batch<Record<string, string | number | null>>([
     db.prepare(`SELECT count(*) AS enrolled,count(CASE WHEN status='waiting' THEN 1 END) AS waiting,
       count(CASE WHEN status='completed' THEN 1 END) AS completed,count(CASE WHEN status='exited' THEN 1 END) AS exited
       FROM flow_enrollments WHERE flow_id=?`).bind(row.id),
@@ -221,8 +221,9 @@ export async function insertStep(db: D1Database, id: string, input: Record<strin
   const step: Step = { id: uid(), kind: 'delay', createdRevision: current.revision + 1 };
   let created: Issue | null = null;
   if (input.kind === 'email') {
-    created = await createIssue(db, { audienceId: current.audience_id, flowId: id });
-    Object.assign(step, { kind: 'email', issueId: created.id, ready: false });
+    const email = await createIssue(db, { audienceId: current.audience_id, flowId: id });
+    created = email;
+    Object.assign(step, { kind: 'email', issueId: email.id, ready: false });
   } else if (input.kind === 'delay' || input.kind === 'wait') {
     step.minutes = delayMinutes(input.minutes ?? 1440);
   } else {

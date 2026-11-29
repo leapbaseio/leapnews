@@ -34,11 +34,20 @@ export function instant(value: unknown) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value) || !Number.isFinite(Date.parse(value))) {
     throw invalid('Provide an ISO date and time with an explicit UTC offset.');
   }
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (!monthDays[month - 1] || day < 1 || day > monthDays[month - 1] || Number(value.slice(11, 13)) > 23) {
+    throw invalid('Provide a valid calendar date and time.');
+  }
   return new Date(value).toISOString();
 }
 
 export async function requestBody(c: Context<AppEnv>): Promise<Record<string, unknown>> {
-  const value: unknown = await c.req.json();
+  const raw = await c.req.text();
+  const value: unknown = raw.trim() ? JSON.parse(raw) : {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('Provide a JSON object.');
   return value as Record<string, unknown>;
 }
