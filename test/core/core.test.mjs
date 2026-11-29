@@ -75,6 +75,14 @@ test('CSV confirmation evidence, active list optouts and safe export round-trip'
   assert.equal(saved.get('pending@example.test').status, 'pending');
   assert.equal(saved.get('withdraw@example.test').status, 'unsubscribed');
   assert.equal(saved.get('keep@example.test').consentAt, '2029-09-05T12:00:00.000Z');
+  const freshProof = 'Documented consent from the recent workshop.';
+  const promoted = await json(write(`${url}/import`, { csv: `email,status,evidence
+pending@example.test,subscribed,${freshProof}
+` }));
+  assert.equal(promoted.updated, 1);
+  const promotedMember = (await json(request(`${url}/members?q=pending%40example.test`)))[0];
+  assert.equal(promotedMember.status, 'subscribed');
+  assert.equal(promotedMember.evidence, freshProof);
   await json(request(`${url}/members/${saved.get('withdraw@example.test').id}`, { method: 'DELETE' }));
   const rerun = await json(write(`${url}/import`, { csv: 'email,status,evidence\nwithdraw@example.test,subscribed,undocumented later claim\n' }));
   assert.equal(rerun.suppressed, 1);
@@ -83,7 +91,7 @@ test('CSV confirmation evidence, active list optouts and safe export round-trip'
   const roundTripCsv = await exported.text();
   assert.match(roundTripCsv, /"'=NAME"/);
   await json(write(`/api/audiences/${tenant.id}/import`, { csv: roundTripCsv }));
-  const roundTrip = (await json(request(`/api/audiences/${tenant.id}/members?status=subscribed`)))[0];
+  const roundTrip = (await json(request(`/api/audiences/${tenant.id}/members?status=subscribed&q=keep%40example.test`)))[0];
   assert.equal(roundTrip.firstName, '=NAME');
   assert.equal(roundTrip.evidence, saved.get('keep@example.test').evidence);
 });

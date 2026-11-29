@@ -142,9 +142,17 @@ function imageType(bytes: Uint8Array): { type: string; extension: string } | nul
   if (word(4, 4) === 'ftyp' && ['avif', 'avis'].includes(word(8, 4))) return { type: 'image/avif', extension: 'avif' };
   return null;
 }
+async function formData(request: Request): Promise<FormData> {
+  try {
+    return await request.formData();
+  } catch {
+    throw new CoreError('Submit a valid form.');
+  }
+}
+
 core.post('/api/images', async c => {
   if (!c.req.header('Content-Type')?.startsWith('multipart/form-data')) throw new CoreError('Upload an image as a multipart file.', 415);
-  const data = await c.req.formData();
+  const data = await formData(c.req.raw);
   const file = data.get('file');
   if (!file || typeof file === 'string') throw new CoreError('Choose an image file.');
   if (!file.size || file.size > 5 * 1024 * 1024) throw new CoreError('Choose an image up to 5 MB.', 413);
@@ -200,7 +208,7 @@ const receipt = 'Check your inbox for a confirmation link if a message is due.';
 core.post('/api/subscribe', async c => {
   const form = !(c.req.header('Content-Type') ?? '').includes('application/json');
   try {
-    const input = form ? Object.fromEntries((await c.req.formData()).entries()) : object(await c.req.json());
+    const input = form ? Object.fromEntries((await formData(c.req.raw)).entries()) : object(await c.req.json());
     await signup(c.env.DB, input, new URL(c.req.url).origin, c.req.header('CF-Connecting-IP') || 'local-network');
   } catch (error) {
     if (form && error instanceof CoreError) {
