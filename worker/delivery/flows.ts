@@ -147,38 +147,71 @@ async function saveFlow(db: D1Database, current: FlowRow, input: { name: string;
   const changes: D1PreparedStatement[] = [db.prepare(`UPDATE flows SET name=?,audience_id=?,status=?,steps=?,revision=revision+1,write_token=?
     WHERE id=? AND revision=? AND (audience_id=? OR NOT EXISTS (SELECT 1 FROM flow_enrollments n WHERE n.flow_id=flows.id))`)
     .bind(input.name, input.audienceId, input.status, JSON.stringify(input.steps), token, current.id, current.revision, input.audienceId)];
+  const oldIds = new Set(oldSteps.map(step => step.id));
+  const previousOrder = oldSteps.filter(step => kept.has(step.id));
+  const newOrder = input.steps.filter(step => oldIds.has(step.id));
+  const reordered = previousOrder.some((step, index) => step.id !== newOrder[index].id);
+  if (reordered) {
+    // Keep the earliest still-pending position when an edit moves work before the cursor.
+    changes.push(db.prepare(`WITH old_positions AS (
+      SELECT json_extract(value,'$.id') AS id,key AS position FROM json_each(?)
+    ), new_positions AS (
+      SELECT json_extract(value,'$.id') AS id,key AS position FROM json_each(?)
+    ), pending AS (
+      SELECT n.id,min(updated.position) AS position FROM flow_enrollments n
+      LEFT JOIN old_positions cursor ON cursor.id=n.cursor_step_id
+      JOIN old_positions previous ON previous.position>coalesce(cursor.position,-1)
+      JOIN new_positions updated ON updated.id=previous.id
+      WHERE n.flow_id=? AND n.status='waiting' GROUP BY n.id
+    ) UPDATE flow_enrollments
+    SET cursor_step_id=(SELECT id FROM new_positions WHERE position=pending.position-1),revision=revision+1
+    FROM pending WHERE flow_enrollments.id=pending.id AND ${saved}`)
+      .bind(current.steps, JSON.stringify(input.steps), current.id, current.id, token));
+  }
   const removed = oldSteps.flatMap((step, index) => kept.has(step.id) ? [] : [{
     id: step.id, issueId: step.issueId ?? null,
     previous: oldSteps.slice(0, index).reverse().find(item => kept.has(item.id))?.id ?? null,
     next: oldSteps.slice(index + 1).find(item => kept.has(item.id))?.id ?? null
   }]);
-  if (removed.length) {
-    const removedIds = JSON.stringify(removed.map(step => step.id));
+  const draftIds = input.steps.filter(step => step.kind === 'email' && !step.ready &&
+    oldSteps.some(previous => previous.id === step.id && previous.ready)).map(step => step.id);
+  const retirements = [
+    { ids: removed.map(step => step.id), detail: 'Step removed before handoff.' },
+    { ids: draftIds, detail: 'The email was marked draft before handoff.' }
+  ];
+  for (const { ids, detail } of retirements) {
+    if (!ids.length) continue;
+    const stepIds = JSON.stringify(ids);
     const unhanded = `d.kind='welcome' AND d.status='queued' AND d.step_id IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM mailbox b WHERE b.delivery_id=d.id)`;
-    const reason = 'Step removed before handoff.';
     changes.push(
       db.prepare(`UPDATE delivery_jobs SET status='cancelled',detail=? WHERE kind='delivery' AND status='queued' AND ref IN (
         SELECT d.id FROM deliveries d JOIN flow_enrollments n ON n.id=d.enrollment_id
         WHERE n.flow_id=? AND ${unhanded}
-      ) AND ${saved}`).bind(reason, current.id, removedIds, current.id, token),
+      ) AND ${saved}`).bind(detail, current.id, stepIds, current.id, token),
       db.prepare(`UPDATE delivery_jobs SET due_at=min(due_at,?) WHERE kind='flow' AND status='queued' AND ref IN (
         SELECT n.id FROM flow_enrollments n JOIN deliveries d ON d.id=n.delivery_id
         WHERE n.flow_id=? AND n.status='waiting' AND ${unhanded}
-      ) AND ${saved}`).bind(now, current.id, removedIds, current.id, token),
+      ) AND ${saved}`).bind(now, current.id, stepIds, current.id, token),
       db.prepare(`UPDATE deliveries AS d SET status='skipped',detail=?,write_token=? WHERE ${unhanded}
         AND enrollment_id IN (SELECT id FROM flow_enrollments WHERE flow_id=?) AND ${saved}`)
-        .bind(reason, token, removedIds, current.id, current.id, token),
+        .bind(detail, token, stepIds, current.id, current.id, token)
+    );
+  }
+  if (removed.length) {
+    const removedIds = JSON.stringify(removed.map(step => step.id));
+    changes.push(
       db.prepare(`INSERT INTO flow_activity (id,flow_id,enrollment_id,email,action,step_id,at,detail)
         SELECT d.id||':removed',n.flow_id,n.id,n.email,'skipped',d.step_id,?,d.detail
-        FROM deliveries d JOIN flow_enrollments n ON n.id=d.enrollment_id WHERE n.flow_id=? AND d.write_token=?`)
-        .bind(now, current.id, token),
+        FROM deliveries d JOIN flow_enrollments n ON n.id=d.enrollment_id
+        WHERE n.flow_id=? AND d.write_token=? AND d.step_id IN (SELECT value FROM json_each(?))`)
+        .bind(now, current.id, token, removedIds),
       db.prepare(`WITH removed AS (
         SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.previous') AS previous,
           json_extract(value,'$.next') AS next FROM json_each(?)
       ), affected AS (
         SELECT n.id,
-          CASE WHEN active.id IS NOT NULL THEN active.previous WHEN cursor.id IS NOT NULL THEN cursor.previous ELSE n.cursor_step_id END AS cursor,
+          CASE WHEN cursor.id IS NOT NULL THEN cursor.previous ELSE n.cursor_step_id END AS cursor,
           CASE WHEN target.id IS NOT NULL THEN target.next ELSE n.booked_target_id END AS target,
           CASE WHEN d.write_token=? THEN NULL ELSE n.delivery_id END AS delivery
         FROM flow_enrollments n
@@ -344,25 +377,31 @@ export async function runFlow(db: D1Database, job: Job, now: string) {
     if (!delivery) return;
     if (delivery.job_status === 'queued') {
       await db.prepare(`UPDATE delivery_jobs SET due_at=? WHERE id=? AND status='queued'
-        AND EXISTS (SELECT 1 FROM delivery_jobs d WHERE d.id=? AND d.status='queued' AND d.due_at=?)`)
-        .bind(delivery.due_at, job.id, 'delivery-' + enrollment.delivery_id, delivery.due_at).run();
+        AND EXISTS (SELECT 1 FROM delivery_jobs d WHERE d.id=? AND d.status='queued' AND d.due_at=?)
+        AND EXISTS (SELECT 1 FROM flow_enrollments n WHERE n.id=? AND n.revision=?)`)
+        .bind(delivery.due_at, job.id, 'delivery-' + enrollment.delivery_id, delivery.due_at, enrollment.id, enrollment.revision).run();
       return;
     }
-    const cursor = steps.some(step => step.id === delivery.step_id) ? delivery.step_id : enrollment.cursor_step_id;
-    await advance(db, enrollment, flow, now, { due: now, cursor, delivery: null, stepId: delivery.step_id,
+    // Keep the traversal position while recording the queued email's outcome. The email may have moved.
+    await advance(db, enrollment, flow, now, { due: now, delivery: null, stepId: delivery.step_id,
       action: delivery.status === 'accepted' ? 'sent' : delivery.status,
       detail: delivery.detail }, true);
     return;
   }
   const index = steps.findIndex(step => step.id === enrollment.cursor_step_id);
-  const next = steps.slice(index + 1).find(step => step.kind !== 'delay' || enrollment.booked_revision === null ||
-    (step.createdRevision ?? 0) <= enrollment.booked_revision);
-  if (!next || next.kind === 'end') {
-    await advance(db, enrollment, flow, now, { due: now, status: 'completed', action: 'completed', stepId: next?.id }, true);
+  const outcomes = await db.prepare('SELECT step_id FROM flow_activity WHERE flow_id=? AND enrollment_id=? AND step_id IS NOT NULL')
+    .bind(flow.id, enrollment.id).all<{ step_id: string }>();
+  const handled = new Set(outcomes.results.map(entry => entry.step_id));
+  const pending = steps.slice(index + 1).filter(step => !handled.has(step.id) &&
+    (step.kind !== 'delay' || enrollment.booked_revision === null || (step.createdRevision ?? 0) <= enrollment.booked_revision));
+  const next = pending[0];
+  if (!next || next.kind === 'end' || (next.kind === 'delay' && !pending.some(step => step.kind === 'email'))) {
+    const end = pending.find(step => step.kind === 'end');
+    await advance(db, enrollment, flow, now, { due: now, status: 'completed', action: 'completed', stepId: end?.id }, true);
     return;
   }
   if (next.kind === 'delay') {
-    const following = steps[steps.findIndex(step => step.id === next.id) + 1];
+    const following = pending[1];
     await advance(db, enrollment, flow, now, { due: addTime(now, (next.minutes ?? 1) * MINUTE), cursor: next.id,
       bookedRevision: flow.revision, bookedTarget: following?.id ?? null, stepId: next.id, action: 'waiting' }, true);
     return;
@@ -377,6 +416,6 @@ export async function runFlow(db: D1Database, job: Job, now: string) {
     return;
   }
   const id = uid();
-  await advance(db, enrollment, flow, now, { due: now, delivery: id, ...reset, action: 'queued', stepId: next.id,
+  await advance(db, enrollment, flow, now, { due: now, cursor: next.id, delivery: id, ...reset, action: 'queued', stepId: next.id,
     intent: { id, ask: { issue, settings, sender: sender.sender, origin: flow.origin } } }, true);
 }

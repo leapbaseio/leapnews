@@ -11,6 +11,7 @@ export interface Block {
   align?: 'left' | 'center' | 'right';
   width?: number;
   background?: string;
+  foreground?: string;
   padding?: number;
   outline?: boolean;
   fullWidth?: boolean;
@@ -19,12 +20,13 @@ export interface Block {
   attribution?: string;
   columns?: { heading: string; text: string; image?: string }[];
 }
+export type ThemeFont = 'serif' | 'sans' | 'mono';
 export interface Theme {
   paper: string;
   surface: string;
   ink: string;
   accent: string;
-  font: 'serif' | 'sans' | 'mono';
+  font: ThemeFont;
   width: number;
   [key: string]: string | number | boolean;
 }
@@ -39,6 +41,8 @@ export interface Issue {
   status: IssueState; audienceId: string | null; templateId: string | null;
   scheduledAt: string | null; createdAt: string; updatedAt: string;
   flowId?: string | null;
+  inactivityDays?: number;
+  deliveryDetail?: string | null;
   revision: number;
   mobileTheme?: Partial<Theme> | null;
 }
@@ -50,7 +54,7 @@ export interface Member {
   id: string; audienceId: string; email: string; firstName: string; lastName: string;
   status: MemberState; source: string; evidence: string; createdAt: string; confirmationCount: number;
 }
-export interface Settings { publication: string; senderName: string; senderEmail: string; footer: string; tracking: boolean; crmEnabled: boolean;
+export interface Settings { mailMode?: 'capture' | 'resend'; publication: string; senderName: string; senderEmail: string; footer: string; tracking: boolean; crmEnabled: boolean;
   logo?: string; defaultAudienceId?: string | null; senders?: {name: string; email: string}[];
 }
 export interface FlowStep { id: string; kind: 'email' | 'delay' | 'end'; issueId?: string; minutes?: number; ready?: boolean }

@@ -1,3 +1,4 @@
+import { liveMail } from '../provider/resend';
 import type { Content, Issue, Settings, Template, Theme } from '../../shared/model';
 import { cleanContent, cleanTheme, CoreError, defaultTheme, emptyContent, field, line, mobileTheme, normalizeEmail, object, subjectFrom, validEmail } from './values';
 import { safeUrl } from './render';
@@ -133,6 +134,12 @@ export async function updateSettings(db: D1Database, value: unknown): Promise<St
 export function senderReadiness(settings: Settings & { transport?: StudioSettings['transport'] }, from?: string) {
   const addresses = [{ name: settings.senderName, email: settings.senderEmail }, ...(settings.senders ?? [])];
   const sender = from ? addresses.find(item => item.email === normalizeEmail(from)) ?? null : addresses[0];
+  if (liveMail()) {
+    if (!sender?.name || !validEmail(sender.email) || /\.(?:test|invalid|localhost)$/i.test(sender.email)) {
+      return { status: 'missing', sender: null, detail: 'Set a sender on your verified Resend domain.' } as const;
+    }
+    return { status: 'ready', sender, detail: 'The sender will be verified with Resend.' } as const;
+  }
   if (settings.transport === 'disconnected') return { status: 'disconnected', sender, detail: 'Connect simulated email in Settings.' } as const;
   if (settings.transport === 'unavailable') return { status: 'unavailable', sender, detail: 'Set the simulated transport to Connected in Settings and retry.' } as const;
   if (!sender?.email || !sender.name) return { status: 'missing', sender: null, detail: 'Save a sender name and address in Settings.' } as const;
@@ -161,7 +168,7 @@ interface IssueRow {
   revision: number;
 }
 
-export type StoredIssue = Issue & { inactivityDays?: number; deliveryDetail?: string | null };
+export type StoredIssue = Issue & { deliveryDetail?: string | null };
 
 function asIssue(row: IssueRow): StoredIssue {
   return {
@@ -219,8 +226,8 @@ export async function createIssue(db: D1Database, input: CreateIssueInput): Prom
 export async function duplicateIssue(db: D1Database, id: string): Promise<StoredIssue> {
   await requireIssue(db, id);
   const row = await db.prepare(`INSERT INTO issues
-    (id,subject,preheader,content,theme,mobile_theme,audience_id,template_id,created_at,updated_at)
-    SELECT ?,subject,preheader,content,theme,mobile_theme,audience_id,template_id,pilot_clock.now,pilot_clock.now
+    (id,subject,preheader,content,theme,mobile_theme,audience_id,template_id,inactivity_days,created_at,updated_at)
+    SELECT ?,subject,preheader,content,theme,mobile_theme,audience_id,template_id,inactivity_days,pilot_clock.now,pilot_clock.now
     FROM issues CROSS JOIN pilot_clock WHERE issues.id = ? AND pilot_clock.id = 1 RETURNING *`)
     .bind(crypto.randomUUID(), id).first<IssueRow>();
   if (!row) throw new CoreError('This issue could not be found.', 404);
@@ -230,7 +237,7 @@ export async function duplicateIssue(db: D1Database, id: string): Promise<Stored
 export async function updateIssue(db: D1Database, current: StoredIssue, value: unknown): Promise<StoredIssue | null> {
   const input = object(value);
   const content = Object.hasOwn(input, 'content') ? cleanContent(input.content) : current.content;
-  const theme = Object.hasOwn(input, 'theme') ? cleanTheme(input.theme, current.theme) : current.theme;
+  const theme = Object.hasOwn(input, 'theme') ? cleanTheme(input.theme, input.replaceTheme === true ? defaultTheme : current.theme) : current.theme;
   const mobile = mobileTheme(Object.hasOwn(input, 'mobileTheme') ? input.mobileTheme : current.mobileTheme, theme);
   const subject = Object.hasOwn(input, 'subject')
     ? line(field(input.subject, 300)) || subjectFrom(content)
@@ -252,10 +259,16 @@ export async function updateIssue(db: D1Database, current: StoredIssue, value: u
 }
 
 export async function deleteIssue(db: D1Database, id: string): Promise<void> {
-  const result = await db.prepare("DELETE FROM issues WHERE id = ? AND status = 'draft' AND flow_id IS NULL").bind(id).run();
-  if (!result.meta.changes) {
+  const editable = "EXISTS (SELECT 1 FROM issues WHERE id=? AND status!='sending' AND flow_id IS NULL)";
+  const result = await db.batch([
+    db.prepare(`UPDATE delivery_jobs SET status='cancelled' WHERE id=(SELECT job_id FROM issue_schedules WHERE issue_id=?)
+      AND status='queued' AND ${editable}`).bind(id,id),
+    db.prepare(`DELETE FROM issue_schedules WHERE issue_id=? AND ${editable}`).bind(id,id),
+    db.prepare("DELETE FROM issues WHERE id=? AND status!='sending' AND flow_id IS NULL").bind(id)
+  ]);
+  if (!result[2].meta.changes) {
     await requireIssue(db, id);
-    throw new CoreError('Only ordinary draft issues can be deleted from Mail.', 409);
+    throw new CoreError('Sending campaigns and flow-owned emails cannot be deleted here.', 409);
   }
 }
 

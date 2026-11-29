@@ -84,7 +84,18 @@ export function intentEligible(delivery: string) {
 export function intentActive(delivery: string) {
   return `(${delivery}.kind='broadcast' OR EXISTS (
     SELECT 1 FROM flow_enrollments n JOIN flows f ON f.id=n.flow_id
-    WHERE n.id=${delivery}.enrollment_id AND n.status='waiting' AND f.status='live'
+    WHERE n.id=${delivery}.enrollment_id AND n.delivery_id=${delivery}.id AND n.status='waiting' AND f.status='live'
+  ))`;
+}
+
+// A recorded receipt can still be reconciled after an edit to the originating email.
+export function intentMayHandOff(delivery: string) {
+  return `(${delivery}.kind='broadcast' OR EXISTS (
+    SELECT 1 FROM mailbox b WHERE b.delivery_id=${delivery}.id
+  ) OR EXISTS (
+    SELECT 1 FROM flow_enrollments n JOIN flows f ON f.id=n.flow_id JOIN json_each(f.steps) s
+    WHERE n.id=${delivery}.enrollment_id AND json_extract(s.value,'$.id')=${delivery}.step_id
+      AND json_extract(s.value,'$.issueId')=${delivery}.issue_id AND json_extract(s.value,'$.ready')=1
   ))`;
 }
 
@@ -99,6 +110,7 @@ export type Intent = {
   subject: string | null; html: string | null; headers: string | null; status: DeliveryStatus;
   detail: string | null; attempts: number; cycle_attempts: number; provider_id: string | null;
   created_at: string; first_attempt_at: string | null; attempted_at: string | null; accepted_at: string | null;
+  write_token: string | null;
 };
 export type Step = FlowStep & { createdRevision?: number };
 export type FlowRow = {

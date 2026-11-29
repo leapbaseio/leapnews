@@ -86,18 +86,24 @@ export async function listCommits(db: D1Database, id: string, query = '') {
   return syntheticCommits(source).filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
 }
 
-type Operation = 'draft' | 'rewrite' | 'design' | 'subject' | 'preheader';
+type Operation = 'draft' | 'rewrite' | 'design' | 'subject' | 'preheader' | 'image';
+const operations = ['draft', 'rewrite', 'design', 'subject', 'preheader', 'image'];
+const repeatInstruction = /^(?:please\s+)?(?:(?:use|repeat|apply|follow)\s+(?:the\s+)?)?(?:same (?:instruction|change|edit|request)(?:s)?|(?:do|try) (?:that|it) again)[.!?]*$/i;
+const insertionRequest = /\b(?:insert|add|place|include|embed)\b[^.!?\n]{0,75}\b(?:image|photo|picture|illustration|attachment)\b/i;
 
-function operationOf(input: Record<string, unknown>, prompt: string): Operation {
+function operationOf(input: Record<string, unknown>, prompt: string, selected: boolean, insertImage: boolean, prior?: Operation): Operation {
   const requested = field(input.mode, 30).toLowerCase();
   if (requested && requested !== 'auto') {
     if (requested === 'style') return 'design';
     if (requested === 'revise') return 'rewrite';
-    if (['draft','rewrite','design','subject','preheader'].includes(requested)) return requested as Operation;
-    throw new CoreError('Choose draft, rewrite, design, subject or preheader.');
+    if (operations.includes(requested)) return requested as Operation;
+    throw new CoreError('Choose draft, rewrite, design, subject, preheader or image.');
   }
+  if (prior) return prior;
   if (/\b(?:design|style|color|colour|theme|font|spacing|padding|foreground|background)\b/i.test(prompt)) return 'design';
-  if (input.blockId || /\b(?:rewrite|revise|edit|shorten|tighten|concise)\b/i.test(prompt)) return 'rewrite';
+  if (/\b(?:rewrite|revise|edit|shorten|tighten|concise)\b/i.test(prompt)) return 'rewrite';
+  if (insertImage) return 'image';
+  if (selected) return 'rewrite';
   if (/\b(?:preheader|inbox preview)\b/i.test(prompt)) return 'preheader';
   if (/\bsubject\b/i.test(prompt)) return 'subject';
   return 'draft';
@@ -127,23 +133,44 @@ function designPrompt(issue: Issue, prompt: string): Issue {
 }
 
 interface ConversationRow {
-  id: string; prompt: string; reply: string; sources: string; operation: Operation; created_at: string;
+  id: string; prompt: string; reply: string; sources: string; operation: Operation; created_at: string; block_ids: string;
 }
 
 export async function assistantHistory(db: D1Database, issueId: string) {
   await requireIssue(db, issueId);
-  const { results } = await db.prepare(`SELECT id,prompt,reply,sources,operation,created_at FROM assistant_history
+  const { results } = await db.prepare(`SELECT id,prompt,reply,sources,operation,created_at,block_ids FROM assistant_history
     WHERE issue_id = ? ORDER BY rowid DESC LIMIT 75`).bind(issueId).all<ConversationRow>();
   return results.reverse().map(row => ({ id: row.id, prompt: row.prompt, reply: row.reply, sources: JSON.parse(row.sources),
-    operation: row.operation, createdAt: row.created_at }));
+    operation: row.operation, blockIds: JSON.parse(row.block_ids), createdAt: row.created_at }));
 }
 
-export async function proposeEdit(db: D1Database, input: Record<string, unknown>) {
+function selectedBlocks(input: Record<string, unknown>, issue: Issue, previous?: string) {
+  const legacy = field(input.blockId, 128);
+  const supplied = input.blockIds === undefined ? (legacy ? [legacy] : undefined) : input.blockIds;
+  const ids: unknown = supplied ?? (previous ? JSON.parse(previous) : []);
+  if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !id || id.length > 128) || new Set(ids).size !== ids.length) {
+    throw new CoreError('Select distinct blocks in this issue.');
+  }
+  if (legacy && (ids.length !== 1 || ids[0] !== legacy)) throw new CoreError('The selected blocks do not match.');
+  if (ids.some(id => !issue.content.blocks.some(block => block.id === id))) throw new CoreError('A selected block no longer exists. Choose the blocks again.');
+  return new Set<string>(ids);
+}
+
+async function attachedImage(input: unknown, images: R2Bucket) {
+  if (input == null) return null;
+  const value = object(input);
+  const url = field(value.url, 90);
+  const match = /^\/media\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg|gif|webp|avif))$/.exec(url);
+  if (!match || !await images.head(match[1])) throw new CoreError('Choose an uploaded image from this studio.');
+  return { url, alt: field(value.alt, 400) };
+}
+
+export async function proposeEdit(db: D1Database, input: Record<string, unknown>, images: R2Bucket) {
   const settings = await getSettings(db);
   if (!settings.assistantEnabled) throw new CoreError('Enable the simulated assistant in Settings.', 503);
   if (!settings.assistantAvailable) throw new CoreError('The simulated assistant is temporarily unavailable.', 503);
-  const prompt = field(input.prompt, 2500);
-  if (!prompt) throw new CoreError('Enter an instruction for the assistant.');
+  const request = field(input.prompt, 2500);
+  if (!request) throw new CoreError('Enter an instruction for the assistant.');
   const raw = object(input.issue);
   const current = await requireIssue(db, field(raw.id, 128));
   if (current.revision !== raw.revision) throw new CoreError('Refresh the issue before asking for an assistant edit.', 409);
@@ -155,11 +182,25 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
     subject: typeof raw.subject === 'string' ? line(raw.subject).slice(0, 300) : current.subject,
   };
   issue.mobileTheme = mobileTheme(Object.hasOwn(raw, 'mobileTheme') ? raw.mobileTheme : current.mobileTheme, issue.theme);
-  const operation = operationOf(input, prompt);
-  const blockId = field(input.blockId, 128);
-  const target = blockId ? issue.content.blocks.find(block => block.id === blockId) : null;
-  if (blockId && !target) throw new CoreError('The selected block no longer exists.');
-  if (target && operation !== 'rewrite' && operation !== 'design') throw new CoreError('Choose rewrite or design to edit a selected block.');
+  const followUp = repeatInstruction.test(request);
+  const prior = followUp ? await db.prepare(`SELECT COALESCE(effective_prompt,prompt) AS prompt,operation,block_ids
+    FROM assistant_history WHERE issue_id=? ORDER BY rowid DESC LIMIT 1`).bind(issue.id)
+    .first<Pick<ConversationRow, 'prompt' | 'operation' | 'block_ids'>>() : null;
+  if (followUp && !prior) throw new CoreError('Start with an instruction for this issue before asking to repeat it.');
+  const prompt = prior?.prompt ?? request;
+  const targets = selectedBlocks(input, issue, prior?.block_ids);
+  const attachment = await attachedImage(input.attachment, images);
+  const insertImage = input.insertImage === true || prior?.operation === 'image' ||
+    ((attachment || /^(?:please\s+)?(?:insert|add|place|include|embed)\b/i.test(prompt)) && insertionRequest.test(prompt));
+  const operation = operationOf(input, prompt, targets.size > 0, insertImage, prior?.operation);
+  if ((insertImage || operation === 'image') && !attachment) throw new CoreError('Attach an image to insert it.');
+  if (attachment && !insertImage && operation !== 'image' &&
+      /\b(?:describ\w*|analy[sz]\w*|identif\w*|caption|recogniz\w*|what is|what does)\b[^.!?\n]{0,60}\b(?:image|photo|picture|illustration|attachment)\b/i.test(prompt)) {
+    throw new CoreError('Image analysis is unavailable in the simulated assistant. You can place the attachment using your own alternative text.');
+  }
+  if (targets.size && operation !== 'rewrite' && operation !== 'design' && operation !== 'image') {
+    throw new CoreError('Choose rewrite, design or image placement for selected blocks.');
+  }
 
   let configured = await listSources(db);
   if (input.sourceIds != null) {
@@ -186,22 +227,22 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
       blocks: [{ id: `assistant-draft-${issue.revision}`, kind: 'text', text: lead }] } };
     reply = commits.length ? 'Drafted an opening and a short digest using the linked repository activity.' : 'Drafted an opening, a deck and a first section from your instruction.';
   } else if (operation === 'design') {
-    if (target) {
+    if (targets.size) {
       const color = prompt.match(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/i)?.[0];
       const padding = prompt.match(/\bpadding\s*(?:to\s*)?(\d+)\b/i)?.[1];
       const alignment = prompt.match(/\balign(?:ment)?\s*(?:to\s*)?(left|center|right)\b/i)?.[1].toLowerCase();
-      if (!color && padding === undefined && !alignment) throw new CoreError('For a selected block, name a hex color, padding or alignment.');
+      if (!color && padding === undefined && !alignment) throw new CoreError('For selected blocks, name a hex color, padding or alignment.');
       const style = {
         ...(color ? { [/foreground|text color|text colour/i.test(prompt) ? 'foreground' : 'background']: color } : {}),
         ...(padding === undefined ? {} : { padding: Number(padding) }),
         ...(alignment ? { align: alignment } : {}),
       };
       proposed = { ...issue, content: cleanContent({ ...issue.content, blocks: issue.content.blocks.map(block =>
-        block.id === target.id ? { ...block, ...style } : block) }) };
+        targets.has(block.id) ? { ...block, ...style } : block) }) };
     } else {
       proposed = designPrompt(issue, prompt);
     }
-    reply = target ? 'Prepared the selected block’s style changes for review.' : 'Prepared the requested design changes for review.';
+    reply = targets.size ? `Prepared style changes for ${targets.size} selected ${targets.size === 1 ? 'block' : 'blocks'}.` : 'Prepared the requested design changes for review.';
   } else if (operation === 'subject' || operation === 'preheader') {
     const explicit = prompt.match(/(?:to|:)\s*["“](.+?)["”]\s*$/i)?.[1];
     const title = subjectFrom(issue.content);
@@ -209,7 +250,7 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
       ? { ...issue, subject: line(explicit || (title === 'Untitled issue' ? 'A new note from the studio' : `From the studio • ${title}`)).slice(0, 300) }
       : { ...issue, preheader: line(explicit || issue.content.deck || `In this edition, ${title.toLowerCase()}.`).slice(0, 150) };
     reply = operation === 'subject' ? 'Proposed an inbox subject.' : 'Proposed a short inbox preview.';
-  } else {
+  } else if (operation === 'rewrite') {
     const explicit = prompt.match(/(?:to|:)\s*["“](.+?)["”]\s*$/i)?.[1];
     const rewrite = (inputText: string) => {
       if (explicit) return explicit;
@@ -219,22 +260,38 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
       return shortened && shortened !== inputText ? shortened : [shortened, lead].filter(Boolean).join('\n\n');
     };
     const writable = new Set(['text','heading','quote','button','list','html']);
-    if (target && !writable.has(target.kind)) throw new CoreError('Select a text-bearing block to rewrite.');
-    const selected = target ?? issue.content.blocks.find(block => writable.has(block.kind));
-    if (!selected) throw new CoreError('Add a text-bearing block to rewrite.');
+    const selected = targets.size ? issue.content.blocks.filter(block => targets.has(block.id))
+      : issue.content.blocks.filter(block => writable.has(block.kind)).slice(0, 1);
+    if (selected.some(block => !writable.has(block.kind))) throw new CoreError('Select only text-bearing blocks to rewrite.');
+    if (!selected.length) throw new CoreError('Add a text-bearing block to rewrite.');
+    const selectedIds = new Set(selected.map(block => block.id));
     proposed = { ...issue, content: { ...issue.content, blocks: issue.content.blocks.map(block =>
-      block.id === selected.id ? { ...block, text: rewrite(block.text) } : block) } };
+      selectedIds.has(block.id) ? { ...block, text: rewrite(block.text) } : block) } };
     if (issue.subject === subjectFrom(issue.content)) proposed.subject = subjectFrom(proposed.content);
-    reply = target ? 'Prepared a rewrite for the selected block.' : 'Prepared a rewrite for the first text-bearing block.';
+    reply = targets.size ? `Prepared a rewrite for ${targets.size} selected ${targets.size === 1 ? 'block' : 'blocks'}.` : 'Prepared a rewrite for the first text-bearing block.';
+  }
+
+  if (attachment && (insertImage || operation === 'image')) {
+    const blocks = [...proposed.content.blocks];
+    const lastTarget = blocks.map(block => block.id).reduce((last, id, index) => targets.has(id) ? index : last, -1);
+    blocks.splice(lastTarget < 0 ? blocks.length : lastTarget + 1, 0,
+      { id: crypto.randomUUID(), kind: 'image', text: '', ...attachment });
+    proposed = { ...proposed, content: cleanContent({ ...proposed.content, blocks }) };
+    reply = [reply, 'Placed the attached image in the proposal.'].filter(Boolean).join(' ');
+  } else if (attachment) {
+    reply += ' The attached image is available for placement with a separate request.';
+  }
+  if (followUp) {
+    reply = 'Repeated the previous instruction for this issue. ' + reply;
   }
 
   const id = crypto.randomUUID();
   const now = await getNow(db);
-  const written = await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at)
-    SELECT ?,id,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`)
-    .bind(id, prompt, reply, JSON.stringify(sources), operation, now, current.id, current.revision).run();
+  const written = await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at,effective_prompt,block_ids)
+    SELECT ?,id,?,?,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`)
+    .bind(id, request, reply, JSON.stringify(sources), operation, now, prompt, JSON.stringify([...targets]), current.id, current.revision).run();
   if (!written.meta.changes) throw new CoreError('The issue changed. Refresh it and try again.', 409);
-  return { id, prompt, reply, issue: proposed, sources, operation, createdAt: now };
+  return { id, prompt: request, reply, issue: proposed, sources, operation, blockIds: [...targets], createdAt: now };
 }
 
 const contacts = [
@@ -293,20 +350,21 @@ export async function importCrm(db: D1Database, audience: string, input: Record<
     throw new CoreError('Select 1 to 200 distinct CRM contacts.');
   }
   const inputRows: ImportedContact[] = [];
-  const rejected: { id: string; reason: string }[] = [];
+  const rejected: { id: string; email?: string; reason: string }[] = [];
   let invalid = 0;
   for (const [index, id] of selected.entries()) {
     const fresh = contacts.find(contact => contact.id === id);
     if (!fresh || !fresh.eligible) {
       if (!fresh) invalid += 1;
-      rejected.push({ id, reason: fresh ? 'The CRM marks this contact withdrawn or ineligible.' : 'The contact no longer exists in the CRM.' });
+      rejected.push({ id, email: fresh?.email, reason: fresh ? 'The CRM marks this contact withdrawn or ineligible.' : 'The contact no longer exists in the CRM.' });
       continue;
     }
     inputRows.push({ ...fresh, status: 'subscribed', evidence, source: 'crm', consentAt: null, withdrawnAt: null, row: index + 1, contactId: fresh.id });
   }
   const { outcomes, ...summary } = await applyContacts(db, audience, inputRows);
   for (const outcome of outcomes) {
-    if (outcome.outcome === 'suppressed') rejected.push({ id: inputRows.find(row => row.email === outcome.email)!.contactId!, reason: 'The local membership is withdrawn or suppressed.' });
+    if (outcome.outcome === 'suppressed') rejected.push({ id: inputRows.find(row => row.email === outcome.email)!.contactId!, email: outcome.email,
+      reason: 'The local membership is withdrawn or suppressed.' });
   }
   return { ...summary, skipped: rejected.length - invalid + summary.unchanged, invalid, rejected };
 }

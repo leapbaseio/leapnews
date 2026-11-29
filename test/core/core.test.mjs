@@ -221,3 +221,38 @@ test('image sizing from the editor stays relative to the email column', async ()
   }));
   assert.match(preview.html, /margin:0 0 0 auto;width:50%;max-width:100%/);
 });
+
+test('renders the Display fallback, inline Markdown lists and the re-engagement preview action', async () => {
+  const blank = await json(write('/api/issues', {}), 201);
+  const content = { eyebrow: '', title: '', deck: '', blocks: [
+    { id: 'earlier-heading', kind: 'heading', text: 'Earlier section' },
+    { id: 'display-copy', kind: 'text', preset: 'display', text: 'Primary display' },
+    { id: 'examples', kind: 'list', text: '**Bold** and [a guide](https://example.test)\n*For {{ first_name | reader }}*' },
+    { id: 'rule', kind: 'divider', text: '' },
+    { id: 'example-image', kind: 'image', text: 'Sample caption', url: 'https://example.test/image.png' },
+  ] };
+  const saved = await json(write(`/api/issues/${blank.id}`, { revision: blank.revision, content,
+    theme: { headingFont: 'sans', bodyFont: 'mono', link: '#1122aa', border: '#334455', secondary: '#555566', imageRadius: 14, autoButtonText: false, buttonText: '#ffeeaa' },
+    mobileTheme: { padding: blank.theme.padding, headingFont: 'mono' },
+  }, 'PATCH'));
+  assert.equal(saved.subject, 'Primary display');
+  assert.equal(saved.mobileTheme.padding, blank.theme.padding);
+  const recipient = { firstName: 'Taylor' };
+  const ordinary = await json(write('/api/preview', { issue: saved, recipient }));
+  assert.doesNotMatch(ordinary.html, /Keep me subscribed/);
+  const { html } = await json(write('/api/preview', { issue: { ...saved, inactivityDays: 30 }, recipient }));
+  assert.match(html, /<h1 class="nl-display"[^>]*font-family:Arial, Helvetica, sans-serif[^>]*>Primary display<\/h1>/);
+  assert.match(html, /<li><strong>Bold<\/strong> and <a href="https:\/\/example.test"[^>]*color:#1122aa[^>]*>a guide<\/a><\/li>/);
+  assert.match(html, /<li><em>For Taylor<\/em><\/li>/);
+  assert.match(html, /<hr class="nl-divider"[^>]*#334455/);
+  assert.match(html, /<img class="nl-image"[^>]*border-radius:14px/);
+  assert.match(html, /<a class="nl-button nl-button-filled" href="#keep-preview"[^>]*color:#ffeeaa[^>]*>Keep me subscribed<\/a>/);
+  assert.match(html, /<div class="nl-secondary"[^>]*color:#555566[^>]*>Sample caption<\/div>/);
+
+  const patched = await json(write(`/api/issues/${blank.id}`, { revision: saved.revision, theme: { bodySize: 18 } }, 'PATCH'));
+  assert.equal(patched.theme.link, '#1122aa');
+  const reset = await json(write(`/api/issues/${blank.id}`, { revision: patched.revision, theme: blank.theme, replaceTheme: true }, 'PATCH'));
+  assert.equal(reset.theme.link, undefined);
+  assert.equal(reset.theme.bodyFont, undefined);
+  assert.equal(reset.theme.imageRadius, 0);
+});

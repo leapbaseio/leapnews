@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Upload, Users } from 'lucide-react';
 import type { Audience, Member } from '../shared/model';
+import { csvChunkSize, csvRequestLimit, decodeCell, guessMapping, mappedStatus, parseCsv, statusFromFileName } from '../shared/csv';
 import { api, memberNames, message, request } from './api';
 import { Button, Chip, Empty, Feedback, Field, LoadError, Modal, Pager, Pending, Stats, useAction, useData } from './ui';
 
@@ -11,16 +12,30 @@ const columns = [
 const schema = Object.entries(memberNames);
 type Reject = { row: number; reason: string };
 type ImportStats = { added: number; updated: number; skipped: number; invalid: number; suppressed?: number; unchanged?: number; rejected?: Reject[]; reasons?: Record<string, number> };
-type Preview = ImportStats & { rows: Record<string, string>[]; headers: string[]; mapping: Record<string, string> };
 type ImportFile = {
-  id: string; name: string; csv: string; preview: Preview; mapping: Record<string, string>; status: string;
+  id: string; name: string; headers: string[]; records: string[][]; preview?: ImportStats; mapping: Record<string, string>; status?: string;
   statusMapping: Record<string, string>; evidence: string; processed: number; outcome: ImportStats;
 };
 const emptyOutcome = (): ImportStats => ({ added: 0, updated: 0, skipped: 0, invalid: 0, suppressed: 0, unchanged: 0, rejected: [] });
 
-function toCsv(headers: string[], rows: Record<string, string>[]) {
-  const quote = (entry: string) => '"' + (entry ?? '').replaceAll('"', '""') + '"';
-  return [headers.map(quote).join(','), ...rows.map((row) => headers.map((header) => quote(row[header])).join(','))].join('\r\n');
+function* csvChunks(file: ImportFile, start = 0) {
+  const encode = (cells: string[]) => file.headers.map((_, column) => '"' + (cells[column] ?? '').replaceAll('"', '""') + '"').join(',');
+  const header = encode(file.headers);
+  let index = start;
+  while (index < file.records.length) {
+    const offset = index;
+    const lines = [header];
+    let length = header.length;
+    while (index < file.records.length && index - offset < csvChunkSize) {
+      const line = encode(file.records[index]);
+      if (length + line.length + 2 > csvRequestLimit) break;
+      lines.push(line);
+      length += line.length + 2;
+      index++;
+    }
+    if (index === offset) throw new Error('Row ' + (index + 2) + ' is too large to submit.');
+    yield { csv: lines.join('\r\n'), offset, next: index };
+  }
 }
 
 function combine(totals: ImportStats, latest: ImportStats, offset: number): ImportStats {
@@ -42,16 +57,15 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
   const chosen = files.find((file) => file.id === active) ?? files[0];
   const address = route + '/import';
   const update = (id: string, patch: Partial<ImportFile>) => setFiles((current) => current.map((file) => file.id === id ? { ...file, ...patch } : file));
-  const options = ({ mapping, status, statusMapping, evidence }: ImportFile) => ({
-    mapping, status: status || undefined, statusMapping, evidence,
+  const options = ({ name, mapping, status, statusMapping, evidence }: ImportFile) => ({
+    fileName: name, mapping, status, statusMapping, evidence,
   });
   async function load(uploaded: File[]) {
     setReading(true);
     setFailures([]);
     const results = await Promise.allSettled(uploaded.map(async (file): Promise<ImportFile> => {
-      const csv = await file.text();
-      const preview = await request<Preview>(address, 'POST', { csv, preview: true });
-      return { id: crypto.randomUUID(), name: file.name, csv, preview, mapping: preview.mapping, status: '', statusMapping: {}, evidence: '', processed: 0, outcome: emptyOutcome() };
+      const { headers, records } = parseCsv(await file.text());
+      return { id: crypto.randomUUID(), name: file.name, headers, records, mapping: guessMapping(headers), statusMapping: {}, evidence: '', processed: 0, outcome: emptyOutcome() };
     }));
     const good = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
     setFailures(results.flatMap((result, index) => result.status === 'rejected' ? [uploaded[index].name + ': ' + message(result.reason)] : []));
@@ -61,8 +75,17 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
   }
   function preview(file: ImportFile) {
     void action.run(async () => {
-      const result = await request<Preview>(address, 'POST', { csv: file.csv, ...options(file), preview: true });
-      update(file.id, { preview: result });
+      let summary = emptyOutcome();
+      try {
+        for (const { csv, offset, next } of csvChunks(file)) {
+          setProgress(file.name + ' · checking rows ' + (offset + 1) + '–' + next + ' of ' + file.records.length);
+          const result = await request<ImportStats>(address, 'POST', { csv, ...options(file), preview: true });
+          summary = combine(summary, result, offset);
+        }
+        update(file.id, { preview: summary });
+      } finally {
+        setProgress('');
+      }
     }, 'Preview updated.');
   }
   function importFiles(selected: ImportFile[]) {
@@ -72,12 +95,11 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
       try {
         for (const file of selected) {
           let outcome = file.outcome;
-          for (let index = file.processed; index < file.preview.rows.length; index += 500) {
-            const rows = file.preview.rows.slice(index, index + 500);
-            setProgress(file.name + ' · importing rows ' + (index + 1) + '–' + (index + rows.length) + ' of ' + file.preview.rows.length);
-            const result = await request<ImportStats>(address, 'POST', { csv: toCsv(file.preview.headers, rows), ...options(file) });
-            outcome = combine(outcome, result, index);
-            update(file.id, { processed: index + rows.length, outcome });
+          for (const { csv, offset, next } of csvChunks(file, file.processed)) {
+            setProgress(file.name + ' · importing rows ' + (offset + 1) + '–' + next + ' of ' + file.records.length);
+            const result = await request<ImportStats>(address, 'POST', { csv, ...options(file) });
+            outcome = combine(outcome, result, offset);
+            update(file.id, { processed: next, outcome });
             didImport = true;
           }
         }
@@ -87,8 +109,23 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
       }
     }, 'Import complete. Review the results for each file.');
   }
-  const observedStatuses = chosen?.mapping.status ? [...new Set(chosen.preview.rows.map((row) => row[chosen.mapping.status]?.trim()).filter(Boolean))].slice(0, 40) : [];
-  const unfinished = files.filter((file) => file.processed < file.preview.rows.length);
+  const statusIndex = chosen?.headers.indexOf(chosen.mapping.status) ?? -1;
+  const inferredStatus = chosen ? statusFromFileName(chosen.name) : undefined;
+  const statusLabel = (value: string) => value === 'skip' ? 'Skip rows' : schema.find(([key]) => key === value)?.[1];
+  const usesRowStatus = chosen?.status === '' || (chosen?.status == null && (!inferredStatus || inferredStatus === 'subscribed'));
+  const statusCounts = new Map<string, number>();
+  if (chosen && usesRowStatus && statusIndex !== -1) {
+    for (const row of chosen.records) {
+      const value = decodeCell(row[statusIndex] ?? '').trim();
+      statusCounts.set(value, (statusCounts.get(value) ?? 0) + 1);
+    }
+  }
+  let ambiguousRows = 0;
+  for (const [value, count] of statusCounts) {
+    if (value && !mappedStatus(value) && !(chosen && Object.hasOwn(chosen.statusMapping, value) && chosen.statusMapping[value])) ambiguousRows += count;
+  }
+  const observedStatuses = [...statusCounts].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([value]) => value);
+  const unfinished = files.filter((file) => file.processed < file.records.length);
   return <Modal title="Import CSV files" onClose={onClose} wide><div className="stack">
     <Field label="CSV files" hint="CSV, TSV, comma, semicolon, or tab-delimited files."><input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" multiple disabled={reading || action.busy} onChange={(event) => {
       const selected = Array.from(event.target.files ?? []);
@@ -97,23 +134,26 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
     }} /></Field>
     {reading && <Pending label="Reading CSV fields and checking rows…" />}
     {failures.map((failure) => <Feedback key={failure} error={failure} />)}
-    {!!files.length && <Field label="File to review"><select value={chosen?.id} onChange={(event) => setActive(event.target.value)}>{files.map((file) => <option value={file.id} key={file.id}>{file.name} · {file.processed}/{file.preview.rows.length} imported</option>)}</select></Field>}
+    {!!files.length && <Field label="File to review"><select value={chosen?.id} onChange={(event) => setActive(event.target.value)}>{files.map((file) => <option value={file.id} key={file.id}>{file.name} · {file.processed}/{file.records.length} imported</option>)}</select></Field>}
     {chosen && <fieldset key={chosen.id} disabled={action.busy || reading} className="plain-fieldset stack">
       <h3>Map columns</h3>
       <div className="form-grid form-grid--three">{columns.map(([key, label]) => <Field key={key} label={label + ' column'}><select value={chosen.mapping[key] ?? ''} onChange={(event) => {
-        update(chosen.id, { mapping: { ...chosen.mapping, [key]: event.target.value } });
-      }}><option value="">{key === 'email' ? 'Select a column' : 'Skip this field'}</option>{chosen.preview.headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></Field>)}</div>
-      <Field label="Status for this file"><select value={chosen.status} onChange={(event) => update(chosen.id, { status: event.target.value })}>
-        <option value="">Use status column or default to pending</option>{schema.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        update(chosen.id, { mapping: { ...chosen.mapping, [key]: event.target.value }, preview: undefined });
+      }}><option value="">{key === 'email' ? 'Select a column' : 'Skip this field'}</option>{chosen.headers.map((header) => <option key={header} value={header}>{header}</option>)}</select></Field>)}</div>
+      <Field label="Status for this file"><select value={chosen.status ?? 'infer'} onChange={(event) => update(chosen.id, { status: event.target.value === 'infer' ? undefined : event.target.value, preview: undefined })}>
+        <option value="infer">{inferredStatus ? 'From filename · ' + statusLabel(inferredStatus) : 'Use status column and consent evidence'}</option>
+        {inferredStatus && <option value="">Use status column and consent evidence</option>}
+        <option value="skip">Skip all rows</option>{schema.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></Field>
-      {!chosen.status && !!observedStatuses.length && <details className="disclosure"><summary>Map status values</summary><div className="form-grid">{observedStatuses.map((status) => <Field key={status} label={'When status is “' + status + '”'}><select value={chosen.statusMapping[status] ?? ''} onChange={(event) => update(chosen.id, { statusMapping: { ...chosen.statusMapping, [status]: event.target.value } })}>
-        <option value="">Use standard interpretation</option><option value="skip">Skip row</option>{schema.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      {ambiguousRows > 0 && <p className="muted">{ambiguousRows === 1 ? 'One row has' : ambiguousRows + ' rows have'} an unrecognized status. These rows are interpreted as pending until mapped.</p>}
+      {usesRowStatus && !!observedStatuses.length && <details className="disclosure"><summary>Map status values</summary><div className="form-grid">{observedStatuses.map((status) => <Field key={status} label={status ? 'When status is “' + status + '”' : 'When status is blank'}><select value={Object.hasOwn(chosen.statusMapping, status) ? chosen.statusMapping[status] : ''} onChange={(event) => update(chosen.id, { statusMapping: { ...chosen.statusMapping, [status]: event.target.value }, preview: undefined })}>
+        <option value="">{status ? 'Suggested · ' + statusLabel(mappedStatus(status) ?? 'pending') : 'Suggested · Subscribed if consent is documented'}</option><option value="skip">Skip row</option>{schema.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></Field>)}</div></details>}
-      <Field label="Import-level consent evidence" hint="Confirmed rows require at least 12 characters of consent evidence. Row evidence takes priority."><textarea rows={3} value={chosen.evidence} onChange={(event) => update(chosen.id, { evidence: event.target.value })} /></Field>
+      <Field label="Import-level consent evidence" hint="Subscribed rows need at least 12 characters of evidence. A valid row record takes priority, followed by valid file evidence."><textarea rows={3} value={chosen.evidence} onChange={(event) => update(chosen.id, { evidence: event.target.value, preview: undefined })} /></Field>
       <div><Button disabled={action.busy || !chosen.mapping.email} onClick={() => preview(chosen)}>Preview mapped rows</Button></div>
-      <Stats values={[{ label: 'Rows in file', value: chosen.preview.rows.length }, { label: 'Invalid addresses', value: chosen.preview.invalid }, { label: 'Processed', value: chosen.processed }]} />
-      {chosen.preview.rows.length > 0 && <div className="table-wrap"><table><thead><tr>{chosen.preview.headers.slice(0, 10).map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{chosen.preview.rows.slice(0, 4).map((row, index) => <tr key={index}>{chosen.preview.headers.slice(0, 10).map((header) => <td key={header}>{row[header]}</td>)}</tr>)}</tbody></table></div>}
-      {!!chosen.preview.rejected?.length && <Rejects title="Preview row notes" rejected={chosen.preview.rejected} />}
+      <Stats values={[{ label: 'Rows in file', value: chosen.records.length }, { label: 'Invalid addresses', value: chosen.preview?.invalid ?? '—' }, { label: 'Processed', value: chosen.processed }]} />
+      {chosen.records.length > 0 && <div className="table-wrap"><table><thead><tr>{chosen.headers.slice(0, 10).map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{chosen.records.slice(0, 4).map((row, index) => <tr key={index}>{chosen.headers.slice(0, 10).map((header, column) => <td key={header}>{row[column]}</td>)}</tr>)}</tbody></table></div>}
+      {!!chosen.preview?.rejected?.length && <Rejects title="Preview row notes" rejected={chosen.preview.rejected} />}
       {!!chosen.processed && <><h3>Import outcome</h3><Outcome result={chosen.outcome} />
         {!!chosen.outcome.rejected?.length && <Rejects title="Import row notes" rejected={chosen.outcome.rejected} />}</>}
     </fieldset>}
@@ -130,14 +170,14 @@ function Rejects({ title, rejected }: { title: string; rejected: Reject[] }) {
   return <details className="disclosure"><summary>{title} ({rejected.length})</summary><ol>{rejected.map((row, index) => <li key={index}>Row {row.row} · {row.reason}</li>)}</ol></details>;
 }
 
-function Outcome({ result }: { result: ImportStats }) {
+function Outcome({ result }: { result: Omit<ImportStats, 'rejected'> }) {
   return <Stats values={[{ label: 'Added', value: result.added }, { label: 'Updated', value: result.updated }, { label: 'Skipped', value: result.skipped },
     { label: 'Suppressed', value: result.suppressed ?? '—' }, { label: 'Unchanged', value: result.unchanged ?? '—' }, { label: 'Invalid', value: result.invalid }]} />;
 }
 
 interface CrmContact { id: string; email: string; firstName: string; lastName: string; status?: Member['status']; reason?: string }
 interface CrmPage { contacts: CrmContact[]; total: number }
-type CrmOutcome = ImportStats & { results?: { id: string; email?: string; reason?: string }[] };
+type CrmOutcome = Omit<ImportStats, 'rejected'> & { rejected?: { id: string; email?: string; reason: string }[] };
 
 export function CrmImport({ list, route, onClose, onImported }: { list: Audience; route: string; onClose: () => void; onImported: () => void }) {
   const [query, setQuery] = useState('');
@@ -166,7 +206,7 @@ export function CrmImport({ list, route, onClose, onImported }: { list: Audience
     <Pager page={page} total={data.data?.total ?? 0} size={size} onPage={setPage} />
     <Field label="Consent evidence" hint="At least 12 characters describing how the selected people consented."><textarea required minLength={12} rows={3} value={evidence} onChange={(event) => setEvidence(event.target.value)} /></Field>
     <Feedback error={action.error} note={action.note} />
-    {outcome && <><Outcome result={outcome} />{outcome.results?.length ? <ul>{outcome.results.map((item) => <li key={item.id}>{item.email ?? item.id} · {item.reason}</li>)}</ul> : null}{outcome.reasons && <ul>{Object.entries(outcome.reasons).map(([reason, count]) => <li key={reason}>{reason} · {count}</li>)}</ul>}</>}
+    {outcome && <><Outcome result={outcome} />{outcome.rejected?.length ? <ul>{outcome.rejected.map((item) => <li key={item.id}>{item.email ?? item.id} · {item.reason}</li>)}</ul> : null}{outcome.reasons && <ul>{Object.entries(outcome.reasons).map(([reason, count]) => <li key={reason}>{reason} · {count}</li>)}</ul>}</>}
     <div className="actions"><Button onClick={onClose}>Close</Button><Button variant="primary" type="submit" disabled={action.busy || data.loading || !!data.error || selected.length < 1 || evidence.trim().length < 12}><Users size={16} aria-hidden="true" />Import selected contacts</Button></div>
   </form></Modal>;
 }

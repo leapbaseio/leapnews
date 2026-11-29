@@ -1,10 +1,35 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import core from './core/routes';
-import delivery from './delivery/routes';
-import type { AppEnv } from './env';
+import delivery, { runDueWork } from './delivery/routes';
+import { basicAuth } from 'hono/basic-auth';
+import { prepareRuntime } from './provider/runtime';
+import { liveMail } from './provider/resend';
+import { processNotices } from './provider/confirmations';
+import { resendWebhook } from './provider/webhook';
+import type { AppEnv, Bindings } from './env';
 
 const app = new Hono<AppEnv>();
+const publicPaths = new Set(['/signup','/widget.js','/api/subscribe','/api/confirm','/api/unsubscribe','/api/keep','/api/resend/webhook','/api/health']);
+app.use('*', async (c,next) => {
+  const path = c.req.path;
+  const config = liveMail();
+  if (config) {
+    if (path === '/api/provider/events' || path.startsWith('/api/lab') || path.startsWith('/studio/lab')) return c.notFound();
+    const isPublic = publicPaths.has(path) || /^\/(confirm|unsubscribe|keep|media|brand|images|assets)\//.test(path);
+    if (!isPublic) {
+      if (!config.OPERATOR_PASSWORD) return c.json({error:'Configure studio access.'},503);
+      return basicAuth({username:'operator',password:config.OPERATOR_PASSWORD})(c, async () => {
+        if (path.startsWith('/api/')) await prepareRuntime(c.env);
+        await next();
+      });
+    }
+  }
+  if (path.startsWith('/api/') || /^\/(confirm|unsubscribe|keep)\//.test(path) || path==='/signup') await prepareRuntime(c.env);
+  await next();
+});
+app.post('/api/resend/webhook', async c => c.json(await resendWebhook(c.env.DB,c.req.raw)));
+app.get('/api/clock', async c => c.json({now:await c.env.DB.prepare('SELECT now FROM pilot_clock WHERE id=1').first<string>('now')}));
 app.use('/api/*', async (c, next) => {
   const origin = c.req.header('Origin');
   if (origin && origin !== new URL(c.req.url).origin && c.req.path !== '/api/subscribe') {
@@ -24,4 +49,13 @@ app.onError((err, c) => {
 });
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledController, bindings: Bindings) {
+    if (!liveMail()) return;
+    await prepareRuntime(bindings);
+    const now = new Date().toISOString();
+    await processNotices(bindings.DB,now);
+    await runDueWork(bindings.DB,now,30);
+  }
+};

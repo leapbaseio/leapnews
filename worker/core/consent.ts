@@ -1,3 +1,5 @@
+import { liveMail } from '../provider/resend';
+import { dispatchNotice } from '../provider/confirmations';
 import type { Audience, Member, MemberState } from '../../shared/model';
 import { escapeHtml, safeUrl } from './render';
 import { audienceExists, firstAudience, getNow, getSettings, senderReadiness } from './store';
@@ -31,7 +33,7 @@ interface AudienceRow {
   reminder_due: number;
 }
 
-const eligiblePending = (alias: string) => `${alias}.status = 'pending'
+export const eligiblePending = (alias: string) => `${alias}.status = 'pending'
   AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.email = ${alias}.email)
   AND (${alias}.source = 'signup-pending' OR NOT EXISTS
     (SELECT 1 FROM list_optouts o WHERE o.audience_id = ${alias}.audience_id AND o.email = ${alias}.email))`;
@@ -176,7 +178,7 @@ async function confirmationFault(db: D1Database, email: string, sender: string) 
 
 async function sendConfirmation(db: D1Database, member: Pick<MemberRow,'id'|'email'>, origin: string, operator: boolean, now: string, settings: Awaited<ReturnType<typeof getSettings>>) {
   const readiness = senderReadiness(settings);
-  const error = readiness.status === 'ready' ? await confirmationFault(db, member.email, readiness.sender.email) : readiness.detail;
+  const error = readiness.status !== 'ready' ? readiness.detail : liveMail() ? '' : await confirmationFault(db, member.email, readiness.sender.email);
   if (error || readiness.status !== 'ready') {
     await db.prepare(`UPDATE members AS m SET confirmation_error = ? WHERE id = ? AND ${eligiblePending('m')}`).bind(error, member.id).run();
     return false;
@@ -187,20 +189,24 @@ async function sendConfirmation(db: D1Database, member: Pick<MemberRow,'id'|'ema
   const key = `confirmation:${member.id}:${value}`;
   const title = `Confirm your email for ${settings.publication.replace(/[\r\n]+/g, ' ')}`;
   const html = `<p>Confirm that you want to receive ${escapeHtml(settings.publication)}.</p><p><a href="${escapeHtml(action)}">Confirm subscription</a></p><p>This link expires in seven days.</p>`;
-  const headers = JSON.stringify({ From: `${readiness.sender.name} <${readiness.sender.email}>`, To: member.email, Subject: title });
+  const optout = await db.prepare('SELECT unsubscribe_token FROM members WHERE id=?').bind(member.id).first<string>('unsubscribe_token');
+  if (!optout) return false;
+  const live = Boolean(liveMail());
+  const headers = JSON.stringify({ 'List-Unsubscribe': '<' + new URL('/unsubscribe/' + encodeURIComponent(optout),origin).href + '>',
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click', From: `${readiness.sender.name} <${readiness.sender.email}>`, To: member.email, Subject: title });
   const limit = operator ? operatorDue() : '(m.last_confirmation_at IS NULL OR m.last_confirmation_at <= ?)';
   const cooldown = nowOffset(now, operator ? -86400000 : -600000);
   const [intent] = await db.batch([
-    db.prepare(`INSERT INTO mailbox(id,kind,recipient,subject,html,headers,created_at,sender,receipt,message_key)
-      SELECT ?,'confirmation',m.email,?,?,?,?,?,?,? FROM members m WHERE m.id = ?
+    db.prepare(`INSERT INTO mailbox(id,kind,recipient,subject,html,headers,created_at,sender,receipt,message_key,result,notice_member,notice_token,provider_due_at)
+      SELECT ?,'confirmation',m.email,?,?,?,?,?,?,?,?,m.id,?,? FROM members m WHERE m.id = ?
       AND ${eligiblePending('m')} AND ${limit}`)
-      .bind(id, title, html, headers, now, readiness.sender.email, `local-${id}`, key, member.id, cooldown),
+      .bind(id, title, html, headers, now, readiness.sender.email, live ? null : `local-${id}`, key, live ? 'queued' : 'accepted', value, live ? now : null, member.id, cooldown),
     db.prepare(`UPDATE members SET confirmation_token = ?, confirmation_expires_at = ?,
       last_confirmation_at = ?, confirmation_count = confirmation_count + 1, confirmation_error = NULL
       WHERE id = ? AND EXISTS (SELECT 1 FROM mailbox WHERE id = ?)`)
       .bind(value, nowOffset(now, 7 * 86400000), now, member.id, id),
   ]);
-  return !!intent.meta.changes;
+  return live && intent.meta.changes ? dispatchNotice(db, id, now) : !!intent.meta.changes;
 }
 
 export async function sendReminders(db: D1Database, audience: string, origin: string, memberId?: string) {
@@ -219,11 +225,21 @@ export async function sendReminders(db: D1Database, audience: string, origin: st
   return { sent, failed: rows.results.length - sent, due: rows.results.length };
 }
 
+export function signupAudienceId(input: Record<string, unknown>) {
+  const ids = [input.audienceId, input.audience_id].flatMap(value => {
+    if (value == null || value === '') return [];
+    if (typeof value !== 'string' || !value.trim() || value.length > 128) throw new CoreError('Choose a valid signup audience.');
+    return [value.trim()];
+  });
+  if (ids.length === 2 && ids[0] !== ids[1]) throw new CoreError('The signup lists do not match.');
+  return ids[0];
+}
+
 export async function signup(db: D1Database, input: Record<string, unknown>, origin: string, network: string) {
-  if (input.website) return;
+  if (input.website || input.company) return;
   const email = normalizeEmail(input.email);
   if (!validEmail(email)) throw new CoreError('Enter a valid email address.');
-  const audience = field(input.audienceId, 128) || await firstAudience(db);
+  const audience = signupAudienceId(input) ?? await firstAudience(db);
   await audienceExists(db, audience);
   const now = await getNow(db);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`signup-network:${network.slice(0, 128)}`));
@@ -246,7 +262,8 @@ export async function signup(db: D1Database, input: Record<string, unknown>, ori
       confirmation_count = CASE WHEN members.status = 'unsubscribed' THEN 0 ELSE members.confirmation_count END,
       last_confirmation_at = CASE WHEN members.status = 'unsubscribed' THEN NULL ELSE members.last_confirmation_at END
     WHERE members.status IN ('pending','unsubscribed') RETURNING id,email`)
-    .bind(crypto.randomUUID(), audience, email, field(input.firstName, 140), field(input.lastName, 140), token(), now, email, audience, email)
+    .bind(crypto.randomUUID(), audience, email, field(input.firstName, 140) || field(input.first_name, 140),
+      field(input.lastName, 140) || field(input.last_name, 140), token(), now, email, audience, email)
     .first<Pick<MemberRow,'id'|'email'>>();
   if (result) await sendConfirmation(db, result, origin, false, now, await getSettings(db));
 }
@@ -267,7 +284,7 @@ export async function confirm(db: D1Database, value: string) {
     db.prepare(`INSERT INTO consent_history(id,member_id,audience_id,email,action,source,evidence,created_at)
       SELECT ?,m.id,m.audience_id,m.email,'confirmed',${source},?,? FROM members m WHERE ${confirmationIdentity}`)
       .bind(auditId, evidence, now, value, now),
-    db.prepare(`UPDATE members SET status = 'subscribed', source = e.source, consent_at = e.created_at,
+    db.prepare(`UPDATE members SET status = 'subscribed', source = e.source, consent_at = e.created_at, withdrawn_at = NULL,
       evidence = e.evidence, confirmation_error = NULL, confirmation_token = NULL, confirmation_expires_at = NULL
       FROM consent_history e WHERE e.id = ? AND members.id = e.member_id`).bind(auditId),
     db.prepare(`DELETE FROM list_optouts WHERE (audience_id,email) IN
@@ -310,11 +327,13 @@ export async function unsubscribe(db: D1Database, value: string) {
   return true;
 }
 
+export const subscriptionPagePolicy = "default-src 'none'; img-src http: https:; style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'";
+
 export async function publicPage(db: D1Database, title: string, body: string) {
   const settings = await getSettings(db);
   const publication = escapeHtml(settings.publication);
   const logo = safeUrl(settings.logo, undefined, true);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} · ${publication}</title>
-<style>body{margin:0;background:#f4f0e8;color:#25241f;font:16px/1.55 system-ui,sans-serif;padding:20px}main{box-sizing:border-box;max-width:510px;margin:24px auto;padding:clamp(18px,5vw,40px);border:1px solid #d9d1c0;background:#fffdf8;border-radius:6px}h1{font:normal 40px/1.05 Georgia,serif;margin:14px 0 16px}label{display:block;margin:12px 0}input{box-sizing:border-box;width:100%;font:inherit;padding:9px 10px;border:1px solid #716d61;border-radius:3px}button{background:#40533c;color:white;font:inherit;padding:10px 16px;border:0;border-radius:4px;cursor:pointer}img{display:block;max-width:140px;max-height:80px}.trap{display:none}</style></head>
-<body><main>${logo ? `<img src="${escapeHtml(logo)}" alt="${publication}">` : `<strong>${publication}</strong>`}<h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
+<link rel="stylesheet" href="/brand/base.css"><link rel="stylesheet" href="/brand/subscription.css"></head>
+<body><main><header>${logo ? `<img src="${escapeHtml(logo)}" alt="${publication}">` : `<strong>${publication}</strong>`}</header><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
 }

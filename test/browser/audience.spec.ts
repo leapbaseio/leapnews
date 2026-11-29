@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type { Member } from '../../shared/model';
-import { closeModal, createAudience, modal, openSection, readApi, runId } from './support';
+import { closeModal, createAudience, modal, openSection, origin, readApi, runId, widgetHost } from './support';
 
 test('maps two CSV files, retains consent evidence, exports and imports a CRM contact', async ({ page, request }) => {
   await page.goto('/studio');
@@ -83,9 +83,12 @@ test('maps two CSV files, retains consent evidence, exports and imports a CRM co
   await crm.getByRole('searchbox', { name: 'Search CRM contacts' }).fill('arden@example.test');
   await crm.getByRole('checkbox', { name: /arden@example.test/ }).check();
   await expect(crm.getByRole('button', { name: 'Import selected contacts' })).toBeDisabled();
+  await crm.getByRole('searchbox', { name: 'Search CRM contacts' }).fill('withdrawn@example.test');
+  await crm.getByRole('checkbox', { name: /withdrawn@example.test/ }).check();
   await crm.getByLabel('Consent evidence', { exact: true }).fill('Digitized an opt-in card from the print show.');
   await crm.getByRole('button', { name: 'Import selected contacts' }).click();
   await expect(crm.getByText('CRM import finished.')).toBeVisible();
+  await expect(crm.getByText(/The CRM marks this contact withdrawn or ineligible/)).toBeVisible();
   await closeModal(crm);
   await expect(row('arden@example.test')).toContainText('Confirmed');
   await expect(row('arden@example.test')).toContainText('crm');
@@ -94,4 +97,78 @@ test('maps two CSV files, retains consent evidence, exports and imports a CRM co
   expect(stored.find(record => record.email === addr)).toMatchObject({ status: 'subscribed', evidence });
   expect(stored.find(record => record.email === withdrawn)?.status).toBe('unsubscribed');
   expect(stored.find(record => record.email === 'arden@example.test')?.evidence).toBe('Digitized an opt-in card from the print show.');
+});
+
+test('browses and filters members past the first 200 results', async ({ page, request }) => {
+  await page.goto('/studio');
+  const id = await createAudience(page, 'Paged audience ' + runId);
+  const rows = Array.from({ length: 205 }, (_, index) => `member-${String(index + 1).padStart(3, '0')}@example.test,${index >= 200 ? 'unsubscribed' : 'pending'}`);
+  const seeded = await request.post('/api/audiences/' + id + '/import', { data: { csv: 'email,status\n' + rows.join('\n') } });
+  expect(seeded.ok()).toBeTruthy();
+  await page.reload();
+
+  const next = page.getByRole('button', { name: 'Next', exact: true });
+  await expect(page.getByText('Page 1 of 11', { exact: true })).toBeVisible();
+  for (let current = 2; current <= 11; current++) {
+    await next.click();
+    await expect(page.getByText('Page ' + current + ' of 11', { exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('button', { name: 'member-205@example.test', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'member-001@example.test', exact: true })).toHaveCount(0);
+  await expect(next).toBeDisabled();
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'member-181@example.test', exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Filter member status' }).selectOption('unsubscribed');
+  await expect(page.getByRole('button', { name: 'member-201@example.test', exact: true })).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
+test('mounts the signup widget in a legacy host and keeps that audience when the embedded form retries', async ({ page, request }) => {
+  await page.goto('/studio');
+  const id = await createAudience(page, 'Legacy widget ' + runId);
+  const host = await widgetHost(`<script src="${origin}/widget.js"></script><section data-newsletter-subscribe data-audience-id="${id}"></section>`);
+  try {
+    await page.goto(host.url);
+    await expect(page.locator('[data-newsletter-subscribe] iframe')).toHaveCount(1);
+    const frame = page.frameLocator('[data-newsletter-subscribe] iframe');
+    const form = frame.locator('form');
+    await expect(form.locator('input[name="audienceId"]')).toHaveValue(id);
+    await form.evaluate(element => {
+      const form = element as HTMLFormElement;
+      (form.elements.namedItem('email') as HTMLInputElement).value = 'invalid';
+      form.submit();
+    });
+    await expect(frame.getByRole('heading', { name: 'Check your signup' })).toBeVisible();
+    await frame.getByRole('link', { name: 'Try again' }).click();
+    await expect(frame.locator('input[name="audienceId"]')).toHaveValue(id);
+    const email = 'legacy-widget-' + runId + '@example.test';
+    await frame.getByLabel('Email address').fill(email);
+    await frame.getByLabel('First name').fill('Ida');
+    await frame.getByRole('button', { name: 'Subscribe' }).click();
+    await expect(frame.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
+    expect(await readApi<Member[]>(request, '/api/audiences/' + id + '/members')).toEqual([
+      expect.objectContaining({ email, firstName: 'Ida', status: 'pending' }),
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+
+test('previews and imports a CSV larger than 5,000 rows and two million characters', async ({ page, request }) => {
+  await page.goto('/studio');
+  const id = await createAudience(page, 'Large CSV ' + runId);
+  await page.getByRole('button', { name: 'Import CSV', exact: true }).click();
+  const dialog = modal(page, 'Import CSV files');
+  const rows = Array.from({ length: 5001 }, (_, index) =>
+    `csv-large-${index}@example.test,pending,${'x'.repeat(400)}`);
+  await dialog.getByLabel('CSV files', { exact: true }).setInputFiles({
+    name: 'large-audience.csv', mimeType: 'text/csv', buffer: Buffer.from('email,status,padding\n' + rows.join('\n')),
+  });
+  await expect(dialog.getByLabel('Email column', { exact: true })).toHaveValue('email');
+  await dialog.getByRole('button', { name: 'Preview mapped rows' }).click();
+  await expect(dialog.getByText('Preview updated.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Import this file' }).click();
+  await expect(dialog.getByText('Import complete. Review the results for each file.')).toBeVisible({ timeout: 30_000 });
+  const last = await readApi<Member[]>(request, '/api/audiences/' + id + '/members?q=csv-large-5000');
+  expect(last.map(member => member.email)).toEqual(['csv-large-5000@example.test']);
 });

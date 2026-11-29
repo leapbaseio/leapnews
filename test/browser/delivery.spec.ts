@@ -13,13 +13,13 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   const miraTitle = 'On the drying rack, Mira';
   const theoTitle = 'On the drying rack, Theo';
   const issueUrl = page.url();
-  await page.getByLabel('Display heading').fill(rawTitle);
+  await page.getByLabel('Message heading').fill(rawTitle);
   await addBlock(page, 'Markdown text');
   await page.getByLabel('Markdown', { exact: true }).fill('The ink has dried. Hello, {{ first_name | reader }}.');
   await page.getByLabel('Preview text').fill(previewText);
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('button', { name: 'Review & send', exact: true }).click();
 
-  const delivery = modal(page, 'Delivery');
+  const delivery = modal(page, 'Review & send');
   await expect(delivery.getByRole('heading', { name: 'Preflight checks' })).toBeVisible();
   await delivery.getByLabel('Send test to').fill('mira@example.test');
   await delivery.getByRole('button', { name: 'Send test email', exact: true }).click();
@@ -37,7 +37,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
 
   await page.goto(issueUrl);
   await expect(page.getByLabel('Preview text')).toHaveValue(previewText);
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('button', { name: 'Review & send', exact: true }).click();
   await delivery.getByRole('button', { name: 'Schedule', exact: true }).click();
   const when = delivery.getByLabel('Local send time');
   await expect(when).toHaveValue(/^2030-\d{2}-\d{2}T\d{2}:\d{2}$/);
@@ -49,7 +49,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   const scheduled = await readApi<Issue>(request, '/api/issues/' + id);
   expect(scheduled.status).toBe('scheduled');
   expect(scheduled.scheduledAt).toBeTruthy();
-  await openSection(page, 'Mail');
+  await openSection(page, 'Campaigns');
   await page.getByRole('navigation', { name: 'Filter issues' }).getByRole('link', { name: 'Scheduled', exact: true }).click();
   await expect(page.getByRole('link', { name: rawTitle, exact: true })).toBeVisible();
 
@@ -65,8 +65,8 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   await page.getByRole('button', { name: 'Clock & jobs' }).click();
   await advanceClock(page, '+1 hour');
 
-  await openSection(page, 'Mail');
-  await page.getByRole('searchbox', { name: 'Search issues' }).fill(rawTitle);
+  await openSection(page, 'Campaigns');
+  await page.getByRole('searchbox', { name: 'Search campaigns' }).fill(rawTitle);
   const mailRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: rawTitle, exact: true }) });
   await mailRow.getByRole('link', { name: 'Results' }).click();
   const reportUrl = page.url();

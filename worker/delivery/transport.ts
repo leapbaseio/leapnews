@@ -1,7 +1,9 @@
 import { renderEmail, renderSubject } from '../core/render';
+import { liveMail, publicationOrigin, sendViaResend } from '../provider/resend';
 import { finalizeBroadcast, sendingSnapshot } from './broadcast';
 import { reengagementStillNeeded } from './inactivity';
-import { addTime, clock, conflict, DEDUP_WINDOW, intentActive, intentEligible, MINUTE, RETRY_LIMIT, uid, unavailable,
+import { dispatchResend } from './resend-dispatch';
+import { addTime, clock, conflict, DEDUP_WINDOW, intentActive, intentEligible, intentMayHandOff, MINUTE, RETRY_LIMIT, uid, unavailable,
   type DeliveryStatus, type Intent, type Job, type Snapshot } from './store';
 import type { Issue } from '../../shared/model';
 
@@ -11,15 +13,17 @@ const escapeHeader = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 const receiptId = (id: string) => 'local-' + id;
 const actionUrl = (origin: string, path: string, token: string) => new URL(path + encodeURIComponent(token), origin).href;
 
-function renderPayload(snapshot: Snapshot, recipient: { email: string; firstName: string; lastName: string }, key: string, unsubscribe: string, keep?: string) {
+function renderPayload(snapshot: Snapshot, recipient: { email: string; firstName: string; lastName: string }, key: string, unsubscribe: string, keep?: string, capture = true) {
   const headers: Record<string, string> = {
     From: `${escapeHeader(snapshot.sender.name)} <${snapshot.sender.email}>`,
     To: recipient.email,
     'List-Unsubscribe': `<${unsubscribe}>`,
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-    'X-Pilot-Idempotency-Key': key,
-    'X-Pilot-Provider-Receipt': receiptId(key),
-    'X-Pilot-Transport': 'Local simulation'
+    ...(capture ? {
+      'X-Pilot-Idempotency-Key': key,
+      'X-Pilot-Provider-Receipt': receiptId(key),
+      'X-Pilot-Transport': 'Local simulation'
+    } : {})
   };
   return {
     html: renderEmail(snapshot.issue, snapshot.settings, recipient, { origin: snapshot.origin, unsubscribe, keep }),
@@ -38,14 +42,23 @@ export async function configureFault(db: D1Database, email: string, mode: FaultM
 }
 
 export async function sendTest(db: D1Database, issue: Issue, email: string, origin: string, from?: string) {
-  const snapshot = await sendingSnapshot(db, issue, origin, from);
+  const live = liveMail();
+  const publicOrigin = publicationOrigin(origin);
+  const snapshot = await sendingSnapshot(db, issue, publicOrigin, from);
   const id = 'test-' + uid();
   const now = await clock(db);
   const member = await db.prepare(`SELECT first_name AS firstName,last_name AS lastName FROM members WHERE email=?
     ORDER BY CASE WHEN audience_id=? THEN 0 ELSE 1 END,created_at,id LIMIT 1`)
     .bind(email, issue.audienceId).first<{ firstName: string | null; lastName: string | null }>();
   const recipient = { email, firstName: member ? member.firstName ?? '' : 'Sample', lastName: member ? member.lastName ?? '' : 'Reader' };
-  const payload = renderPayload(snapshot, recipient, id, actionUrl(origin, '/unsubscribe/', 'test-preview'));
+  const payload = renderPayload(snapshot, recipient, id, actionUrl(publicOrigin, '/unsubscribe/', 'test-preview'), undefined, !live);
+  if (live) {
+    if (!live.RESEND_API_KEY) throw unavailable('Configure the Resend API key on the Worker.');
+    const handoff = await sendViaResend(payload, id);
+    if (handoff.state === 'accepted') return { id, providerId: handoff.receipt, recipient: email, status: 'accepted' };
+    if (handoff.state === 'failed') throw conflict(handoff.detail);
+    throw unavailable(handoff.detail);
+  }
   const mode = await db.prepare('SELECT mode FROM delivery_faults WHERE email=?').bind(email).first<FaultMode>('mode');
   if (mode === 'reject' || mode === 'reject-once' || mode === 'throttle-once') {
     if (mode !== 'reject') await db.prepare('DELETE FROM delivery_faults WHERE email=? AND mode=?').bind(email, mode).run();
@@ -61,21 +74,28 @@ export async function sendTest(db: D1Database, issue: Issue, email: string, orig
 
 export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
   const intent = await db.prepare(`SELECT d.*, (${intentEligible('d')} AND ${reengagementStillNeeded('d')}) AS eligible,
-    ${intentActive('d')} AS active,
+    ${intentActive('d')} AS active, ${intentMayHandOff('d')} AS ready,
     coalesce((SELECT mode FROM delivery_faults WHERE email=d.email),'none') AS mode,
     EXISTS (SELECT 1 FROM delivery_faults WHERE mode='account') AS blocked
-    FROM deliveries d WHERE d.id=?`).bind(job.ref).first<Intent & { eligible: number; active: number; mode: FaultMode; blocked: number }>();
+    FROM deliveries d WHERE d.id=?`).bind(job.ref).first<Intent & { eligible: number; active: number; ready: number; mode: FaultMode; blocked: number }>();
   if (!intent || !intent.active || !['queued','uncertain'].includes(intent.status)) return;
+  const live = liveMail();
   const snapshot = JSON.parse(intent.snapshot) as Snapshot;
+  const origin = publicationOrigin(snapshot.origin);
+  const payload = intent.html === null ? renderPayload({ ...snapshot, origin }, {
+    email: intent.email, firstName: intent.first_name ?? '', lastName: intent.last_name ?? ''
+  }, intent.id, actionUrl(origin, '/unsubscribe/', intent.unsubscribe_token),
+    intent.keep_token ? actionUrl(origin, '/keep/', intent.keep_token) : undefined, !live) : null;
+  if (live) {
+    if (!live.RESEND_API_KEY) return;
+    return await dispatchResend(db, job, intent, payload ?? {
+      subject: intent.subject!, html: intent.html!, headers: intent.headers!
+    });
+  }
   const state = await db.prepare('SELECT transport FROM settings LIMIT 1').first<string>('transport');
   const temporaryAccount = intent.blocked || (state !== null && state !== 'connected');
   const priorAcceptance = intent.status === 'uncertain' ? await db.prepare('SELECT created_at FROM mailbox WHERE delivery_id=?')
     .bind(intent.id).first<string>('created_at') : null;
-  const payload = intent.html === null ? renderPayload(snapshot, {
-    email: intent.email, firstName: intent.first_name ?? '', lastName: intent.last_name ?? ''
-  }, intent.id, actionUrl(snapshot.origin, '/unsubscribe/', intent.unsubscribe_token),
-    intent.keep_token ? actionUrl(snapshot.origin, '/keep/', intent.keep_token) : undefined) : null;
-
   let status: DeliveryStatus = intent.status;
   let detail: string | null = null;
   let again = false;
@@ -87,6 +107,10 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
     attempted = false;
     status = intent.status === 'uncertain' ? 'uncertain' : 'skipped';
     detail = status === 'uncertain' ? 'Acceptance is uncertain. Reader eligibility changed before reconciliation.' : 'Reader eligibility changed before handoff.';
+  } else if (!intent.ready) {
+    attempted = false;
+    status = 'skipped';
+    detail = 'The welcome email was not ready at handoff.';
   } else if (intent.status === 'uncertain' && (dedupExpired || attempts > RETRY_LIMIT)) {
     attempted = false;
     detail = 'Acceptance could not be confirmed within the simulated deduplication window.';
@@ -119,13 +143,14 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
       subject=coalesce(subject,?),html=coalesce(html,?),headers=coalesce(headers,?),write_token=?
       WHERE id=? AND status=? AND attempts=? AND ${intentActive('deliveries')}
         AND (${intentEligible('deliveries')} AND ${reengagementStillNeeded('deliveries')})=?
+        AND ${intentMayHandOff('deliveries')}=?
         AND coalesce((SELECT mode FROM delivery_faults WHERE email=deliveries.email),'none')=?
         AND (EXISTS (SELECT 1 FROM delivery_faults WHERE mode='account'))=?
         AND coalesce((SELECT transport FROM settings LIMIT 1),'connected')=?
         AND EXISTS (SELECT 1 FROM delivery_jobs j WHERE j.id=? AND j.status='queued' AND j.due_at<=?)`)
       .bind(status, detail, attemptsAdded, attemptsAdded, attempted ? now : null, attempted ? now : null, providerId,
         status === 'accepted' ? priorAcceptance ?? now : null, payload?.subject ?? null, payload?.html ?? null, payload?.headers ?? null, token,
-        intent.id, intent.status, intent.attempts, intent.eligible, intent.mode, intent.blocked, state ?? 'connected', job.id, now),
+        intent.id, intent.status, intent.attempts, intent.eligible, intent.ready, intent.mode, intent.blocked, state ?? 'connected', job.id, now),
     db.prepare(`UPDATE delivery_jobs SET due_at=?,status=?,detail=? WHERE id=?
       AND EXISTS (SELECT 1 FROM deliveries d WHERE d.id=? AND d.write_token=?)`)
       .bind(again ? addTime(now, MINUTE) : job.due_at, again ? 'queued' : 'done', detail, job.id, intent.id, token)

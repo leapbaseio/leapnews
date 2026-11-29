@@ -62,9 +62,10 @@ export function Link({ href, children, ...props }: ComponentProps<'a'> & { href:
   }}>{children}</a>;
 }
 
-export function navigate(href: string) {
+export function navigate(href: string, { replace = false } = {}) {
   if (window.location.pathname + window.location.search === href) return;
-  window.history.pushState({}, '', href);
+  if (replace) window.history.replaceState({}, '', href);
+  else window.history.pushState({}, '', href);
   window.dispatchEvent(new PopStateEvent('popstate'));
   window.scrollTo(0, 0);
 }

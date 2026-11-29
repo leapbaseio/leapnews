@@ -24,10 +24,10 @@ async function noPageOverflow(page: Page) {
 test('keeps studio navigation and native dialogs accessible by keyboard at 390 pixels', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/studio');
-  const heading = page.getByRole('heading', { name: 'The editorial desk' });
+  const heading = page.getByRole('heading', { name: 'Campaigns', exact: true });
   await expect(heading).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'The printmaker’s table' })).toBeVisible();
-  await expect(navigation(page).getByRole('link')).toHaveCount(6);
+  await expect(page.getByRole('link', { name: 'The printmaker’s table', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu' })).toHaveAttribute('aria-expanded', 'false');
   await noPageOverflow(page);
 
   await page.keyboard.press('Tab');
@@ -36,20 +36,20 @@ test('keeps studio navigation and native dialogs accessible by keyboard at 390 p
   await page.keyboard.press('Enter');
   await expect(page.getByRole('main')).toBeFocused();
   await page.keyboard.press('Tab');
-  const opener = page.getByRole('button', { name: 'New issue' });
+  const opener = page.getByRole('button', { name: 'New campaign' });
   await expect(opener).toBeFocused();
   await page.keyboard.press('Enter');
-  const newIssue = modal(page, 'New issue');
+  const newIssue = modal(page, 'New campaign');
   await expect(newIssue).toBeVisible();
   await expect(newIssue.getByLabel('Starting layout').locator('option')).toHaveCount(8);
-  await audit(page, 'open New issue dialog');
+  await audit(page, 'open New campaign dialog');
   await expect(newIssue.getByRole('button', { name: 'Close dialog' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(newIssue.getByLabel('Starting layout')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(newIssue.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(newIssue.getByRole('button', { name: 'Create issue' })).toBeFocused();
+  await expect(newIssue.getByRole('button', { name: 'Create campaign' })).toBeFocused();
   await page.keyboard.press('Tab');
   expect(await newIssue.evaluate(element => element.contains(document.activeElement) || document.activeElement === document.body)).toBe(true);
   if (!await newIssue.evaluate(element => element.contains(document.activeElement))) await page.keyboard.press('Tab');
@@ -61,11 +61,16 @@ test('keeps studio navigation and native dialogs accessible by keyboard at 390 p
   await expect(newIssue).toBeHidden();
   await expect(opener).toBeFocused();
   await audit(page, 'home after closing the dialog');
-  const homeScreenshot = testInfo.outputPath('mobile-editorial-desk.png');
+  const homeScreenshot = testInfo.outputPath('mobile-campaigns.png');
   await page.screenshot({ path: homeScreenshot, fullPage: true });
-  await testInfo.attach('mobile editorial desk', { path: homeScreenshot, contentType: 'image/png' });
+  await testInfo.attach('mobile campaigns', { path: homeScreenshot, contentType: 'image/png' });
 
+  const menu = page.getByRole('button', { name: 'Menu' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  await expect(navigation(page).getByRole('link')).toHaveText(['Overview', 'Campaigns', 'Templates', 'Audience', 'Automations', 'Settings']);
   await openSection(page, 'Audience');
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'mira@example.test', exact: true })).toBeVisible();
   await noPageOverflow(page);
   await audit(page, 'audience member list');

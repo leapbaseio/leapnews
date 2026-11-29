@@ -28,7 +28,10 @@ export async function acceptEvent(db: D1Database, body: string, timestamp: strin
     !equalDigest(signature.replace(/^sha256=/, ''), await eventSignature(timestamp, body))) {
     throw new HTTPException(401, { message: 'The simulated provider signature is invalid or expired.' });
   }
-  const input: unknown = JSON.parse(body);
+  return recordEvent(db, JSON.parse(body), now);
+}
+
+export async function recordEvent(db: D1Database, input: unknown, now: string) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('Provide a provider event object.');
   const data = input as Record<string, unknown>;
   const id = textValue(data.eventId);

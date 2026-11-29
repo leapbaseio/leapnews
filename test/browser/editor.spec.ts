@@ -1,18 +1,22 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import { addBlock, closeModal, createIssue, modal, openSection, readApi, runId, saveIssue } from './support';
 
+async function openBlock(page: Page, kind: string) {
+  await page.getByRole('button', { name: new RegExp('^Edit ' + kind.toLowerCase() + ' block ') }).click();
+}
+
 test('authors, saves, previews and reuses an issue through the studio', async ({ page, request }, testInfo) => {
-  await page.goto('/studio');
-  await expect(page.getByRole('heading', { name: 'The editorial desk' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'The printmaker’s table' })).toBeVisible();
-  const initialDrafts = Number(await page.getByRole('region', { name: 'Publication overview' }).getByRole('link', { name: /^Drafts/ }).locator('strong').textContent());
+  await page.goto('/studio/mail');
+  await expect(page.getByRole('heading', { name: 'Campaigns', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'The printmaker’s table', exact: true })).toBeVisible();
+  const initialDrafts = Number(await page.getByRole('region', { name: 'Campaign totals' }).getByRole('link', { name: /^Drafts/ }).locator('strong').textContent());
   const id = await createIssue(page);
   const title = 'Notes for {{ first_name | friend }}';
   const preheader = 'From the press, {{ first_name | friend }}.';
   const body = 'A **fresh** print for {{ first_name | friend }}.';
   const markdown = page.getByRole('article', { name: /^Markdown text block / }).getByLabel('Markdown', { exact: true });
-  await page.getByLabel('Display heading').fill(title);
+  await page.getByLabel('Message heading').fill(title);
   await page.getByLabel('Preview text').fill(preheader);
   await addBlock(page, 'Markdown text');
   await markdown.fill(body);
@@ -22,18 +26,24 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByRole('article', { name: 'Heading block 2' })).toBeVisible();
   await page.getByRole('button', { name: 'Remove block 2' }).click();
   await expect(page.getByRole('article', { name: /Heading block/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(page.getByLabel('Heading text')).toHaveValue('Printing notes');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('article', { name: 'Heading block 2' }).getByRole('heading', { name: 'Printing notes' })).toBeVisible();
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(page.getByRole('article', { name: /Heading block/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
 
+  await openBlock(page, 'Markdown text');
   await page.getByRole('button', { name: 'Convert markdown text to HTML' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await addBlock(page, 'Custom HTML', 'Insert block before heading 2');
-  await page.getByLabel('Custom HTML', { exact: true }).fill('<strong>Press proof<script>document.body.textContent="bad"</script><form><input></form><a href="javascript:alert(1)">Text link</a>');
+  await page.getByRole('button', { name: 'Edit HTML', exact: true }).click();
+  const htmlEditor = modal(page, 'Edit block HTML');
+  await htmlEditor.getByLabel('Editable HTML').fill('<strong>Press proof<script>document.body.textContent="bad"</script><form><input></form><a href="javascript:alert(1)">Text link</a>');
+  await expect(htmlEditor.getByRole('region', { name: 'Live HTML preview' }).locator('script, form')).toHaveCount(0);
+  await htmlEditor.getByRole('button', { name: 'Save HTML' }).click();
   await addBlock(page, 'Image');
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8se0DAwMDEwMDAwMDAwAdKgJycbgO8wAAAABJRU5ErkJggg==', 'base64');
   const upload = page.getByLabel('Upload image');
@@ -59,6 +69,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await page.getByRole('button', { name: 'Design', exact: true }).click();
   await page.getByLabel('Issue background', { exact: true }).fill('#fffbeb');
   await page.getByLabel('Display size', { exact: true }).fill('52');
+  await expect(page.getByRole('region', { name: 'Message canvas' }).getByLabel('Message heading')).toHaveCSS('font-size', '52px');
   await page.getByRole('button', { name: 'Mobile', exact: true }).click();
   await page.getByLabel('Display size', { exact: true }).fill('32');
   await page.getByLabel('Body size', { exact: true }).fill('999');
@@ -67,6 +78,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByLabel('Body size', { exact: true })).not.toHaveValue('999');
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
   const preview = modal(page, 'Issue preview');
+  await preview.getByRole('button', { name: 'Desktop', exact: true }).click();
   const desktop = preview.frameLocator('iframe[title="Desktop email preview"]');
   await expect(desktop.getByRole('heading', { name: 'Notes for Avery' })).toHaveCSS('font-size', '52px');
   await expect(desktop.getByText('fresh', { exact: true })).toBeVisible();
@@ -104,8 +116,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await saveTemplate.getByRole('button', { name: 'Save template' }).click();
   await expect(page.getByText('Template “' + template + '” saved.')).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('Display heading')).toHaveValue(title);
+  await expect(page.getByLabel('Message heading')).toHaveValue(title);
   await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
+  await openBlock(page, 'Image');
   await expect(page.getByLabel('Alt text')).toHaveValue('A lilac color swatch');
   const original = await readApi<Issue>(request, '/api/issues/' + id);
   expect(original.theme.surface).toBe('#fffbeb');
@@ -115,10 +128,11 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByRole('button', { name: 'Use template', exact: true })).toHaveCount(8);
   const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: template, exact: true }) });
   await card.getByRole('button', { name: 'Use template' }).click();
-  await modal(page, 'New issue').getByRole('button', { name: 'Create issue' }).click();
-  await expect(page.getByLabel('Display heading')).toHaveValue(title);
+  await modal(page, 'New campaign').getByRole('button', { name: 'Create campaign' }).click();
+  await expect(page.getByLabel('Message heading')).toHaveValue(title);
   const adoptedUrl = page.url();
   expect(adoptedUrl).not.toContain(id);
+  await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await page.getByRole('button', { name: 'Design', exact: true }).click();
   await expect(page.getByLabel('Issue background', { exact: true })).toHaveValue('#fffbeb');
@@ -129,19 +143,20 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByRole('heading', { name: template, exact: true })).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(adoptedUrl);
+  await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await page.getByRole('button', { name: 'Design', exact: true }).click();
   await expect(page.getByLabel('Issue background', { exact: true })).toHaveValue('#fffbeb');
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Templates', exact: true })).toBeVisible();
-  await openSection(page, 'Home');
-  await expect(page.getByRole('region', { name: 'Publication overview' }).getByRole('link', { name: /^Drafts/ }).locator('strong')).toHaveText(String(initialDrafts + 2));
+  await openSection(page, 'Campaigns');
+  await expect(page.getByRole('region', { name: 'Campaign totals' }).getByRole('link', { name: /^Drafts/ }).locator('strong')).toHaveText(String(initialDrafts + 2));
 });
 
 test('reconciles stale editor tabs and persists a source-grounded assistant revision', async ({ page, context, request }) => {
-  await page.goto('/studio');
+  await page.goto('/studio/mail');
   const id = await createIssue(page);
-  await page.getByLabel('Display heading').fill('Two editors at the press');
+  await page.getByLabel('Message heading').fill('Two editors at the press');
   await addBlock(page, 'Markdown text');
   await page.getByLabel('Markdown', { exact: true }).fill('First editor original');
   await addBlock(page, 'Quote');
@@ -151,7 +166,9 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   const editorUrl = page.url();
   const second = await context.newPage();
   await second.goto(editorUrl);
+  await openBlock(second, 'Quote');
   await expect(second.getByLabel('Quote', { exact: true })).toHaveValue('Second editor original');
+  await openBlock(page, 'Markdown text');
   await page.getByLabel('Markdown', { exact: true }).fill('Updated by the first editor');
   await saveIssue(page);
   const rejected = second.waitForResponse(response => response.url().endsWith('/api/issues/' + id) && response.status() === 409);
@@ -159,18 +176,23 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(second);
   expect((await rejected).request().method()).toBe('PATCH');
   await expect(second.getByText(/Merged changes from another editor/)).toBeVisible();
+  await openBlock(second, 'Markdown text');
   await expect(second.getByLabel('Markdown', { exact: true })).toHaveValue('Updated by the first editor');
 
   await page.reload();
+  await openBlock(page, 'Quote');
   await expect(page.getByLabel('Quote', { exact: true })).toHaveValue('Updated by the second editor');
+  await openBlock(page, 'Markdown text');
   await page.getByLabel('Markdown', { exact: true }).fill('Same block, first editor');
   await saveIssue(page);
   const overlap = second.waitForResponse(response => response.url().endsWith('/api/issues/' + id) && response.status() === 409);
   await second.getByLabel('Markdown', { exact: true }).fill('Same block, second editor wins');
   await saveIssue(second);
   await overlap;
+  await openBlock(page, 'Quote');
   await expect(page.getByLabel('Quote', { exact: true })).toHaveValue('Updated by the second editor');
   await page.reload();
+  await openBlock(page, 'Markdown text');
   await expect(page.getByLabel('Markdown', { exact: true })).toHaveValue('Same block, second editor wins');
 
   const repository = 'print-studio/press-' + runId;
@@ -204,9 +226,60 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await saveIssue(page);
   await page.reload();
-  await expect(page.getByLabel('Display heading')).toHaveValue(revised);
+  await expect(page.getByLabel('Message heading')).toHaveValue(revised);
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await expect(page.getByText('Draft an issue about activity in the configured repositories.', { exact: true })).toBeVisible();
   const issue = await readApi<Issue>(request, '/api/issues/' + id);
   expect(issue.content.blocks[0].text).toContain(repository);
+});
+
+test('edits the rendered canvas and converts styled blocks on a narrow screen', async ({ page, request }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/studio/mail');
+  const id = await createIssue(page);
+  const canvas = page.getByRole('region', { name: 'Message canvas' });
+  await addBlock(page, 'Heading');
+  await canvas.getByLabel('Heading text').fill('Section heading');
+  await addBlock(page, 'Markdown text');
+  await canvas.getByLabel('Markdown', { exact: true }).fill('Display lead');
+  await canvas.getByRole('button', { name: 'Details for markdown text block 2' }).click();
+  const details = modal(page, 'Block details');
+  await details.getByLabel('Text preset').selectOption('display');
+  await details.getByText('Block style').click();
+  await details.getByLabel('Padding', { exact: true }).fill('19');
+  await details.getByLabel('Block background').fill('#f7e1ce');
+  await closeModal(details);
+  await expect(canvas.getByRole('heading', { level: 2, name: 'Display lead' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Display lead' })).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  await canvas.getByRole('button', { name: 'Controls', exact: true }).click();
+  const design = page.getByRole('region', { name: 'Issue design controls' });
+  await expect(design.getByRole('button', { name: 'Mobile', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await design.getByLabel('Heading typeface').selectOption('sans');
+  await design.getByLabel('Body typeface').selectOption('mono');
+  await design.getByLabel('Display size').fill('36');
+  await expect(canvas.getByRole('heading', { level: 2, name: 'Display lead' })).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
+  await expect(canvas.getByRole('heading', { level: 2, name: 'Display lead' })).toHaveCSS('font-size', '36px');
+  await expect(canvas.locator('.canvas-email')).toHaveCSS('font-family', '"Courier New", monospace');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath('mobile-authoring-canvas.png'), fullPage: true });
+
+  await canvas.getByRole('button', { name: 'Details for markdown text block 2' }).click();
+  await details.getByRole('button', { name: 'Convert markdown text to HTML' }).click();
+  const conversion = modal(page, 'Convert block to HTML');
+  const preview = conversion.getByRole('region', { name: 'Live HTML preview' });
+  await expect(preview.getByRole('heading', { name: 'Display lead' })).toBeVisible();
+  const source = conversion.getByLabel('Editable HTML');
+  await source.fill((await source.inputValue()).replace('Display lead', 'Edited as HTML'));
+  await expect(preview.getByRole('heading', { name: 'Edited as HTML' })).toBeVisible();
+  await conversion.getByRole('button', { name: 'Save HTML' }).click();
+  const converted = canvas.getByRole('article', { name: 'Custom HTML block 2' });
+  await expect(converted.getByRole('heading', { name: 'Edited as HTML' })).toBeVisible();
+  await expect(converted.locator('[style*="padding:19px"]')).toHaveCount(1);
+  await saveIssue(page);
+  const saved = await readApi<Issue>(request, '/api/issues/' + id);
+  expect(saved.content.blocks[1]).toEqual({ id: saved.content.blocks[1].id, kind: 'html', text: expect.stringContaining('Edited as HTML') });
+  expect(saved.mobileTheme).toEqual({ headingFont: 'sans', bodyFont: 'mono', titleSize: 36 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

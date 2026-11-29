@@ -1,7 +1,9 @@
+import { publicationOrigin } from '../provider/resend';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env';
 import { getIssue } from '../core/store';
+import { publicPage, subscriptionPagePolicy } from '../core/consent';
 import { finalizeBroadcast, preflight, retryBroadcast, runSchedule, scheduleBroadcast, startBroadcast, unscheduleBroadcast } from './broadcast';
 import { acceptEvent, eventSignature, report } from './events';
 import { createFlow, flowActivity, getFlow, insertStep, listFlows, runFlow, updateFlow } from './flows';
@@ -30,27 +32,27 @@ function senderOverride(value: unknown) {
 app.get('/api/issues/:id/preflight', async c => {
   const issue = await issueFor(c.env.DB, c.req.param('id'));
   return c.json(await preflight(c.env.DB, issue, c.req.query('audienceId') ?? issue.audienceId ?? undefined,
-    new URL(c.req.url).origin, senderOverride(c.req.query('from'))));
+    publicationOrigin(new URL(c.req.url).origin), senderOverride(c.req.query('from'))));
 });
 
 app.post('/api/issues/:id/test', async c => {
   const issue = await issueFor(c.env.DB, c.req.param('id'));
   const body = await requestBody(c);
-  return c.json(await sendTest(c.env.DB, issue, emailAddress(body.email), new URL(c.req.url).origin, senderOverride(body.from)));
+  return c.json(await sendTest(c.env.DB, issue, emailAddress(body.email), publicationOrigin(new URL(c.req.url).origin), senderOverride(body.from)));
 });
 
 app.post('/api/issues/:id/send', async c => {
   const issue = await issueFor(c.env.DB, c.req.param('id'));
   const body = await requestBody(c);
   return c.json(await startBroadcast(c.env.DB, issue, textValue(body.audienceId) || issue.audienceId || '',
-    new URL(c.req.url).origin, senderOverride(body.from)));
+    publicationOrigin(new URL(c.req.url).origin), senderOverride(body.from)));
 });
 
 app.post('/api/issues/:id/schedule', async c => {
   const issue = await issueFor(c.env.DB, c.req.param('id'));
   const body = await requestBody(c);
   return c.json(await scheduleBroadcast(c.env.DB, issue, textValue(body.audienceId) || issue.audienceId || '', instant(body.at),
-    new URL(c.req.url).origin, senderOverride(body.from)));
+    publicationOrigin(new URL(c.req.url).origin), senderOverride(body.from)));
 });
 
 app.post('/api/issues/:id/unschedule', async c => {
@@ -66,7 +68,7 @@ app.get('/api/issues/:id/report', async c => {
 });
 
 app.get('/api/flows', async c => c.json(await listFlows(c.env.DB)));
-app.post('/api/flows', async c => c.json(await createFlow(c.env.DB, await requestBody(c), new URL(c.req.url).origin), 201));
+app.post('/api/flows', async c => c.json(await createFlow(c.env.DB, await requestBody(c), publicationOrigin(new URL(c.req.url).origin)), 201));
 app.get('/api/flows/:id', async c => c.json(await getFlow(c.env.DB, c.req.param('id'))));
 app.patch('/api/flows/:id', async c => c.json(await updateFlow(c.env.DB, c.req.param('id'), await requestBody(c))));
 app.post('/api/flows/:id/steps', async c => c.json(await insertStep(c.env.DB, c.req.param('id'), await requestBody(c)), 201));
@@ -84,7 +86,13 @@ app.get('/keep/:token', async c => {
   const title = kept ? 'You’re staying on the list' : 'This keep link could not update your subscription';
   const detail = kept ? 'We recorded that you want to keep receiving these letters.' : 'This link may have been superseded by a later subscription change.';
   c.header('Cache-Control', 'no-store');
-  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><main><h1>${title}</h1><p>${detail}</p></main></html>`, kept ? 200 : 410);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
+  return c.html(await publicPage(c.env.DB, title, `<p>${detail}</p>`), kept ? 200 : 410);
+});
+app.get('/api/keep', c => {
+  const value = c.req.query('c') ?? '';
+  const token = /^con_[a-f0-9]{32}$/.test(value) ? value : 'expired';
+  return c.redirect('/keep/' + encodeURIComponent(token), 307);
 });
 
 app.get('/api/lab', async c => {
@@ -150,6 +158,10 @@ app.post('/api/lab/tick', async c => {
     const job = await db.prepare('SELECT id,kind,status,due_at AS dueAt,detail,ref FROM delivery_jobs WHERE id=?').bind(id).first();
     return c.json({ now, job, early: before.due_at > now, processed: before.status === 'queued' && before.due_at <= now ? 1 : 0 });
   }
+  return c.json(await runDueWork(db, now, limit));
+});
+
+export async function runDueWork(db: D1Database, now: string, limit: number) {
   await recoverCompletions(db, now);
   let processed = 0;
   const unchanged = new Set<string>();
@@ -180,8 +192,8 @@ app.post('/api/lab/tick', async c => {
     }
   }
   await recoverCompletions(db, now);
-  return c.json({ now, processed });
-});
+  return { now, processed };
+}
 
 app.post('/api/lab/fault', async c => {
   const data = await requestBody(c);

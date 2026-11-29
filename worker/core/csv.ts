@@ -3,21 +3,10 @@ import type { MemberRow } from './consent';
 import { audienceExists, getNow } from './store';
 import { CoreError, field, normalizeEmail, object, validEmail } from './values';
 
-const states = ['subscribed', 'pending', 'unsubscribed', 'bounced'] as const;
-const aliases: Record<MappingField, string[]> = {
-  email: ['email','email_address','mail','e_mail','e_mail_address'],
-  firstName: ['first_name','firstname','given_name','first'],
-  lastName: ['last_name','lastname','family_name','surname','last'],
-  fullName: ['name','full_name','fullname','contact_name'],
-  status: ['status','state','subscriber_status','consent_status','membership_status'],
-  consentAt: ['consent_at','opt_in_date','optin_date','opt_in_at','subscribed_at','consent_time'],
-  evidence: ['evidence','consent_evidence','proof','consent_proof','opt_in_evidence','optin_evidence'],
-  source: ['source','consent_source','signup_source'],
-  withdrawnAt: ['withdrawn_at','withdrawal_time','unsubscribe_date','unsubscribed_at','bounced_at','opt_out_date'],
-};
+import { CsvParseError, csvChunkSize, csvRequestLimit, decodeCell, guessMapping, mappedStatus, mappingFields, parseCsv,
+  safeSpreadsheet, statusFromFileName, type MappingField } from '../../shared/csv';
 
-type MappingField = 'email' | 'firstName' | 'lastName' | 'fullName' | 'status' | 'consentAt' | 'evidence' | 'source' | 'withdrawnAt';
-type ContactMapping = Partial<Record<MappingField, string>>;
+const states = ['subscribed', 'pending', 'unsubscribed', 'bounced'] as const;
 interface Reject { row: number; reason: string; }
 export interface ImportedContact {
   email: string;
@@ -32,120 +21,16 @@ export interface ImportedContact {
   contactId?: string;
 }
 
-function parseRows(raw: string, separator: string): string[][] {
-  const rows: string[][] = [];
-  let values: string[] = [];
-  let value = '';
-  let quoted = false;
-  let closed = false;
-  let started = false;
-  const pushCell = () => {
-    values.push(value);
-    value = '';
-    closed = false;
-    started = false;
-  };
-  const pushRow = () => {
-    pushCell();
-    if (values.some(entry => entry.trim())) rows.push(values);
-    values = [];
-  };
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index];
-    if (quoted) {
-      if (char === '"' && raw[index + 1] === '"') {
-        value += '"';
-        index += 1;
-      } else if (char === '"') {
-        quoted = false;
-        closed = true;
-      } else {
-        value += char;
-      }
-      continue;
-    }
-    if (char === separator) {
-      pushCell();
-    } else if (char === '\r' || char === '\n') {
-      if (char === '\r' && raw[index + 1] === '\n') index += 1;
-      pushRow();
-    } else if (char === '"' && !started) {
-      quoted = true;
-      started = true;
-    } else if (closed) {
-      if (char !== ' ' && char !== '\t') throw new CoreError('A CSV quote must end at a separator or line ending.');
-    } else {
-      started = true;
-      value += char;
-    }
-  }
-  if (quoted) throw new CoreError('A CSV field has an unclosed quote.');
-  if (started || closed || values.length) pushRow();
-  return rows;
-}
-
-export function parseCsv(input: string): { headers: string[]; records: string[][] } {
-  const raw = input.replace(/^\uFEFF/, '');
-  let separator = ',';
-  const counts = new Map([ [',', 0], [';', 0], ['\t', 0] ]);
-  let quoted = false;
-  for (let index = 0; index < raw.length; index += 1) {
-    const c = raw[index];
-    if (c === '"') {
-      if (quoted && raw[index + 1] === '"') index += 1;
-      else quoted = !quoted;
-    }
-    if (quoted) continue;
-    if (c === '\r' || c === '\n') {
-      if (index === 0 || !raw.slice(0, index).trim()) continue;
-      break;
-    }
-    if (counts.has(c)) counts.set(c, (counts.get(c) ?? 0) + 1);
-  }
-  for (const [item, count] of counts) {
-    if (count > (counts.get(separator) ?? 0)) separator = item;
-  }
-  const [head = [], ...records] = parseRows(raw, separator);
-  const headers = head.map(item => item.trim());
-  if (!headers.length) throw new CoreError('The CSV has no header row.');
-  if (headers.some((item, index) => !item || headers.indexOf(item) !== index)) {
-    throw new CoreError('Every CSV column needs its own header.');
-  }
-  return { headers, records };
-}
-
-const safeSpreadsheet = /^(?:'+)?(?:[\t\r\n]|\s*[=+\-@])/;
 function encodeCell(value: string) {
   const safe = safeSpreadsheet.test(value) ? `'${value}` : value;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
-function decodeCell(value: string) {
-  return value.startsWith("'") && safeSpreadsheet.test(value.slice(1)) ? value.slice(1) : value;
-}
-
-function guessMapping(headers: string[]): ContactMapping {
-  const key = (header: string) => header.toLowerCase().trim().replace(/[^a-z\d]+/g, '_');
-  const result: ContactMapping = {};
-  for (const name of Object.keys(aliases) as MappingField[]) {
-    const header = headers.find(item => aliases[name].includes(key(item)));
-    if (header) result[name] = header;
-  }
-  return result;
-}
-
-function mappedStatus(value: string): MemberState | undefined {
-  const key = value.trim().toLowerCase().replaceAll('_', '-');
-  if (key === 'confirmed' || key === 'active' || key === 'opted-in') return 'subscribed';
-  if (key === 'unconfirmed' || key === 'new') return 'pending';
-  if (key === 'withdrawn' || key === 'opted-out' || key === 'unsubscribe') return 'unsubscribed';
-  if (key === 'hard-bounce' || key === 'bounce' || key === 'complaint') return 'bounced';
-  return states.includes(key as MemberState) ? key as MemberState : undefined;
-}
-
 function normalizedDate(candidate: string): string | null {
-  if (!candidate) return null;
-  const value = Date.parse(candidate);
+  const trimmed = candidate.trim();
+  if (!trimmed) return null;
+  const timezoneFree = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed);
+  const value = Date.parse(timezoneFree ? trimmed.replace(' ', 'T') + 'Z' : trimmed);
   return Number.isFinite(value) ? new Date(value).toISOString() : null;
 }
 
@@ -232,15 +117,22 @@ export async function applyContacts(db: D1Database, audience: string, items: Imp
 export async function importCsv(db: D1Database, audience: string, input: Record<string, unknown>) {
   await audienceExists(db, audience);
   if (typeof input.csv !== 'string') throw new CoreError('Choose a CSV file.');
-  if (input.csv.length > 2_000_000) throw new CoreError('This CSV submission is too large.', 413);
-  const { headers, records } = parseCsv(input.csv);
+  if (input.csv.length > csvRequestLimit) throw new CoreError('This CSV submission is too large.', 413);
+  let parsed: ReturnType<typeof parseCsv>;
+  try {
+    parsed = parseCsv(input.csv);
+  } catch (error) {
+    if (error instanceof CsvParseError) throw new CoreError(error.message);
+    throw error;
+  }
+  const { headers, records } = parsed;
   const preview = input.preview === true;
-  if (!preview && records.length > 500) throw new CoreError('Import up to 500 records per request.', 413);
+  if (!preview && records.length > csvChunkSize) throw new CoreError('Import up to 500 records per request.', 413);
   if (preview && records.length > 5000) throw new CoreError('Preview up to 5,000 records at once.', 413);
   const mapping = guessMapping(headers);
   if (input.mapping != null) {
     for (const [key, header] of Object.entries(object(input.mapping))) {
-      if (!Object.hasOwn(aliases, key)) continue;
+      if (!mappingFields.includes(key as MappingField)) continue;
       if (header === '' || header == null) delete mapping[key as MappingField];
       else if (typeof header !== 'string' || !headers.includes(header)) throw new CoreError('Map fields to a header in this file.');
       else mapping[key as MappingField] = header;
@@ -248,8 +140,9 @@ export async function importCsv(db: D1Database, audience: string, input: Record<
   }
   if (!mapping.email && !preview) throw new CoreError('Map an email column before importing.');
   const statusMapping = input.statusMapping == null ? {} : object(input.statusMapping);
-  const defaultStatus = typeof input.status === 'string' ? mappedStatus(input.status) : undefined;
-  if (input.status && !defaultStatus) throw new CoreError('Choose a valid whole-file status.');
+  const fileStatus = typeof input.status === 'string' ? mappedStatus(input.status) : undefined;
+  if (input.status && !fileStatus) throw new CoreError('Choose a valid whole-file status.');
+  const inferredStatus = input.status == null && typeof input.fileName === 'string' ? statusFromFileName(input.fileName) : undefined;
   const evidence = field(input.evidence, 2000);
   const rejected: Reject[] = [];
   const accepted = new Map<string, ImportedContact>();
@@ -262,21 +155,31 @@ export async function importCsv(db: D1Database, audience: string, input: Record<
     rows.push(record);
     const cell = (name: MappingField) => mapping[name] ? decodeCell(record[mapping[name]!] ?? '') : '';
     if (!mapping.email) continue;
+    const value = cell('status').trim();
+    const mapped = Object.hasOwn(statusMapping, value) ? statusMapping[value] : undefined;
+    const rowStatus = typeof mapped === 'string' && mapped.trim()
+      ? mappedStatus(mapped) ?? 'pending'
+      : mappedStatus(value) ?? (value ? 'pending' : 'subscribed');
+    // A filename may fill in a status, but a subscribed filename cannot erase
+    // a withdrawal, bounce, skip, or unknown value recorded in the row itself.
+    const statusChoice = fileStatus ?? (inferredStatus === 'subscribed' ? rowStatus : inferredStatus ?? rowStatus);
+    if (statusChoice === 'skip') {
+      rejected.push({ row, reason: 'Skipped by status mapping.' });
+      skippedRows += 1;
+      continue;
+    }
     if (!validEmail(normalizeEmail(cell('email')))) {
       rejected.push({ row, reason: 'Missing or invalid email address.' });
       invalid += 1;
       continue;
     }
-    const value = cell('status').trim();
-    const mapped = Object.hasOwn(statusMapping, value) ? statusMapping[value] : value;
-    if (mapped === 'skip') {
-      rejected.push({ row, reason: 'Skipped by status mapping.' });
-      skippedRows += 1;
-      continue;
-    }
     const rowEvidence = field(cell('evidence'), 2000);
-    const proof = rowEvidence || evidence;
-    let status = defaultStatus ?? (typeof mapped === 'string' ? mappedStatus(mapped) : undefined) ?? 'pending';
+    const proof = rowEvidence.length >= 12 ? rowEvidence : evidence.length >= 12 ? evidence : rowEvidence || evidence;
+    let status: MemberState = statusChoice;
+    if (value && !fileStatus && (!inferredStatus || inferredStatus === 'subscribed') &&
+        !mappedStatus(value) && !(typeof mapped === 'string' && mappedStatus(mapped))) {
+      rejected.push({ row, reason: 'Unrecognized status. Interpreted as pending until its status is mapped.' });
+    }
     if (status === 'subscribed' && proof.length < 12) {
       status = 'pending';
       rejected.push({ row, reason: 'Imported as pending because consent evidence is shorter than 12 characters.' });
@@ -305,8 +208,8 @@ export async function importCsv(db: D1Database, audience: string, input: Record<
 
   const contacts = [...accepted.values()];
   const summary = { added: 0, updated: 0, suppressed: 0, unchanged: 0 };
-  for (let offset = 0; offset < contacts.length; offset += 500) {
-    const result = await applyContacts(db, audience, contacts.slice(offset, offset + 500), preview);
+  for (let offset = 0; offset < contacts.length; offset += csvChunkSize) {
+    const result = await applyContacts(db, audience, contacts.slice(offset, offset + csvChunkSize), preview);
     for (const key of ['added','updated','suppressed','unchanged'] as const) summary[key] += result[key];
     for (const item of result.outcomes) {
       if (item.outcome === 'suppressed') rejected.push({ row: accepted.get(item.email)!.row, reason: 'Previously withdrawn or suppressed.' });

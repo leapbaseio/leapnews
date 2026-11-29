@@ -1,4 +1,6 @@
 import type { Block, Content, Theme } from '../../shared/model';
+import { defaultTheme, validColor } from '../../shared/email-design';
+export { defaultTheme, line, subjectFrom, validColor } from '../../shared/email-design';
 
 export class CoreError extends Error {
   constructor(message: string, readonly status: 400 | 404 | 409 | 413 | 415 | 429 | 503 = 400) {
@@ -19,10 +21,6 @@ export function field(value: unknown, limit: number): string {
   return value.trim().slice(0, limit);
 }
 
-export function line(value: string): string {
-  return value.replace(/\s*[\v\f\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
-}
-
 export function normalizeEmail(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
@@ -35,31 +33,6 @@ export function validEmail(email: string): boolean {
 export function nowOffset(now: string, milliseconds: number): string {
   return new Date(Date.parse(now) + milliseconds).toISOString();
 }
-
-export const defaultTheme: Theme = {
-  paper: '#f4f0e8',
-  surface: '#fffdf8',
-  ink: '#25241f',
-  accent: '#40533c',
-  font: 'serif',
-  width: 640,
-  titleSize: 48,
-  bodySize: 16,
-  subheadingSize: 25,
-  eyebrowSize: 12,
-  deckSize: 20,
-  lineHeight: 1.55,
-  headingLineHeight: 1.08,
-  fontWeight: 400,
-  titleWeight: 400,
-  spacing: 22,
-  padding: 44,
-  radius: 6,
-  buttonRadius: 5,
-  buttonPadding: 12,
-  showHeader: true,
-  showFooter: true,
-};
 
 const numberRanges: Record<string, [number, number]> = {
   width: [320, 840],
@@ -76,18 +49,15 @@ const numberRanges: Record<string, [number, number]> = {
   padding: [0, 100],
   radius: [0, 80],
   buttonRadius: [0, 80],
+  imageRadius: [0, 80],
   buttonPadding: [0, 40],
 };
-const colorKeys = new Set(['paper', 'surface', 'ink', 'accent']);
-const booleanKeys = new Set(['showHeader', 'showFooter']);
+const colorKeys = new Set(['paper', 'surface', 'ink', 'accent', 'secondary', 'link', 'border', 'buttonText']);
+const booleanKeys = new Set(['showHeader', 'showFooter', 'autoButtonText']);
 const fonts = new Set(['serif', 'sans', 'mono']);
 const categories = new Set(['heading', 'text', 'image', 'button', 'divider', 'spacer', 'html', 'quote', 'list', 'columns']);
 const presets = new Set(['display', 'heading', 'subheading', 'body', 'eyebrow', 'deck']);
 const alignments = new Set(['left', 'center', 'right']);
-
-export function validColor(value: unknown): value is string {
-  return typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value);
-}
 
 export function themeFields(value: unknown): Partial<Theme> {
   const clean: Record<string, string | boolean | number> = {};
@@ -99,7 +69,7 @@ export function themeFields(value: unknown): Partial<Theme> {
       clean[key] = item;
     } else if (booleanKeys.has(key) && typeof item === 'boolean') {
       clean[key] = item;
-    } else if (key === 'font' && typeof item === 'string' && fonts.has(item)) {
+    } else if (['font', 'bodyFont', 'headingFont'].includes(key) && typeof item === 'string' && fonts.has(item)) {
       clean[key] = item;
     } else {
       throw new CoreError(`Invalid design setting: ${key}.`);
@@ -114,11 +84,12 @@ export function cleanTheme(value: unknown, base: Theme = defaultTheme): Theme {
 
 export function mobileTheme(value: unknown, desktop: Theme): Partial<Theme> | null {
   if (value == null) return null;
-  const differences = Object.fromEntries(Object.entries(themeFields(value)).filter(([key, item]) => desktop[key] !== item));
+  const differences = Object.fromEntries(Object.entries(themeFields(value)).filter(([key, item]) => {
+    const inherited = key === 'padding' ? Math.min(Number(desktop[key] ?? defaultTheme.padding), 24) : desktop[key];
+    return inherited !== item;
+  }));
   return Object.keys(differences).length ? differences as Partial<Theme> : null;
 }
-
-export type StyledBlock = Block & { foreground?: string };
 
 export const emptyContent: Content = { eyebrow: '', title: '', deck: '', blocks: [] };
 
@@ -133,7 +104,7 @@ export function cleanContent(value: unknown): Content {
     if (typeof item.kind !== 'string' || !categories.has(item.kind)) throw new CoreError('Unknown block type.');
     if (item.text != null && typeof item.text !== 'string') throw new CoreError('Block text must be text.');
     ids.add(id);
-    const block: StyledBlock = { id, kind: item.kind as Block['kind'], text: typeof item.text === 'string' ? item.text.slice(0, 40000) : '' };
+    const block: Block = { id, kind: item.kind as Block['kind'], text: typeof item.text === 'string' ? item.text.slice(0, 40000) : '' };
     for (const name of ['url', 'alt', 'attribution'] as const) {
       if (item[name] != null) block[name] = field(item[name], 2048);
     }
@@ -177,13 +148,4 @@ export function cleanContent(value: unknown): Content {
     return block;
   });
   return { eyebrow: field(raw.eyebrow, 300), title: field(raw.title, 300), deck: field(raw.deck, 1200), blocks };
-}
-
-export function subjectFrom(content: Content): string {
-  const { blocks } = content;
-  const display = blocks.find(block => block.kind === 'heading' && block.preset === 'display' && block.text.trim());
-  const heading = blocks.find(block => block.kind === 'heading' && block.text.trim());
-  const body = blocks.find(block => block.kind === 'text' && block.text.trim());
-  const bodyExcerpt = line(body?.text ?? '').slice(0, 80);
-  return line(content.title) || line(display?.text ?? '') || line(heading?.text ?? '') || bodyExcerpt || 'Untitled issue';
 }

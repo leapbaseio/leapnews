@@ -46,7 +46,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
         {audiences.data?.map((list) => <option value={list.id} key={list.id}>{list.name}</option>)}
       </select></Field>
       {audiences.error && <LoadError error={audiences.error} retry={audiences.refresh} />}
-      <Field label="Starting flow" hint={starter === 'welcome' ? 'Three messages, on days 0, 3, and 7.' : 'A confirmation trigger and an End step.'}><select value={starter} onChange={(event) => setStarter(event.target.value as 'welcome' | 'blank')}>
+      <Field label="Starting flow" hint={starter === 'welcome' ? 'Three ready emails on days 0, 3, and 7. Review the copy before activating.' : 'A confirmation trigger and an End step.'}><select value={starter} onChange={(event) => setStarter(event.target.value as 'welcome' | 'blank')}>
         <option value="welcome">Welcome series</option><option value="blank">Blank flow</option>
       </select></Field>
       <Feedback error={action.error} />
@@ -98,7 +98,7 @@ export function FlowEditor({ id }: { id: string }) {
     const steps = [...flow.steps];
     const [step] = steps.splice(index, 1);
     steps.splice(index + direction, 0, step);
-    void action.run(() => patch({ steps }), 'Step order updated.');
+    void action.run(() => patch({ steps }), outstanding > 0 ? 'Step order updated. Booked waits keep their deadlines.' : 'Step order updated.');
   }
 
   return <>
@@ -124,7 +124,7 @@ export function FlowEditor({ id }: { id: string }) {
               {step.kind !== 'end' && <small className="muted">{step.waiting ?? 0} waiting · {step.sent ?? 0} sent · {step.skipped ?? 0} skipped</small>}
             </div>
             {!frozen && step.kind !== 'end' && <div className="row-actions">
-              {step.kind === 'email' && <Button variant="quiet" onClick={() => void action.run(() => patch({ steps: flow.steps.map((item) => item.id === step.id ? { ...item, ready: !item.ready } : item) }), step.ready ? 'Email is a draft.' : 'Email marked ready.')} disabled={action.busy}>{step.ready ? 'Make draft' : 'Mark ready'}</Button>}
+              {step.kind === 'email' && <Button variant="quiet" onClick={() => void action.run(() => patch({ steps: flow.steps.map((item) => item.id === step.id ? { ...item, ready: !item.ready } : item) }), step.ready ? 'Email is a draft. Copies awaiting handoff will be skipped.' : 'Email marked ready.')} disabled={action.busy}>{step.ready ? 'Make draft' : 'Mark ready'}</Button>}
               {step.kind === 'delay' && <Button variant="quiet" onClick={() => setWait(step)}>Edit wait</Button>}
               <IconButton label={'Move step ' + (index + 1) + ' up'} disabled={action.busy || index === 0} onClick={() => shift(index, -1)}><ArrowUp size={15} /></IconButton>
               <IconButton label={'Move step ' + (index + 1) + ' down'} disabled={action.busy || !flow.steps[index + 1] || flow.steps[index + 1].kind === 'end'} onClick={() => shift(index, 1)}><ArrowDown size={15} /></IconButton>

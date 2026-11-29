@@ -47,7 +47,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await modal(page, 'Remove this step?').getByRole('button', { name: 'Remove step', exact: true }).click();
   await expect(afterTrigger.getByRole('link', { name: welcome, exact: true })).toBeVisible();
   await page.getByRole('link', { name: welcome, exact: true }).click();
-  await expect(page.getByLabel('Display heading')).toHaveValue(welcome);
+  await expect(page.getByLabel('Message heading')).toHaveValue(welcome);
   await page.getByRole('link', { name: 'Back to flow' }).click();
   await expect(page).toHaveURL(flowUrl);
   await page.getByRole('button', { name: 'Activate flow', exact: true }).click();
@@ -116,14 +116,14 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await expect(rowsFor(page, email).filter({ hasText: /complete/i })).toHaveCount(1);
   await expect(page.locator('dl.stats div').filter({ has: page.getByText('Completed', { exact: true }) }).locator('dd')).toHaveText('1');
 
-  await openSection(page, 'Home');
+  await openSection(page, 'Campaigns');
   const issue = await createIssue(page);
   const title = 'The edition queued before withdrawal';
-  await page.getByLabel('Display heading').fill(title);
+  await page.getByLabel('Message heading').fill(title);
   await addBlock(page, 'Markdown text');
   await page.getByLabel('Markdown', { exact: true }).fill('Thank you for reading the print edition.');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  const delivery = modal(page, 'Delivery');
+  await page.getByRole('button', { name: 'Review & send', exact: true }).click();
+  const delivery = modal(page, 'Review & send');
   await delivery.getByRole('button', { name: 'Send now', exact: true }).click();
   await delivery.getByLabel('Audience', { exact: true }).selectOption({ label: listName });
   await delivery.getByRole('button', { name: 'Queue broadcast', exact: true }).click();

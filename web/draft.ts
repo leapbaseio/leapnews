@@ -38,7 +38,7 @@ export function useDraft(seed: Issue) {
         setSaveState('saving');
         try {
           const stored = await request<Issue>('/api/issues/' + localPath(sentIssue.id), 'PATCH', {
-            ...authored(sentIssue), audienceId: sentIssue.audienceId, revision: basis.revision,
+            ...authored(sentIssue), replaceTheme: true, audienceId: sentIssue.audienceId, revision: basis.revision,
           });
           base.current = stored;
           apply(reconcile(sentIssue, active.current, stored));

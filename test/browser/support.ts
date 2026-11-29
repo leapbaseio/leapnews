@@ -14,12 +14,14 @@ export const modal = (page: Page, title: string) => page.getByRole('dialog', { n
 export const identifier = (page: Page) => new URL(page.url()).pathname.split('/').at(-1)!;
 
 export async function openSection(page: Page, name: string) {
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'false') await menu.click();
   await navigation(page).getByRole('link', { name, exact: true }).click();
 }
 
 export async function createIssue(page: Page) {
-  await page.getByRole('button', { name: 'New issue', exact: true }).first().click();
-  await modal(page, 'New issue').getByRole('button', { name: 'Create issue' }).click();
+  await page.getByRole('button', { name: 'New campaign', exact: true }).first().click();
+  await modal(page, 'New campaign').getByRole('button', { name: 'Create campaign' }).click();
   await expect(page.getByRole('heading', { name: 'Untitled issue' })).toBeVisible();
   return identifier(page);
 }

@@ -1,12 +1,14 @@
+import { liveMail, publicationOrigin } from '../provider/resend';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type { AppEnv } from '../env';
 import type { Issue } from '../../shared/model';
-import { canConfirm, confirm, createAudience, createMember, listAudiences, listMembers, publicPage, removeMember, sendReminders, signup, unsubscribe, unsubscribeIdentity } from './consent';
+import { canConfirm, confirm, createAudience, createMember, listAudiences, listMembers, publicPage, subscriptionPagePolicy, removeMember, sendReminders, signup, signupAudienceId, unsubscribe, unsubscribeIdentity } from './consent';
 import { exportContacts, importCsv } from './csv';
 import { addSource, assistantHistory, importCrm, listCommits, listCrm, listSources, proposeEdit, removeSource } from './integrations';
 import { escapeHtml, renderBlock, renderEmail, type Recipient } from './render';
-import { createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
+import { previewKeepLink, primaryDisplayId } from '../../shared/email';
+import { audienceExists, createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
 import { cleanContent, cleanTheme, CoreError, emptyContent, field, line, mobileTheme, object, subjectFrom } from './values';
 
 const core = new Hono<AppEnv>();
@@ -66,13 +68,14 @@ core.post('/api/preview', async c => {
     email: field(rawRecipient.email, 254), firstName: field(rawRecipient.firstName, 140), lastName: field(rawRecipient.lastName, 140),
   } : sample;
   const blockId = field(input.blockId, 128);
-  const origin = new URL(c.req.url).origin;
+  const origin = publicationOrigin(new URL(c.req.url).origin);
   if (blockId) {
     const block = issue.content.blocks.find(item => item.id === blockId);
     if (!block) throw new CoreError('This block could not be found.', 404);
-    return c.json({ html: renderBlock(block, issue.theme, undefined, {}, true) });
+    return c.json({ html: renderBlock(block, issue.theme, undefined, {}, true, block.id === primaryDisplayId(content)) });
   }
-  return c.json({ html: renderEmail(issue, await getSettings(c.env.DB), recipient, { origin }) });
+  const keep = typeof raw.inactivityDays === 'number' && raw.inactivityDays > 0 ? previewKeepLink : undefined;
+  return c.json({ html: renderEmail(issue, await getSettings(c.env.DB), recipient, { origin, keep }) });
 });
 core.get('/api/templates', async c => c.json(await listTemplates(c.env.DB)));
 core.post('/api/templates', async c => c.json(await saveTemplate(c.env.DB, object(await c.req.json())), 201));
@@ -83,7 +86,7 @@ core.get('/api/templates/:id/preview', async c => {
     templateId: template.id, scheduledAt: null, createdAt: '', updatedAt: '', revision: 0,
   };
   c.header('Content-Security-Policy', htmlPolicy);
-  return c.html(renderEmail(issue, await getSettings(c.env.DB), sample, { origin: new URL(c.req.url).origin }));
+  return c.html(renderEmail(issue, await getSettings(c.env.DB), sample, { origin: publicationOrigin(new URL(c.req.url).origin) }));
 });
 core.delete('/api/templates/:id', async c => {
   await deleteTemplate(c.env.DB, c.req.param('id'));
@@ -92,7 +95,7 @@ core.delete('/api/templates/:id', async c => {
 
 function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
   const senders = [senderReadiness(settings), ...(settings.senders ?? []).map(sender => senderReadiness(settings, sender.email))];
-  return { ...settings, senderReadiness: senders };
+  return { ...settings, mailMode: liveMail() ? 'resend' : 'capture', senderReadiness: senders };
 }
 core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
 core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
@@ -118,7 +121,7 @@ core.post('/api/audiences/:id/import', async c => c.json(await importCsv(c.env.D
 core.post('/api/audiences/:id/remind', async c => {
   const text = await c.req.text();
   const input = text.trim() ? object(JSON.parse(text)) : {};
-  return c.json(await sendReminders(c.env.DB, c.req.param('id'), new URL(c.req.url).origin, field(input.memberId, 128)));
+  return c.json(await sendReminders(c.env.DB, c.req.param('id'), publicationOrigin(new URL(c.req.url).origin), field(input.memberId, 128)));
 });
 core.get('/api/crm/contacts', async c => c.json(await listCrm(c.env.DB, c.req.query())));
 core.post('/api/audiences/:id/import-crm', async c => c.json(await importCrm(c.env.DB, c.req.param('id'), object(await c.req.json()))));
@@ -130,7 +133,7 @@ core.delete('/api/sources/:id', async c => {
 });
 core.get('/api/sources/:id/commits', async c => c.json(await listCommits(c.env.DB, c.req.param('id'), c.req.query('q'))));
 core.get('/api/issues/:id/assistant', async c => c.json(await assistantHistory(c.env.DB, c.req.param('id'))));
-core.post('/api/assistant', async c => c.json(await proposeEdit(c.env.DB, object(await c.req.json()))));
+core.post('/api/assistant', async c => c.json(await proposeEdit(c.env.DB, object(await c.req.json()), c.env.IMAGES)));
 
 function imageType(bytes: Uint8Array): { type: string; extension: string } | null {
   const is = (prefix: number[]) => prefix.every((value, i) => bytes[i] === value);
@@ -175,28 +178,44 @@ core.get('/media/:key', async c => {
 });
 
 core.get('/widget.js', c => {
-  const origin = new URL(c.req.url).origin;
+  const origin = publicationOrigin(new URL(c.req.url).origin);
   const script = `(() => {
   const script = document.currentScript;
   if (!script) return;
-  const frame = document.createElement('iframe');
-  const url = new URL('/signup', ${JSON.stringify(origin)});
-  if (script.dataset.audience) url.searchParams.set('audienceId', script.dataset.audience);
-  url.searchParams.set('embedded', '1');
-  frame.src = url.href;
-  frame.title = 'Newsletter signup';
-  frame.style.cssText = 'display:block;border:0;width:100%;max-width:550px;height:550px';
-  frame.loading = 'lazy';
-  script.after(frame);
+  function mount(host) {
+    if (host !== script && host.querySelector('iframe[data-newsletter-widget]')) return;
+    const frame = document.createElement('iframe');
+    const url = new URL('/signup', ${JSON.stringify(origin)});
+    const audience = host.dataset.audience || host.dataset.audienceId || script.dataset.audience || script.dataset.audienceId;
+    if (audience) url.searchParams.set('audienceId', audience);
+    url.searchParams.set('embedded', '1');
+    frame.src = url.href;
+    frame.title = 'Newsletter signup';
+    frame.style.cssText = 'display:block;border:0;width:100%;max-width:550px;height:550px';
+    frame.loading = 'lazy';
+    frame.dataset.newsletterWidget = '';
+    if (host === script) script.after(frame);
+    else host.append(frame);
+  }
+  function init() {
+    const hosts = document.querySelectorAll('[data-newsletter-subscribe]');
+    if (hosts.length) hosts.forEach(mount);
+    else mount(script);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
 })();`;
-  return c.body(script, 200, { 'Content-Type': 'application/javascript; charset=UTF-8', 'X-Content-Type-Options': 'nosniff' });
+  return c.body(script, 200, { 'Content-Type': 'application/javascript; charset=UTF-8', 'X-Content-Type-Options': 'nosniff',
+    'Access-Control-Allow-Origin': '*' });
 });
 core.get('/signup', async c => {
-  const audience = c.req.query('audienceId') || await firstAudience(c.env.DB);
-  c.header('Content-Security-Policy', htmlPolicy);
+  const audience = signupAudienceId(c.req.query()) ?? await firstAudience(c.env.DB);
+  await audienceExists(c.env.DB, audience);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   return c.html(await publicPage(c.env.DB, 'Join the mailing list', `<p>New editions and occasional notes, sent by email.</p>
 <form action="/api/subscribe" method="post">
 <input name="audienceId" type="hidden" value="${escapeHtml(audience)}">
+${c.req.query('embedded') === '1' ? '<input name="embedded" type="hidden" value="1">' : ''}
 <label>Email address <input name="email" type="email" autocomplete="email" required></label>
 <label>First name <input name="firstName" autocomplete="given-name"></label>
 <label>Last name <input name="lastName" autocomplete="family-name"></label>
@@ -207,42 +226,63 @@ core.use('/api/subscribe', cors({ origin: '*', allowMethods: ['POST', 'OPTIONS']
 const receipt = 'Check your inbox for a confirmation link if a message is due.';
 core.post('/api/subscribe', async c => {
   const form = !(c.req.header('Content-Type') ?? '').includes('application/json');
+  let retryPath = '/signup';
   try {
     const input = form ? Object.fromEntries((await formData(c.req.raw)).entries()) : object(await c.req.json());
-    await signup(c.env.DB, input, new URL(c.req.url).origin, c.req.header('CF-Connecting-IP') || 'local-network');
+    if (form && !input.website && !input.company) {
+      retryPath = '';
+      const audience = signupAudienceId(input);
+      const params = new URLSearchParams();
+      if (audience) params.set('audienceId', audience);
+      if (input.embedded === '1') params.set('embedded', '1');
+      retryPath = params.size ? '/signup?' + params : '/signup';
+    }
+    await signup(c.env.DB, input, publicationOrigin(new URL(c.req.url).origin), c.req.header('CF-Connecting-IP') || 'local-network');
   } catch (error) {
     if (form && error instanceof CoreError) {
-      c.header('Content-Security-Policy', htmlPolicy);
-      return c.html(await publicPage(c.env.DB, 'Check your signup', `<p>${escapeHtml(error.message)}</p><p><a href="/signup">Try again</a></p>`), error.status);
+      c.header('Content-Security-Policy', subscriptionPagePolicy);
+      const retry = retryPath ? `<p><a href="${escapeHtml(retryPath)}">Try again</a></p>` : '';
+      return c.html(await publicPage(c.env.DB, 'Check your signup', `<p>${escapeHtml(error.message)}</p>${retry}`), error.status);
     }
     throw error;
   }
   if (!form) return c.json({ ok: true, message: receipt });
-  c.header('Content-Security-Policy', htmlPolicy);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   return c.html(await publicPage(c.env.DB, 'Check your inbox', `<p>${receipt}</p>`));
 });
+// Preserve query-style link URLs when the original opaque token was carried forward.
+core.on(['GET', 'POST'], '/api/confirm', c => {
+  const value = c.req.query('token') ?? '';
+  const token = /^(?:[a-f0-9]{32}|[a-f0-9]{48})$/.test(value) ? value : 'expired';
+  return c.redirect('/confirm/' + token, 307);
+});
+core.on(['GET', 'POST'], '/api/unsubscribe', c => {
+  const value = c.req.query('c') ?? '';
+  const token = /^con_[a-f0-9]{32}$/.test(value) ? value : 'expired';
+  return c.redirect('/unsubscribe/' + encodeURIComponent(token), 307);
+});
 core.get('/confirm/:token', async c => {
-  c.header('Content-Security-Policy', htmlPolicy);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   const token = c.req.param('token');
   if (!await canConfirm(c.env.DB, token)) return c.html(await publicPage(c.env.DB, 'Link expired or used', '<p>Start a new signup to receive a current link.</p>'), 410);
   return c.html(await publicPage(c.env.DB, 'Confirm your subscription', `<p>Choose Confirm subscription to receive future editions.</p>
 <form method="post" action="/confirm/${encodeURIComponent(token)}"><button type="submit">Confirm subscription</button></form>`));
 });
 core.post('/confirm/:token', async c => {
-  c.header('Content-Security-Policy', htmlPolicy);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   const changed = await confirm(c.env.DB, c.req.param('token'));
   return changed ? c.html(await publicPage(c.env.DB, 'Subscription confirmed', '<p>You’re on the list. Look for the next edition in your inbox.</p>'))
     : c.html(await publicPage(c.env.DB, 'Link expired or used', '<p>Start a new signup to receive a current link.</p>'), 410);
 });
 core.get('/unsubscribe/:token', async c => {
-  c.header('Content-Security-Policy', htmlPolicy);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   const token = c.req.param('token');
   if (!await unsubscribeIdentity(c.env.DB, token)) return c.html(await publicPage(c.env.DB, 'Link unavailable', '<p>This link does not identify a mailing list subscription.</p>'), 404);
   return c.html(await publicPage(c.env.DB, 'Unsubscribe', `<p>Choose Unsubscribe to stop future mail from this list.</p>
 <form method="post" action="/unsubscribe/${encodeURIComponent(token)}"><button type="submit">Unsubscribe</button></form>`));
 });
 core.post('/unsubscribe/:token', async c => {
-  c.header('Content-Security-Policy', htmlPolicy);
+  c.header('Content-Security-Policy', subscriptionPagePolicy);
   const changed = await unsubscribe(c.env.DB, c.req.param('token'));
   return changed ? c.html(await publicPage(c.env.DB, 'You’re unsubscribed', '<p>The address has been removed from future sends to this list.</p>'))
     : c.html(await publicPage(c.env.DB, 'Link unavailable', '<p>This link does not identify a mailing list subscription.</p>'), 404);

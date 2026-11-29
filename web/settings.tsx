@@ -10,7 +10,7 @@ interface PilotSettings extends Settings {
   assistantAvailable?: boolean;
   githubEnabled?: boolean;
   crmAvailable?: boolean;
-  trackingSince?: string;
+  trackingStartedAt?: string;
 }
 interface Source { id: string; repo: string; branch: string; status?: string }
 interface Commit { sha: string; title: string; date: string }
@@ -24,6 +24,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   useEffect(() => { if (data.data) setSettings(data.data); }, [data.data]);
   if (data.error && !settings) return <LoadError error={data.error} retry={data.refresh} />;
   if (!settings) return <Pending label="Loading publication settings…" />;
+  const live = settings.mailMode === 'resend';
   const update = (patch: Partial<PilotSettings>) => setSettings((latest) => latest ? { ...latest, ...patch } : latest);
   const updateSender = (index: number, patch: Partial<{ name: string; email: string }>) => update({ senders: settings.senders?.map((entry, position) => position === index ? { ...entry, ...patch } : entry) });
   const save = (values: Partial<PilotSettings>) => void action.run(async () => {
@@ -60,13 +61,13 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
           <Field label="Sender name"><input value={settings.senderName} onChange={(event) => update({ senderName: event.target.value })} /></Field>
           <Field label="Sender email"><input type="email" value={settings.senderEmail} onChange={(event) => update({ senderEmail: event.target.value })} /></Field>
         </div>
-        <SenderStatus email={settings.senderEmail} />
+        <SenderStatus live={live} email={settings.senderEmail} />
         <h3>Alternate senders</h3>
         {settings.senders?.map((entry, index) => <div className="sender-row" key={index}>
           <Field label={'Alternate sender ' + (index + 1) + ' name'}><input value={entry.name} onChange={(event) => updateSender(index, { name: event.target.value })} /></Field>
           <Field label={'Alternate sender ' + (index + 1) + ' email'}><input type="email" required value={entry.email} onChange={(event) => updateSender(index, { email: event.target.value })} /></Field>
           <IconButton label={'Remove alternate sender ' + (index + 1)} onClick={() => update({ senders: settings.senders?.filter((_, position) => position !== index) })}><Trash2 size={17} /></IconButton>
-          <SenderStatus email={entry.email} />
+          <SenderStatus live={live} email={entry.email} />
         </div>)}
         <div><Button onClick={() => update({ senders: [...(settings.senders ?? []), { name: '', email: '' }] })}><Plus size={16} aria-hidden="true" />Add alternate sender</Button></div>
       </section>
@@ -78,12 +79,12 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     }}>
       <div className="two-up">
         <section className="panel stack"><div className="section-heading"><h2><Mail size={18} aria-hidden="true" /> Email transport</h2><Chip state={settings.transport ?? 'connected'} /></div>
-          <Field label="Simulated connection"><select value={settings.transport ?? 'connected'} onChange={(event) => update({ transport: event.target.value as PilotSettings['transport'] })}><option value="connected">Connected</option><option value="disconnected">Disconnected</option><option value="unavailable">Unavailable</option></select></Field>
+          {live ? <p>Resend sends mail from your verified domain. Scheduled campaigns and welcome flows run automatically.</p> : <><Field label="Simulated connection"><select value={settings.transport ?? 'connected'} onChange={(event) => update({ transport: event.target.value as PilotSettings['transport'] })}><option value="connected">Connected</option><option value="disconnected">Disconnected</option><option value="unavailable">Unavailable</option></select></Field>
           <p>{settings.transport === 'disconnected' ? 'Set the connection to Connected to enable mail handoff.' : settings.transport === 'unavailable' ? 'Restore the simulated connection, then retry outstanding work.' : 'Messages are captured locally. Sender and domain checks run before each send.'}</p>
-          <Link className="text-link" href="/studio/lab"><FlaskConical size={16} aria-hidden="true" />Delivery lab <ArrowUpRight size={15} aria-hidden="true" /></Link></section>
+          <Link className="text-link" href="/studio/lab"><FlaskConical size={16} aria-hidden="true" />Delivery lab <ArrowUpRight size={15} aria-hidden="true" /></Link></>}</section>
         <section className="panel stack"><div className="section-heading"><h2>Tracking</h2><Chip state={settings.tracking ? 'ready' : 'off'}>{settings.tracking ? 'Tracking on' : 'Tracking off'}</Chip></div>
-          <label className="check"><input type="checkbox" checked={settings.tracking} onChange={(event) => update({ tracking: event.target.checked })} />Enable simulated engagement tracking</label>
-          <p>Record unique opens and clicks from simulated provider events.{settings.trackingSince ? ' Enabled since ' + dateLabel(settings.trackingSince) + '.' : ''}</p><Link href="/studio/lab?tab=events" className="text-link">Tracking events <ArrowUpRight size={15} aria-hidden="true" /></Link></section>
+          <label className="check"><input type="checkbox" checked={settings.tracking} onChange={(event) => update({ tracking: event.target.checked })} />{live ? 'Record engagement from Resend' : 'Enable simulated engagement tracking'}</label>
+          <p>{live ? 'Events arrive at /api/resend/webhook.' : 'Record unique opens and clicks from simulated provider events.'}{settings.trackingStartedAt ? ' Enabled since ' + dateLabel(settings.trackingStartedAt) + '.' : ''}</p>{!live && <Link href="/studio/lab?tab=events" className="text-link">Tracking events <ArrowUpRight size={15} aria-hidden="true" /></Link>}</section>
         <section className="panel stack"><div className="section-heading"><h2><Sparkles size={18} aria-hidden="true" /> Assistant</h2><Chip state={settings.assistantEnabled === false ? 'off' : settings.assistantAvailable === false ? 'unavailable' : 'connected'} /></div>
           <label className="check"><input type="checkbox" checked={settings.assistantEnabled !== false} onChange={(event) => update({ assistantEnabled: event.target.checked })} />Enable the simulated assistant</label>
           <label className="check"><input type="checkbox" checked={settings.assistantAvailable !== false} onChange={(event) => update({ assistantAvailable: event.target.checked })} />Simulate an available assistant</label>
@@ -99,7 +100,8 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   </>;
 }
 
-function SenderStatus({ email }: { email: string }) {
+function SenderStatus({ email, live }: { email: string; live: boolean }) {
+  if (live) return <p className="sender-status">Review &amp; send checks this domain with Resend.</p>;
   const domain = email.trim().toLowerCase().split('@')[1];
   return <p className="sender-status"><Chip state={domain === 'example.test' ? 'verified' : domain ? 'warning' : 'off'}>{domain === 'example.test' ? 'Simulated DNS verified' : domain ? 'Domain unverified' : 'Sender missing'}</Chip>
     {domain !== 'example.test' && <small>{domain ? 'Choose an address on example.test for a verified local sender.' : 'Add a sender address to use email delivery.'}</small>}</p>;

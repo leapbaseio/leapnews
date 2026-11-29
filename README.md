@@ -1,4 +1,4 @@
-# OpenNewsletter local pilot
+# OpenNewsletter
 
 OpenNewsletter is a local newsletter studio for writing an issue, managing consent and following each message through delivery. React and TypeScript power the studio. A Hono Worker uses local D1 for publication data and R2 for uploaded images. The sample publication, The Fieldnotes, uses synthetic contacts and original editorial content.
 
@@ -23,15 +23,19 @@ npm test
 
 `npm test` creates separate temporary storage, applies the migrations, seeds it, starts a Worker on an unused port and runs the API and browser journeys. Use `npm run test:api` or `npm run test:browser` for one group.
 
-## Provider boundary
+## Live Resend delivery
 
-The studio is designed for a single operator on loopback. Email, AI editing, GitHub source activity, CRM records and scheduled jobs use local simulations. The mailbox shows each accepted message, its rendered body and the links that a reader would receive. The simulated clock and job runner make it possible to inspect the interval between queueing an issue and handing it off.
+A separate production Worker supports real email and unattended scheduling. Its sender, signed webhooks, public subscription URLs, authentication and dedicated storage are documented in [Production mail](docs/production-mail.md). Run `npm run test:resend` to verify this integration using a local provider fixture.
+
+## Local comparison
+
+The default installation runs on loopback. Email, AI editing, GitHub source activity, CRM records and scheduled jobs use local simulations in this mode. The mailbox shows each accepted message, its rendered body and the links that a reader would receive. The simulated clock and job runner make it possible to inspect the interval between queueing an issue and handing it off.
 
 ## Try the publishing workflow
 
 1. Open **Automations**, create a welcome series for **Fieldnotes readers**, and turn it on.
 2. Open the [public signup form](http://127.0.0.1:8846/signup) and use an address such as `alex@example.test`. In **Delivery lab → Mailbox**, open the confirmation message, follow its link and confirm. Run due work to capture the first welcome message. Under **Clock & jobs**, advance three days for the second step and four more for the third.
-3. From **Home**, open *The printmaker’s table*. Edit the preview text or a content block, preview the issue, and use **Send → Send test** to capture a personalized test. **Save as template** adds the current design and content to the personal library.
+3. From **Campaigns**, open *The printmaker’s table*. Edit the preview text or a content block, preview the issue, and use **Review & send → Send test** to capture a personalized test. **Save as template** adds the current design and content to the personal library.
 4. Select **Send now** and the Fieldnotes audience. Open **Delivery lab** and run due work. Inspect two captured broadcasts to compare names and unsubscribe URLs. Apply a tracking event to a captured message, then open the issue's delivery results.
 5. To exercise partial delivery, set a one-time rejection for a confirmed address under **Provider faults** before running due work for a new issue. Open the results, retry eligible failures and run due work again. The already accepted recipients retain their original receipts.
 
@@ -41,4 +45,4 @@ The clock starts at 09:00 UTC on 15 April 2030. In this pilot, advancing the clo
 
 The [independent browser report](docs/browser-verification.md) covers operator journeys, cross-origin signup, keyboard focus and mobile accessibility. The [independent API report](docs/api-verification.md) covers delivery races, suppression, signed events and D1/R2 recovery across a process restart. The [provenance record](docs/provenance.md) describes the extraction and independent build.
 
-The studio uses its own API shapes, visual design and template copy. The deterministic assistant supports a bounded set of writing and styling operations. Sent, sending and failed issues open with read-only content in the studio. Operators can duplicate an issue to revise it. Real provider accounts, hosted workspace chat and inbox-client compatibility were outside the local verification.
+The studio uses its own API shapes, visual design and template copy. The deterministic assistant supports a bounded set of writing and styling operations. Sent and failed issues can be edited or saved as templates. An in-progress send keeps its approved content snapshot. Hosted workspace chat and rendering across third-party inbox clients remain outside the local test suite.

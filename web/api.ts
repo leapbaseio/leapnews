@@ -1,3 +1,4 @@
+import { subjectFrom } from '../shared/email-design';
 import type { Block, Issue, Member, Settings, Theme } from '../shared/model';
 
 export class ApiError extends Error {
@@ -6,12 +7,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiResponse(path: string, init?: RequestInit) {
   const response = await fetch(path, init);
-  if (response.status === 204) return undefined as T;
-  if (response.ok) return response.json() as Promise<T>;
+  if (response.ok) return response;
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
   throw new ApiError(typeof data.error === 'string' ? data.error : 'The studio could not complete that request.', response.status, data);
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiResponse(path, init);
+  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+}
+
+export async function apiPage<T>(path: string) {
+  const response = await apiResponse(path);
+  const items = await response.json() as T[];
+  return { items, total: Number(response.headers.get('X-Total-Count') ?? items.length) };
 }
 
 export function request<T>(path: string, method: string, body?: unknown) {
@@ -45,10 +56,7 @@ export function localDateTime(value: string | null | undefined) {
 }
 
 export function subjectOf(issue: Issue) {
-  const display = issue.content.blocks.find((block) => block.kind === 'heading' && block.preset === 'display' && block.text.trim());
-  const heading = issue.content.blocks.find((block) => block.kind === 'heading' && block.text.trim());
-  const body = issue.content.blocks.find((block) => block.kind === 'text' && block.text.trim());
-  return (issue.content.title.trim() || display?.text || heading?.text || body?.text.slice(0, 80) || 'Untitled issue').trim().replace(/\s+/g, ' ');
+  return subjectFrom(issue.content);
 }
 
 export interface IssueEdits {

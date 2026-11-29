@@ -7,5 +7,14 @@
   "workers_dev": false,
   "assets": { "binding": "ASSETS", "directory": "./dist/client", "not_found_handling": "single-page-application", "run_worker_first": true },
   "d1_databases": [{ "binding": "DB", "database_name": "newsletter-pilot", "database_id": "9a85ee46-4b28-43e8-8772-b21737c48813" }],
-  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "newsletter-pilot-images" }]
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "newsletter-pilot-images" }],
+  "env": {
+    "production": {
+      "name": "opennewsletter-production",
+      "vars": { "MAIL_MODE": "resend" },
+      "triggers": { "crons": ["* * * * *"] },
+      "d1_databases": [{ "binding": "DB", "database_name": "opennewsletter-production" }],
+      "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "opennewsletter-production-images" }]
+    }
+  }
 }

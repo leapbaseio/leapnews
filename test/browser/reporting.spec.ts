@@ -1,0 +1,54 @@
+import { expect, test } from '@playwright/test';
+import type { Audience, Issue } from '../../shared/model';
+import { modal, readApi, runId } from './support';
+
+test('explains a missed send, shows bounce details and cancels a removed schedule', async ({ page, request }) => {
+  const accepted = async (path: string, data: object) => {
+    const response = await request.post(path, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response;
+  };
+  const list: Audience = await (await accepted('/api/audiences', { name: 'Readers for delivery review ' + runId })).json();
+  const title = 'Delivery review ' + runId;
+  const issue: Issue = await (await accepted('/api/issues', { subject: title, audienceId: list.id })).json();
+  const route = '/api/issues/' + issue.id;
+  const edited = await request.patch(route, { data: { revision: issue.revision, subject: title,
+    content: { title, eyebrow: '', deck: '', blocks: [{ id: 'review', kind: 'text', text: 'A synthetic edition.' }] } } });
+  expect(edited.ok()).toBeTruthy();
+  const future = async () => {
+    const { now } = await readApi<{ now: string }>(request, '/api/clock');
+    return new Date(Date.parse(now) + 60_000).toISOString();
+  };
+  await accepted(route + '/schedule', { at: await future() });
+  await accepted('/api/lab/tick', { minutes: 2 });
+  await page.goto('/studio/overview');
+  await page.getByRole('link', { name: title, exact: true }).click();
+  await expect(page.getByText('This audience has no eligible readers.', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'All campaigns', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: title })).toContainText('This audience has no eligible readers.');
+
+  const reader = 'report-' + runId + '@example.test';
+  await accepted('/api/audiences/' + list.id + '/import', { csv: 'email\n' + reader,
+    mapping: { email: 'email' }, status: 'subscribed', evidence: 'Requested the synthetic reporting fixture.' });
+  await accepted(route + '/send', {});
+  await accepted('/api/lab/tick', {});
+  const report = await readApi<{recipients: {id:string}[]}>(request, route + '/report');
+  await accepted('/api/lab/event', { eventId: 'soft-' + runId, deliveryId: report.recipients[0].id, type: 'soft-bounce' });
+  await page.goto('/studio/mail/' + issue.id + '/report');
+  await expect(page.getByRole('row').filter({ hasText: reader })).toContainText('Soft bounce');
+  await page.getByRole('link', { name: 'Back to issue' }).click();
+  await expect(page.getByRole('button', { name: 'Save as template' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(0);
+
+  const duplicate: Issue = await (await accepted(route + '/duplicate', {})).json();
+  const copyRoute = '/api/issues/' + duplicate.id;
+  await accepted(copyRoute + '/schedule', { at: await future() });
+  await page.goto('/studio/mail?status=scheduled');
+  await page.getByRole('button', { name: 'Delete ' + title }).click();
+  await modal(page,'Delete this campaign?').getByRole('button', { name: 'Delete campaign', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: title })).toHaveCount(0);
+  await accepted('/api/lab/tick', { minutes: 2 });
+  expect((await request.get(copyRoute)).status()).toBe(404);
+  const lab = await readApi<{jobs: {ref:string;kind:string;status:string}[]}>(request,'/api/lab');
+  expect(lab.jobs.find(j => j.ref === duplicate.id && j.kind === 'schedule')?.status).toBe('cancelled');
+});

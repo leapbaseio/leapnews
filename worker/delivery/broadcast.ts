@@ -1,8 +1,9 @@
+import { dmarcCheck, domainAssessment, liveMail } from '../provider/resend';
 import { getIssue, getSettings, senderReadiness } from '../core/store';
 import { renderEmail } from '../core/render';
 import type { Issue } from '../../shared/model';
-import { inactivityEligible, inactivityHealth, reengagementStillNeeded } from './inactivity';
-import { addTime, audienceExists, clock, conflict, DAY, eligibility, intentEligible, invalid, maySend, MINUTE, missing, uid,
+import { inactivityEligible, inactivityGraceStart, inactivityHealth, reengagementStillNeeded } from './inactivity';
+import { addTime, audienceExists, clock, conflict, DAY, eligibility, GRACE_DAYS, intentEligible, invalid, maySend, MINUTE, missing, uid,
   unavailable, type Job, type Snapshot, type Sender } from './store';
 
 type Schedule = {
@@ -14,7 +15,7 @@ async function recipientRules(db: D1Database, issueId: string, audienceId: strin
     .bind(issueId).first<{ audience_id: string; days: number }>();
   if (!segment) return { where: eligibility('m'), ruleArgs: [now, now], segment: false, reason: undefined };
   if (segment.audience_id !== audienceId) throw conflict('This draft is restricted to its re-engagement audience.');
-  const health = await inactivityHealth(db, now);
+  const health = await inactivityHealth(db, now, segment.days);
   return { where: health.ready ? inactivityEligible('m') : '0', ruleArgs: [addTime(now, -segment.days * DAY), health.trackingAt],
     segment: true, reason: health.reason };
 }
@@ -26,7 +27,11 @@ export async function accountBlocked(db: D1Database) {
 async function senderFor(db: D1Database, from?: string) {
   const settings = await getSettings(db);
   const ready = senderReadiness(settings, from);
-  const blocked = await accountBlocked(db);
+  if (liveMail() && ready.status === 'ready') {
+    const domain = await domainAssessment(ready.sender.email).catch(() => ({ status: 'unavailable' as const, detail: 'Resend domain verification is unavailable.' }));
+    return { settings, sender: ready.sender, ...domain };
+  }
+  const blocked = !liveMail() && await accountBlocked(db);
   return { settings, ...ready, status: blocked ? 'unavailable' : ready.status,
     detail: blocked ? 'The simulated transport account is temporarily unavailable.' : ready.detail } as const;
 }
@@ -45,10 +50,21 @@ export async function preflight(db: D1Database, issue: Issue, audienceId: string
     { label: 'Email content', status: maySend(issue) ? 'pass' : 'error',
       detail: maySend(issue) ? 'Content is ready for an inbox preview.' : 'Add content before sending.' }
   ];
+  if (liveMail() && sender.sender) {
+    checks.push(await dmarcCheck(sender.sender.email));
+    if ('records' in sender && Array.isArray(sender.records)) {
+      for (const record of sender.records.filter(r => /SPF|DKIM/i.test(r.record))) {
+        checks.push({ label: record.record, status: record.status === 'verified' ? 'pass' : 'warn', detail: 'Resend reports ' + record.status + '.' });
+      }
+      if ('clickTracking' in sender && sender.settings.tracking && sender.clickTracking === false) {
+        checks.push({ label: 'Click tracking', status: 'warn', detail: 'Enable click tracking on the Resend sending domain to record clicks.' });
+      }
+    }
+  }
   const html = renderEmail(issue, sender.settings, undefined, { origin });
   const bytes = new TextEncoder().encode(html).byteLength;
-  checks.push({ label: 'Message size', status: bytes >= 102_400 ? 'warn' : 'pass',
-    detail: bytes >= 102_400 ? 'This message is large enough for some inboxes to clip its footer.' : 'The rendered message is below the 100 KB clipping threshold.' });
+  checks.push({ label: 'Message size', status: bytes >= 85_000 ? 'warn' : 'pass',
+    detail: bytes >= 102_400 ? 'This message is large enough for some inboxes to clip its footer.' : bytes >= 85_000 ? 'This message is approaching the inbox clipping threshold.' : 'The rendered message is below the clipping warning threshold.' });
   const inline = /<img\b[^>]+src=["'](?:data:|cid:)/i.test(html) ||
     issue.content.blocks.some(block => /^(?:data:|cid:)/i.test(block.url ?? '') || /<img\b[^>]+src=['"](?:data:|cid:)/i.test(block.text));
   checks.push({ label: 'Embedded images', status: inline ? 'warn' : 'pass',
@@ -215,14 +231,24 @@ export async function finalizeBroadcast(db: D1Database, issueId: string, now: st
     db.prepare(`UPDATE broadcasts SET completed_at=? WHERE issue_id=? AND completed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM deliveries d JOIN delivery_jobs j ON j.id='delivery-'||d.id
         WHERE d.issue_id=broadcasts.issue_id AND j.status='queued')`).bind(now, issueId),
+    db.prepare(`UPDATE delivery_jobs SET status='queued',due_at=(
+      SELECT strftime('%Y-%m-%dT%H:%M:%fZ',min(${inactivityGraceStart('b', 'd')}),'+${GRACE_DAYS} days')
+      FROM inactivity_asks a JOIN deliveries d ON d.id=a.delivery_id JOIN broadcasts b ON b.issue_id=a.issue_id
+      WHERE a.issue_id=? AND a.status='waiting' AND d.status IN ('accepted','uncertain')
+    ) WHERE id='inactivity-'||? AND status='done' AND EXISTS (
+      SELECT 1 FROM inactivity_asks a JOIN deliveries d ON d.id=a.delivery_id
+      WHERE a.issue_id=? AND a.status='waiting' AND d.status IN ('accepted','uncertain')
+    )`).bind(issueId, issueId, issueId),
     db.prepare(`UPDATE issues SET
         status=CASE WHEN EXISTS (SELECT 1 FROM deliveries d WHERE d.issue_id=issues.id AND d.status='accepted') THEN 'sent' ELSE 'failed' END,
         delivery_detail=CASE WHEN EXISTS (SELECT 1 FROM deliveries d WHERE d.issue_id=issues.id AND d.status='accepted') THEN NULL
-          ELSE 'The simulated transport accepted no recipients. Open Results to see each outcome.' END,
+          ELSE ? END,
         updated_at=?,revision=revision+1
       WHERE id=? AND status='sending' AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.issue_id=issues.id AND b.completed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM deliveries d JOIN delivery_jobs j ON j.id='delivery-'||d.id
-        WHERE d.issue_id=issues.id AND j.status='queued')`).bind(now, issueId)
+        WHERE d.issue_id=issues.id AND j.status='queued')`)
+      .bind(liveMail() ? 'Resend accepted no recipients. Open Results to see each outcome.'
+        : 'The simulated transport accepted no recipients. Open Results to see each outcome.', now, issueId)
   ]);
 }
 

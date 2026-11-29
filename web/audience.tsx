@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, Clipboard, Download, MailCheck, Plus, Trash2, Upload, Users } from 'lucide-react';
 import type { Audience, Issue, Member, Settings } from '../shared/model';
-import { api, dateLabel, getSettings, localPath, memberNames, request } from './api';
+import { api, apiPage, dateLabel, getSettings, localPath, memberNames, request } from './api';
 import { CsvImport, CrmImport } from './imports';
 import { issuePath } from './publication';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, Modal, PageHeading, Pager, Pending, Stats, navigate, useAction, useData } from './ui';
@@ -57,11 +57,18 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
   const [selected, setSelected] = useState<Contact>();
   const action = useAction();
   const route = audiencePath(list.id);
-  const members = useData(() => api<Contact[]>(route + '/members?' + new URLSearchParams({ q: query, status })), query + ':' + status);
-  const refresh = () => { members.refresh(); refreshList(); };
   const size = 20;
-  const count = members.data?.length ?? 0;
+  const filter = new URLSearchParams({ q: query, status }).toString();
+  const path = route + '/members?' + filter + '&page=' + page + '&limit=' + size;
+  const members = useData(async () => ({ ...await apiPage<Contact>(path), filter, page }), path);
+  const refresh = () => { members.refresh(); refreshList(); };
+  const currentFilter = members.data?.filter === filter ? members.data : undefined;
+  const currentPage = currentFilter?.page === page ? currentFilter : undefined;
+  const count = currentFilter?.total ?? 0;
   const safePage = Math.min(page, Math.max(1, Math.ceil(count / size)));
+  useEffect(() => {
+    if (currentPage && page !== safePage) setPage(safePage);
+  }, [currentPage, page, safePage]);
   const remind = (memberId?: string) => void action.run(async () => {
     const result = await request<{ sent: number; failed?: number }>(route + '/remind', 'POST', memberId ? { memberId } : {});
     refresh();
@@ -89,17 +96,18 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
         </select>
       </div>
       {members.error && <LoadError error={members.error} retry={members.refresh} />}
-      {members.loading && !members.data && <Pending label="Loading members…" />}
-      {!!count && <><div className="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Consent source</th><th>Added</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
-        {members.data?.slice((safePage - 1) * size, safePage * size).map((row) => <tr key={row.id}><td><button type="button" className="link-button table-link" onClick={() => setSelected(row)}>{row.email}</button>
+      {members.loading && !currentPage && <Pending label="Loading members…" />}
+      {!!currentPage?.items.length && <div className="table-wrap"><table><thead><tr><th>Reader</th><th>Status</th><th>Consent source</th><th>Added</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>
+        {currentPage.items.map((row) => <tr key={row.id}><td><button type="button" className="link-button table-link" onClick={() => setSelected(row)}>{row.email}</button>
           {(row.firstName || row.lastName) && <small className="block-text">{[row.firstName, row.lastName].filter(Boolean).join(' ')}</small>}</td><td><Chip state={row.status}>{memberNames[row.status]}</Chip>
           {row.confirmationError ? <small className="block-text">{row.confirmationError}</small> : row.confirmationDue && <small className="block-text">{row.confirmationDue === 'first' ? 'First notice due' : 'Reminder due'}</small>}</td>
           <td>{row.source || '—'}</td><td>{dateLabel(row.createdAt)}</td><td><div className="row-actions">
             {row.status === 'pending' && <IconButton label={'Send confirmation to ' + row.email} disabled={action.busy || row.confirmationDue === null} onClick={() => remind(row.id)}><MailCheck size={17} /></IconButton>}
             <IconButton label={'Remove ' + row.email} onClick={() => setRemove(row)}><Trash2 size={17} /></IconButton>
           </div></td></tr>)}
-      </tbody></table></div><Pager page={safePage} total={count} size={size} onPage={setPage} /></>}
-      {!count && members.data && <Empty title={query || status ? 'No matching members' : 'No members in this audience'} description={query || status ? 'Try another search or status.' : 'Add a pending reader or share this audience’s signup form.'} />}
+      </tbody></table></div>}
+      {!!count && <Pager page={safePage} total={count} size={size} onPage={setPage} />}
+      {!count && currentPage && <Empty title={query || status ? 'No matching members' : 'No members in this audience'} description={query || status ? 'Try another search or status.' : 'Add a pending reader or share this audience’s signup form.'} />}
     </>}
     {screen === 'signup' && <SignupForms list={list} />}
     {screen === 'inactivity' && <InactivityPanel id={list.id} />}
@@ -141,12 +149,12 @@ function SignupForms({ list }: { list: Audience }) {
   const snippet = '<script async src="' + window.location.origin + '/widget.js" data-audience="' + localPath(list.id) + '"></script>';
   const copy = (value: string, label: string) => void action.run(() => navigator.clipboard.writeText(value), label + ' copied.');
   return <div className="two-up">
-    <section className="panel stack"><h2>Public signup form</h2><p>Share the branded form for {list.name}. New readers receive a local confirmation email.</p>
+    <section className="panel stack"><h2>Public signup form</h2><p>Share the branded form for {list.name}. New readers receive a confirmation email.</p>
       <Field label="Signup URL"><input value={form} readOnly onFocus={(event) => event.target.select()} /></Field>
       <div className="row-actions"><a href={form} target="_blank" rel="noreferrer" className="button button--primary">Open signup form <ArrowUpRight size={16} aria-hidden="true" /></a><Button onClick={() => copy(form, 'Signup URL')}><Clipboard size={16} aria-hidden="true" />Copy URL</Button></div>
       <Feedback error={action.error} note={action.note} />
     </section>
-    <section className="panel stack"><h2>Embeddable widget</h2><p>Add this script to a site that can reach the local pilot.</p><Field label="Widget code"><textarea className="code-input" value={snippet} rows={4} readOnly onFocus={(event) => event.target.select()} /></Field>
+    <section className="panel stack"><h2>Embeddable widget</h2><p>Place this script where the signup form should appear.</p><Field label="Widget code"><textarea className="code-input" value={snippet} rows={4} readOnly onFocus={(event) => event.target.select()} /></Field>
       <div><Button onClick={() => copy(snippet, 'Widget code')}><Clipboard size={16} aria-hidden="true" />Copy widget code</Button></div>
     </section>
   </div>;
