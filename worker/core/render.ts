@@ -192,9 +192,15 @@ export function renderBlock(block: StyledBlock, theme: Theme, recipient?: Recipi
       break;
     }
     case 'image': {
-      const img = image(block.url, text(block.alt ?? ''), origin, block.width);
+      const width = block.width || 100;
+      // The studio expresses widths as percentages. Earlier API clients could store pixels.
+      const relative = width <= 100;
+      const boxWidth = relative ? `${width}%` : `${width}px`;
+      const innerWidth = Math.max(1, theme.width - 2 * number(theme, 'padding'));
+      const fallbackWidth = relative ? Math.round(innerWidth * width / 100) : width;
+      const img = image(block.url, text(block.alt ?? ''), origin, fallbackWidth);
       const margin = align === 'center' ? '0 auto' : align === 'right' ? '0 0 0 auto' : '0';
-      body = img ? `<div style="margin:${margin};max-width:${block.width ? `${block.width}px` : '100%'}">${img}</div>` : '';
+      body = img ? `<div style="margin:${margin};width:${boxWidth};max-width:100%">${img}</div>` : '';
       if (block.text) body += `<div style="font-size:13px;margin-top:8px">${text(block.text)}</div>`;
       break;
     }

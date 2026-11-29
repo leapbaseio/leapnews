@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Issue } from '../shared/model';
 import { ApiError, authored, localPath, message, reconcile, request, same, subjectOf } from './api';
 
+const HISTORY_LIMIT = 50;
 
 type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
 type AuthoredEdit = { before: Issue; after: Issue };
@@ -90,7 +91,7 @@ export function useDraft(seed: Issue) {
     if (!same(authored(previous), authored(next))) {
       const time = Date.now();
       if (!key || key !== lastEdit.current.key || time - lastEdit.current.time > 1100) {
-        undo.current = [...undo.current.slice(-39), { before: previous, after: next }];
+        undo.current = [...undo.current.slice(1 - HISTORY_LIMIT), { before: previous, after: next }];
       } else {
         const latest = undo.current.at(-1);
         if (latest) latest.after = next;
@@ -108,7 +109,7 @@ export function useDraft(seed: Issue) {
     const to = direction === 'undo' ? redo : undo;
     const edit = from.current.pop();
     if (!edit) return;
-    to.current = [...to.current.slice(-39), edit];
+    to.current = [...to.current.slice(1 - HISTORY_LIMIT), edit];
     lastEdit.current = { key: '', time: 0 };
     setHistoryCount({ undo: undo.current.length, redo: redo.current.length });
     const [starting, intended] = direction === 'undo' ? [edit.after, edit.before] : [edit.before, edit.after];

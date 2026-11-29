@@ -211,3 +211,13 @@ test('manual addition records documented consent while preserving durable list w
   assert.equal(suppressed.status, 'unsubscribed');
   assert.equal(suppressed.consentAt, null);
 });
+
+test('image sizing from the editor stays relative to the email column', async () => {
+  const [issue] = await json(request('/api/issues'));
+  const block = { id: 'proof-image', kind: 'image', text: '', url: '/images/print-table.jpg', width: 50, align: 'right' };
+  const preview = await json(write('/api/preview', {
+    issue: { ...issue, content: { ...issue.content, blocks: [block] } },
+    blockId: block.id,
+  }));
+  assert.match(preview.html, /margin:0 0 0 auto;width:50%;max-width:100%/);
+});
