@@ -89,7 +89,7 @@ app.get('/keep/:token', async c => {
 
 app.get('/api/lab', async c => {
   const db = c.env.DB;
-  const [messages, work] = await db.batch([
+  const [messages, work] = await db.batch<Record<string, string | null>>([
     db.prepare(`SELECT id,kind,recipient,subject,html,headers,created_at AS createdAt,delivery_id AS deliveryId
       FROM mailbox ORDER BY created_at DESC,rowid DESC`),
     db.prepare(`SELECT id,kind,status,due_at AS dueAt,detail,ref FROM delivery_jobs ORDER BY due_at DESC,rowid DESC`)
@@ -165,18 +165,17 @@ app.post('/api/lab/tick', async c => {
         (SELECT d.email FROM deliveries d WHERE j.kind='delivery' AND d.id=j.ref), j.rowid LIMIT 1`)
       .bind(now, JSON.stringify([...unchanged])).first<Job>();
     if (!due) break;
+    const priorFlow = due.kind === 'flow' ? await db.prepare('SELECT revision FROM flow_enrollments WHERE id=?')
+      .bind(due.ref).first<number>('revision') : null;
     await runJob(db, due, now);
     processed++;
     const current = await db.prepare('SELECT status,due_at FROM delivery_jobs WHERE id=?').bind(due.id)
       .first<{ status: string; due_at: string }>();
     if (current?.status === 'queued' && current.due_at === due.due_at) {
-      if (due.kind === 'flow') {
-        const pending = await db.prepare('SELECT delivery_id FROM flow_enrollments WHERE id=?').bind(due.ref).first<string>('delivery_id');
-        if (pending) continue;
-        // Current-time flow transitions can continue on the next selection until the limit.
-        continue;
-      }
-      unchanged.add(due.id);
+      // Several successful flow transitions can share the same due time.
+      const updatedFlow = due.kind === 'flow' ? await db.prepare('SELECT revision FROM flow_enrollments WHERE id=?')
+        .bind(due.ref).first<number>('revision') : null;
+      if (priorFlow === updatedFlow) unchanged.add(due.id);
     }
   }
   await recoverCompletions(db, now);

@@ -66,6 +66,8 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
   const snapshot = JSON.parse(intent.snapshot) as Snapshot;
   const state = await db.prepare('SELECT transport FROM settings LIMIT 1').first<string>('transport');
   const temporaryAccount = intent.blocked || (state !== null && state !== 'connected');
+  const priorAcceptance = intent.status === 'uncertain' ? await db.prepare('SELECT created_at FROM mailbox WHERE delivery_id=?')
+    .bind(intent.id).first<string>('created_at') : null;
   const payload = intent.html === null ? renderPayload(snapshot, {
     email: intent.email, firstName: intent.first_name ?? '', lastName: intent.last_name ?? ''
   }, intent.id, actionUrl(snapshot.origin, '/unsubscribe/', intent.unsubscribe_token),
@@ -114,10 +116,13 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
       subject=coalesce(subject,?),html=coalesce(html,?),headers=coalesce(headers,?),write_token=?
       WHERE id=? AND status=? AND attempts=? AND ${intentActive('deliveries')}
         AND (${intentEligible('deliveries')})=?
+        AND coalesce((SELECT mode FROM delivery_faults WHERE email=deliveries.email),'none')=?
+        AND (EXISTS (SELECT 1 FROM delivery_faults WHERE mode='account'))=?
+        AND coalesce((SELECT transport FROM settings LIMIT 1),'connected')=?
         AND EXISTS (SELECT 1 FROM delivery_jobs j WHERE j.id=? AND j.status='queued' AND j.due_at<=?)`)
       .bind(status, detail, attemptsAdded, attemptsAdded, attempted ? now : null, attempted ? now : null, providerId,
-        status === 'accepted' ? now : null, payload?.subject ?? null, payload?.html ?? null, payload?.headers ?? null, token,
-        intent.id, intent.status, intent.attempts, intent.eligible, job.id, now),
+        status === 'accepted' ? priorAcceptance ?? now : null, payload?.subject ?? null, payload?.html ?? null, payload?.headers ?? null, token,
+        intent.id, intent.status, intent.attempts, intent.eligible, intent.mode, intent.blocked, state ?? 'connected', job.id, now),
     db.prepare(`UPDATE delivery_jobs SET due_at=?,status=?,detail=? WHERE id=?
       AND EXISTS (SELECT 1 FROM deliveries d WHERE d.id=? AND d.write_token=?)`)
       .bind(again ? addTime(now, MINUTE) : job.due_at, again ? 'queued' : 'done', detail, job.id, intent.id, token)
