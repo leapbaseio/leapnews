@@ -7,6 +7,8 @@ import { Mail, Overview, Templates, usePageTitle } from './publication';
 import { AudiencePage } from './audience';
 import { Automations, FlowEditor, Lab, Report } from './delivery';
 import { SettingsPage } from './settings';
+import { StudioAccount, StudioSignIn, type Operator } from './studio-accounts';
+import { api } from './api';
 import { Empty, Link, Pending, useData, useRoute } from './ui';
 import './studio.css';
 
@@ -31,6 +33,7 @@ function App() {
   const active = current?.title || (path === '/studio' ? 'Campaigns' : path === '/studio/lab' ? 'Delivery lab' : 'Page unavailable');
   const settings = useData(getSettings, path);
   const live = settings.data?.mailMode === 'resend';
+  const session = useData(() => live ? api<Operator>('/api/studio/session') : Promise.resolve(null), String(live));
   const deliveryMode = settings.data ? live ? 'Live · Resend' : 'Local simulation' : undefined;
   const publication = settings.data?.publication?.trim() || 'Leapbase';
   usePageTitle(active);
@@ -47,7 +50,7 @@ function App() {
   else if (parts[1] === 'templates') content = <Templates />;
   else if (parts[1] === 'audience') content = <AudiencePage search={url.search} />;
   else if (parts[1] === 'automations') content = id ? <FlowEditor key={id} id={id} /> : <Automations />;
-  else if (parts[1] === 'settings') content = <SettingsPage onSaved={settings.refresh} />;
+  else if (parts[1] === 'settings') content = <SettingsPage onSaved={settings.refresh} owner={session.data?.role === 'owner'} />;
   else if (parts[1] === 'lab') content = <Lab search={url.search} />;
   else content = <Empty title="Page unavailable"><Link className="button button--primary" href="/studio">Back to home</Link></Empty>;
   return <>
@@ -68,7 +71,7 @@ function App() {
       <div className="app-content">
         <header className="topbar">
           <div><span>{publication}</span><span className="breadcrumb-slash" aria-hidden="true">/</span><strong>{active}</strong></div>
-          {deliveryMode && <span className="topbar-local"><i aria-hidden="true" />{deliveryMode}</span>}
+          {session.data ? <StudioAccount operator={session.data} /> : deliveryMode && <span className="topbar-local"><i aria-hidden="true" />{deliveryMode}</span>}
         </header>
         <main id="main" tabIndex={-1} className={'main' + (parts[1] === 'mail' && id && parts[3] !== 'report' ? ' main--editor' : '')}>{content}</main>
       </div>
@@ -76,4 +79,6 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const signInPath = location.pathname === '/sign-in' || location.pathname === '/sign-in/confirm';
+createRoot(document.getElementById('root')!).render(<StrictMode>{signInPath
+  ? <StudioSignIn confirm={location.pathname === '/sign-in/confirm'} /> : <App />}</StrictMode>);

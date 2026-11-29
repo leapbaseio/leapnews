@@ -10,6 +10,7 @@ export class ApiError extends Error {
 async function apiResponse(path: string, init?: RequestInit) {
   const response = await fetch(path, init);
   if (response.ok) return response;
+  if (response.status === 401 && location.pathname.startsWith('/studio')) location.replace('/sign-in');
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
   throw new ApiError(typeof data.error === 'string' ? data.error : 'The studio could not complete that request.', response.status, data);
 }

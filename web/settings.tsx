@@ -3,6 +3,7 @@ import { ArrowUpRight, FlaskConical, GitBranch, Mail, Plus, Save, Sparkles, Tras
 import type { Audience, GitHubCommit, GitHubSource, Settings } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
 import { Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, PageHeading, Pending, useAction, useData } from './ui';
+import { StudioTeam } from './studio-accounts';
 
 interface PilotSettings extends Settings {
   transport?: 'connected' | 'disconnected' | 'unavailable';
@@ -10,12 +11,12 @@ interface PilotSettings extends Settings {
   trackingStartedAt?: string;
 }
 
-export function SettingsPage({ onSaved }: { onSaved: () => void }) {
+export function SettingsPage({ onSaved, owner }: { onSaved: () => void; owner: boolean }) {
   const data = useData(() => api<PilotSettings>('/api/settings'));
   const audiences = useData(() => api<Audience[]>('/api/audiences'));
   const action = useAction();
   const [settings, setSettings] = useState<PilotSettings>();
-  const [section, setSection] = useState<'publication' | 'integrations' | 'sources'>('publication');
+  const [section, setSection] = useState<'publication' | 'integrations' | 'sources' | 'team'>('publication');
   const needsDomains = data.data?.mailMode === 'resend' && section === 'publication';
   const domains = useData(() => needsDomains ? api<{ domains: string[] }>('/api/settings/senders') : Promise.resolve(null), String(needsDomains));
   useEffect(() => { if (data.data) setSettings(data.data); }, [data.data]);
@@ -34,7 +35,9 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   return <>
     <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and integrations.' : 'Manage publication identity, senders, and local integrations.'} />
     <div className="toolbar"><nav aria-label="Settings sections" className="tabs">
-      {(['publication', 'integrations', 'sources'] as const).filter(item => showSources || item !== 'sources').map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
+      {(['publication', 'integrations', 'sources', 'team'] as const)
+        .filter(item => (item !== 'sources' || showSources) && (item !== 'team' || owner))
+        .map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
     </nav></div>
     <Feedback error={action.error || data.error} note={action.note} />
     {section === 'publication' && <form className="stack" onSubmit={(event) => {
@@ -111,6 +114,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     </form>}
     {section === 'sources' && showSources && <Sources enabled={settings.githubEnabled !== false} liveRepo={settings.githubSourceRepo}
       onToggle={(githubEnabled) => save({ githubEnabled })} updating={action.busy} />}
+    {section === 'team' && owner && <StudioTeam />}
   </>;
 }
 

@@ -9,9 +9,10 @@ export interface Bindings {
   RESEND_API_KEY?: string;
   RESEND_WEBHOOK_SECRET?: string;
   PUBLIC_ORIGIN?: string;
-  OPERATOR_PASSWORD?: string;
+  BETTER_AUTH_SECRET?: string;
   DB: D1Database;
   IMAGES: R2Bucket;
   ASSETS: Fetcher;
 }
-export type AppEnv = { Bindings: Bindings };
+export type StudioOperator = { email: string; role: 'owner' | 'editor' };
+export type AppEnv = { Bindings: Bindings; Variables: { operator: StudioOperator } };

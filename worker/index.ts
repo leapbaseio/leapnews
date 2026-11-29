@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import core from './core/routes';
 import delivery, { runDueWork } from './delivery/routes';
-import { basicAuth } from 'hono/basic-auth';
 import { prepareRuntime } from './provider/runtime';
 import { openAIConfig } from './provider/openai';
 import { githubSourcesConfig } from './provider/github';
@@ -10,6 +9,7 @@ import { liveMail } from './provider/resend';
 import { processNotices } from './provider/confirmations';
 import { resendWebhook } from './provider/webhook';
 import { webhookSigningSecret } from './provider/tracking';
+import { signedInOperator, studioAccounts, studioAuthPublic } from './studio-auth';
 import type { AppEnv, Bindings } from './env';
 
 const app = new Hono<AppEnv>();
@@ -26,20 +26,32 @@ app.use('*', async (c,next) => {
       destination.search = url.search;
       return c.redirect(destination.href, 308);
     }
-    c.header('Strict-Transport-Security', 'max-age=31536000');
     const localOnly = /^\/api\/(?:lab|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$/;
     const assistant = /^\/api\/assistant(?:\/|$)|^\/api\/issues\/[^/]+\/assistant\/?$/;
     if (path === '/api/provider/events' || localOnly.test(path) || path.startsWith('/studio/lab') ||
         (/^\/api\/sources(?:\/|$)/.test(path) && !githubSourcesConfig(config)) ||
         (assistant.test(path) && !openAIConfig(config))) return c.notFound();
+    if (studioAuthPublic(path) || path === '/api/studio/sign-out') {
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Referrer-Policy', 'no-referrer');
+      c.header('X-Frame-Options', 'DENY');
+      await next();
+      return;
+    }
     const isPublic = publicPaths.has(path) || /^\/(confirm|unsubscribe|keep|media|brand|images|assets)\//.test(path);
     if (!isPublic) {
-      if (!config.OPERATOR_PASSWORD) return c.json({error:'Configure studio access.'},503);
-      return basicAuth({username:'operator',password:config.OPERATOR_PASSWORD})(c, async () => {
-        if (path.startsWith('/api/')) await prepareRuntime(c.env);
-        await next();
-      });
+      c.header('Cache-Control', 'private, no-store');
+      c.header('X-Frame-Options', 'DENY');
+      const operator = await signedInOperator(c.env, c.req.raw.headers);
+      if (!operator) return path.startsWith('/api/')
+        ? c.json({ error: 'Sign in to the studio.' }, 401) : c.redirect('/sign-in', 302);
+      c.set('operator', operator);
+      if (path.startsWith('/api/') && !path.startsWith('/api/studio/')) await prepareRuntime(c.env);
+      await next();
+      return;
     }
+  } else if (path.startsWith('/api/studio/')) {
+    return c.notFound();
   }
   if (path.startsWith('/api/') || /^\/(confirm|unsubscribe|keep)\//.test(path) || path==='/signup') await prepareRuntime(c.env);
   await next();
@@ -54,6 +66,7 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 app.get('/api/health', c => c.json({ ok: true }));
+app.route('/', studioAccounts);
 app.route('/', core);
 app.route('/', delivery);
 app.all('/api/*', c => c.json({ error: 'Unknown API route.' }, 404));
@@ -66,7 +79,13 @@ app.onError((err, c) => {
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));
 
 export default {
-  fetch: app.fetch,
+  async fetch(request: Request, env: Bindings, ctx: ExecutionContext) {
+    const response = await app.fetch(request, env, ctx);
+    if (!liveMail() || new URL(request.url).protocol !== 'https:') return response;
+    const headers = new Headers(response.headers);
+    headers.set('Strict-Transport-Security', 'max-age=31536000');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  },
   async scheduled(_event: ScheduledController, bindings: Bindings) {
     if (!liveMail()) return;
     await prepareRuntime(bindings);

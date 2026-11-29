@@ -27,7 +27,7 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
   const captured = new Map();
   const attempts = [];
   const controls = { domainStatus: 200, webhookStatus: 200, webhook: null, registrations: 0, recent: [],
-    emailFailure: () => null, openAIRequests: [], openAIResponse: null, githubVisits: [], githubStatus: 200 };
+    emailFailure: () => null, openAIRequests: [], openAIResponse: null, githubVisits: [], githubStatus: 200, authMail: [] };
   const appKeys = gitHub ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : null;
   const repo = 'leapbaseio/leapnewsletter';
   const githubCommit = {
@@ -42,7 +42,7 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
       {type:'ESModule',path:join(dir,'index.js'),contents:await readFile(join(dir,'index.js'),'utf8')}
     ],modulesRoot:dir,
     compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['IMAGES'],
-    bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,OPERATOR_PASSWORD:'fixture-password',RESEND_API_KEY:'fixture-only',
+    bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,BETTER_AUTH_SECRET:randomBytes(32).toString('hex'),RESEND_API_KEY:'fixture-only',
       ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
       ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {}),
       ...(appKeys ? { GITHUB_SOURCES_REPO: repo, GITHUB_SOURCES_APP_ID: '123', GITHUB_SOURCES_INSTALLATION_ID: '456',
@@ -101,6 +101,10 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
       assert.equal(url.pathname,'/emails');
       const body=await req.json(), key=req.headers.get('Idempotency-Key');
       assert.ok(key);
+      if (body.subject === 'Your LeapNewsletter sign-in code' || body.subject === 'You’re invited to the LeapNewsletter studio') {
+        controls.authMail.push(body);
+        return WorkerResponse.json({ id: randomUUID() });
+      }
       attempts.push({ body,key });
       if (controls.rateLimit) {
         const now = performance.now();
@@ -125,16 +129,68 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
     const sql=await readFile(join('migrations',name),'utf8');
     await db.batch(unstable_splitSqlQuery(sql).map(s=>db.prepare(s)));
   }
-  const auth='Basic '+Buffer.from('operator:fixture-password').toString('base64');
+  const owner = 'owner@example.org';
+  await db.prepare("INSERT INTO studio_members(email,role,invited_at) VALUES(?,'owner',?)").bind(owner,Date.now()).run();
+  const account = (path, data, cookie, from = origin) => mf.dispatchFetch(origin + path, {
+    method: 'POST', headers: { origin: from, 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) },
+    body: JSON.stringify(data),
+  });
+  const link = email => {
+    const invitation = controls.authMail.findLast(notice => notice.to.includes(email)).html;
+    return { url: new URL(invitation.match(/href="([^"]+)"/)[1]), code: invitation.match(/<strong>([A-Z0-9]{12})<\/strong>/)[1] };
+  };
+  const confirm = token => account('/api/studio/confirm', { token });
+  const sessionToken = response => {
+    assert.equal(response.ok, true);
+    const cookie = response.headers.getSetCookie().find(value => value.includes('session_token='));
+    assert.match(cookie, /Secure/i);
+    return cookie.split(';')[0];
+  };
+  const issued = await account('/api/studio/sign-in', { email: owner });
+  assert.equal(issued.status, 200, await issued.text());
+  const auth = sessionToken(await confirm(link(owner).code));
   const post=(path,input,method='POST',headers={})=>mf.dispatchFetch(origin+path,{
-    method,headers:{authorization:auth,'content-type':'application/json',...headers},
+    method,headers:{cookie:auth,origin,'content-type':'application/json',...headers},
     ...(input===undefined ? {} : {body:JSON.stringify(input)})});
   const read=async (path,input,method=input===undefined?'GET':'POST')=>{
     const r=await post(path,input,method);const json=await r.json();assert.ok(r.ok,path+' '+JSON.stringify(json));return json;
   };
   const cron=()=>read('/test-cron', {});
-  return { captured, attempts, controls, secret, origin, mf, db, post, read, cron };
+  return { captured, attempts, controls, secret, origin, mf, db, post, read, cron, account, confirm, link, sessionToken, auth, owner };
 }
+
+test('the owner invites and revokes an individual editor on the shared publication', async t => {
+  const { controls, origin, mf, account, confirm, link, sessionToken, auth, owner, read, post } = await fixture(t);
+  const unauth = await mf.dispatchFetch(origin + '/api/settings');
+  assert.equal(unauth.status, 401);
+  assert.equal(unauth.headers.get('Strict-Transport-Security'), 'max-age=31536000');
+  const redirect = await mf.dispatchFetch('http://newsletter.example.org/studio/settings?view=team', { redirect: 'manual' });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('Location'), origin + '/studio/settings?view=team');
+  const session = await read('/api/studio/session');
+  assert.deepEqual(session, { email: owner, role: 'owner' });
+  const editor = 'editor@example.org';
+  assert.equal((await account('/api/studio/sign-in', { email: editor }, undefined, 'https://other.example.org')).status, 403);
+  assert.equal((await account('/api/studio/sign-in', { email: editor })).status, 200);
+  assert.equal(controls.authMail.length, 1);
+  assert.equal((await account('/api/studio/team', { email: editor }, auth)).status, 201);
+  assert.equal((await read('/api/studio/team')).find(user => user.email === editor).status, 'invited');
+  const invitation = link(editor);
+  assert.equal(invitation.url.href, origin + '/sign-in/confirm');
+  const inviteToken = invitation.code;
+  const editorCookie = sessionToken(await confirm(inviteToken));
+  assert.equal((await confirm(inviteToken)).status, 400);
+  const issue = await read('/api/issues', { subject: 'Shared publication edition' });
+  const editorIssue = await post('/api/issues/' + issue.id, undefined, 'GET', { cookie: editorCookie });
+  assert.equal(editorIssue.status, 200);
+  assert.equal((await editorIssue.json()).subject, issue.subject);
+  assert.equal((await account('/api/studio/team', { email: 'other@example.org' }, editorCookie)).status, 403);
+  assert.equal((await read('/api/studio/team')).find(user => user.email === editor).status, 'active');
+  assert.equal((await post('/api/studio/team/' + encodeURIComponent(editor), undefined, 'DELETE')).status, 200);
+  assert.equal((await post('/api/issues', undefined, 'GET', { cookie: editorCookie })).status, 401);
+  assert.equal((await account('/api/studio/sign-out', {}, auth)).status, 200);
+  assert.equal((await post('/api/settings', undefined, 'GET')).status, 401);
+});
 
 test('production Worker verifies domains, dispatches via cron and handles authenticated provider events', async t => {
   const { captured, attempts, secret, origin, mf, db, post, read, cron } = await fixture(t);
