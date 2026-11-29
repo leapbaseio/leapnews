@@ -59,7 +59,7 @@ core.delete('/api/issues/:id', async c => {
 core.post('/api/issues/:id/duplicate', async c => c.json(await duplicateIssue(c.env.DB, c.req.param('id')), 201));
 
 const sample: Recipient = { email: 'ari@example.test', firstName: 'Ari', lastName: 'Silva' };
-const htmlPolicy = "default-src 'none'; img-src http: https:; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'";
+const templatePreviewPolicy = "default-src 'none'; img-src http: https:; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'";
 core.post('/api/preview', async c => {
   const input = object(await c.req.json());
   const raw = object(input.issue);
@@ -92,8 +92,11 @@ core.get('/api/templates/:id/preview', async c => {
     ...template, subject: subjectFrom(template.content), preheader: '', status: 'draft', audienceId: null,
     templateId: template.id, scheduledAt: null, createdAt: '', updatedAt: '', revision: 0,
   };
-  c.header('Content-Security-Policy', htmlPolicy);
-  return c.html(renderEmail(issue, await getSettings(c.env.DB), sample, { origin: publicationOrigin(new URL(c.req.url).origin) }));
+  const html = renderEmail(issue, await getSettings(c.env.DB), sample, { origin: publicationOrigin(new URL(c.req.url).origin) });
+  return c.html(html, 200, {
+    'Content-Security-Policy': templatePreviewPolicy,
+    'X-Frame-Options': 'SAMEORIGIN',
+  });
 });
 core.delete('/api/templates/:id', async c => {
   await deleteTemplate(c.env.DB, c.req.param('id'));

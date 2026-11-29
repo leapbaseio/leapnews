@@ -51,7 +51,7 @@ app.use('*', async (c,next) => {
         }
       }
       c.header('Cache-Control', 'private, no-store');
-      c.header('X-Frame-Options', 'DENY');
+      if (!c.res.headers.has('X-Frame-Options')) c.header('X-Frame-Options', 'DENY');
       return;
     }
   } else if (path.startsWith('/api/studio/')) {

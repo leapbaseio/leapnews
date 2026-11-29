@@ -130,7 +130,13 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
 
   await openSection(page, 'Templates');
   await expect(page.getByRole('button', { name: 'Use template', exact: true })).toHaveCount(8);
+  const letterpress = page.locator('iframe[title="Letterpress preview"]');
+  await letterpress.scrollIntoViewIfNeeded();
+  await expect(letterpress.contentFrame().locator('.nl-display')).toHaveText('The printmaker’s table');
   const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: template, exact: true }) });
+  const savedPreview = card.locator('iframe');
+  await savedPreview.scrollIntoViewIfNeeded();
+  await expect(savedPreview.contentFrame().locator('.nl-display')).toHaveText('Notes for Ari');
   await card.getByRole('button', { name: 'Use template' }).click();
   await modal(page, 'New campaign').getByRole('button', { name: 'Create campaign' }).click();
   await expect(page.getByLabel('Message heading')).toHaveValue(title);

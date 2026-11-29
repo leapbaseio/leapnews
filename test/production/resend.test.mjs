@@ -177,6 +177,16 @@ test('the owner invites and revokes an individual editor on the shared publicati
     assert.equal(page.headers.get('X-Frame-Options'), 'DENY');
     if (path.startsWith('/sign-in')) assert.equal(page.headers.get('Referrer-Policy'), 'no-referrer');
   }
+  const previewPath = '/api/templates/letterpress/preview';
+  const blockedPreview = await mf.dispatchFetch(origin + previewPath);
+  assert.equal(blockedPreview.status, 401);
+  assert.equal(blockedPreview.headers.get('X-Frame-Options'), 'DENY');
+  const preview = await mf.dispatchFetch(origin + previewPath, { headers: { cookie: auth } });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get('X-Frame-Options'), 'SAMEORIGIN');
+  assert.match(preview.headers.get('Content-Security-Policy'), /(?:^|; )frame-ancestors 'self'$/);
+  assert.equal(preview.headers.get('Cache-Control'), 'private, no-store');
+  assert.match(await preview.text(), /<h1 class="nl-display"/);
   const redirect = await mf.dispatchFetch('http://newsletter.example.org/studio/settings?view=team', { redirect: 'manual' });
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get('Location'), origin + '/studio/settings?view=team');
