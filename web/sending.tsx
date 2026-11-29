@@ -154,7 +154,7 @@ export function Report({ id }: { id: string }) {
   const recipients = (report.data?.recipients ?? []).filter((entry) => (filter === 'all' || entry.status === filter) && entry.email.toLowerCase().includes(query.toLowerCase()));
   return <>
     <Link className="text-link back-link" href={issuePath(id)}><ArrowLeft size={16} aria-hidden="true" />Back to issue</Link>
-    <PageHeading eyebrow="Delivery results" title={issue.data?.subject || 'Issue results'} actions={<div className="row-actions">
+    <PageHeading title={issue.data?.subject || 'Issue results'} actions={<div className="row-actions">
       {issue.data && <CampaignStatus issue={issue.data} />}<Button onClick={refresh}>Refresh results</Button>
       {issue.data && ['sent','failed'].includes(issue.data.status) && <Link href={issuePath(id) + '?view=delivery'} className="button button--secondary">Send test</Link>}
       {settings.data && !live && <Link href="/studio/lab" className="button button--secondary"><FlaskConical size={16} aria-hidden="true" />Delivery lab</Link>}

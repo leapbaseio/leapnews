@@ -103,7 +103,7 @@ export function FlowEditor({ id }: { id: string }) {
 
   return <>
     <Link className="text-link back-link" href="/studio/automations"><ArrowLeft size={16} aria-hidden="true" />Back to automations</Link>
-    <PageHeading eyebrow="Welcome flow" title={flow.name} actions={<div className="row-actions"><Chip state={flow.status} /><Button onClick={refresh}>Refresh flow</Button>
+    <PageHeading title={flow.name} actions={<div className="row-actions"><Chip state={flow.status} /><Button onClick={refresh}>Refresh flow</Button>
       {flow.status === 'live' && <Button onClick={() => void action.run(() => patch({ status: 'paused' }), 'Flow paused.')} disabled={action.busy}><Pause size={16} aria-hidden="true" />Pause</Button>}
       {['paused', 'draft'].includes(flow.status) && <Button variant="primary" onClick={() => void action.run(() => patch({ status: 'live' }), 'Flow is live.')} disabled={action.busy}><Play size={16} aria-hidden="true" />{flow.status === 'paused' ? 'Resume' : 'Activate flow'}</Button>}
       {frozen ? <Button onClick={() => void action.run(() => patch({ status: 'draft' }), 'Flow restored as a draft.')} disabled={action.busy}><RotateCcw size={16} aria-hidden="true" />Restore to draft</Button> :

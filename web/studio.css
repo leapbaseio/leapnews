@@ -38,12 +38,10 @@ svg { flex: 0 0 auto; vertical-align: -.13em; }
 .main > * + * { margin-top: 23px; }
 .page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 22px; margin-bottom: 29px; }
 .page-heading h1 { font-size: clamp(59px, 5.8vw, 92px); letter-spacing: -.018em; }
-.page-heading p.eyebrow + h1 { margin-top: 7px; }
 .section-heading p { color: var(--muted); }
 .heading-actions, .row-actions, .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .heading-actions { justify-content: flex-end; padding-bottom: 2px; flex: 0 0 auto; }
 .actions { justify-content: flex-end; }
-.eyebrow { font-weight: 760; text-transform: uppercase; letter-spacing: .14em; font-size: 10px; color: #eeeeef; }
 .row-icon { display: grid; min-width: 34px; min-height: 34px; place-items: center; color: #eeeeef; background: #1c1c20; border-radius: 4px; }
 .button { display: inline-flex; gap: 8px; justify-content: center; align-items: center; min-height: 38px; padding: 7px 12px; border: 1px solid transparent; border-radius: 4px; color: var(--ink); background: transparent; text-align: center; font-weight: 680; line-height: 1.2; white-space: normal; }
 .button:disabled { opacity: .57; }
@@ -302,7 +300,6 @@ body { font-size: 13px; line-height: 1.45; }
 h1, h2, h3 { line-height: 1.2; letter-spacing: -.035em; font-weight: 540; }
 .page-heading { align-items: center; margin: 0 0 22px; }
 .page-heading h1, .editor-heading h1 { font-size: clamp(25px, 2.4vw, 36px); letter-spacing: -.05em; line-height: 1.12; font-weight: 510; }
-.page-heading .eyebrow { font-size: 10px; color: var(--muted); }
 .button, .page-heading .button--primary { font-size: 12px; min-height: 34px; font-weight: 550; padding: 7px 11px; border-radius: 6px; }
 .icon-button { width: 28px; height: 28px; min-width: 28px; }
 .button--primary:hover:not(:disabled) { background: #d7d5db; color: #101014; }
@@ -316,7 +313,7 @@ h1, h2, h3 { line-height: 1.2; letter-spacing: -.035em; font-weight: 540; }
 .panel h3, .stack h3 { font-size: 15px; }
 .stack { gap: 11px; }
 .template-info h3 { font-size: 20px; }
-.eyebrow, .field>span { letter-spacing: .01em; }
+.field>span { letter-spacing: .01em; }
 .field>span { font-size: 12px; font-weight: 550; }
 .tabs button, .tabs a { min-height: 35px; font-size: 13px; font-weight: 500; }
 .tabs { gap: 16px; }
