@@ -4,7 +4,7 @@ OpenNewsletter is a local newsletter studio for writing an issue, managing conse
 
 ## Launch
 
-Use Node.js 22.12 or newer. From this directory run:
+Use Node.js 22.12 or newer. Run these commands from this directory.
 
 ```sh
 npm ci
@@ -26,3 +26,13 @@ npm test
 ## Provider boundary
 
 The studio is designed for a single operator on loopback. Email, AI editing, GitHub source activity, CRM records and scheduled jobs use local simulations. The mailbox shows each accepted message, its rendered body and the links that a reader would receive. The simulated clock and job runner make it possible to inspect the interval between queueing an issue and handing it off.
+
+## Try the publishing workflow
+
+1. Open **Automations**, create a welcome series for **Fieldnotes readers**, and turn it on.
+2. Open the [public signup form](http://127.0.0.1:8846/signup) and use an address such as `alex@example.test`. In **Delivery lab → Mailbox**, open the confirmation message, follow its link and confirm. Run due work to capture the first welcome message. Under **Clock & jobs**, advance three days for the second step and four more for the third.
+3. From **Home**, open *The printmaker’s table*. Edit the preview text or a content block, preview the issue, and use **Send → Send test** to capture a personalized test. **Save as template** adds the current design and content to the personal library.
+4. Select **Send now** and the Fieldnotes audience. Open **Delivery lab** and run due work. Inspect two captured broadcasts to compare names and unsubscribe URLs. Apply a tracking event to a captured message, then open the issue's delivery results.
+5. To exercise partial delivery, set a one-time rejection for a confirmed address under **Provider faults** before running due work for a new issue. Open the results, retry eligible failures and run due work again. The already accepted recipients retain their original receipts.
+
+The clock starts at 09:00 UTC on 15 April 2030. In this pilot, advancing the clock and running due work are operator actions. The UI displays dates in the browser's time zone. [Behavior ledger](docs/ledger.md) · [Core and import contracts](worker/core/README.md) · [Transport, scheduler and tracking contracts](worker/delivery/README.md)
