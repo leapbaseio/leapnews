@@ -36,3 +36,9 @@ The studio is designed for a single operator on loopback. Email, AI editing, Git
 5. To exercise partial delivery, set a one-time rejection for a confirmed address under **Provider faults** before running due work for a new issue. Open the results, retry eligible failures and run due work again. The already accepted recipients retain their original receipts.
 
 The clock starts at 09:00 UTC on 15 April 2030. In this pilot, advancing the clock and running due work are operator actions. The UI displays dates in the browser's time zone. [Behavior ledger](docs/ledger.md) · [Core and import contracts](worker/core/README.md) · [Transport, scheduler and tracking contracts](worker/delivery/README.md)
+
+## Verification evidence and scope
+
+The [independent browser report](docs/browser-verification.md) covers operator journeys, cross-origin signup, keyboard focus and mobile accessibility. The [independent API report](docs/api-verification.md) covers delivery races, suppression, signed events and D1/R2 recovery across a process restart. The [provenance record](docs/provenance.md) describes the extraction and independent build.
+
+The studio uses its own API shapes, visual design and template copy. The deterministic assistant supports a bounded set of writing and styling operations. Sent, sending and failed issues open with read-only content in the studio. Operators can duplicate an issue to revise it. Real provider accounts, hosted workspace chat and inbox-client compatibility were outside the local verification.
