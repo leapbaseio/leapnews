@@ -197,7 +197,8 @@ export async function applyContacts(db: D1Database, audience: string, items: Imp
     last_name = CASE WHEN m.last_name = '' THEN c.last_name ELSE m.last_name END,
     evidence = CASE WHEN m.evidence = '' THEN c.evidence ELSE m.evidence END,
     source = CASE WHEN m.consent_at IS NULL AND m.status != c.resolved THEN c.source ELSE m.source END,
-    consent_at = COALESCE(m.consent_at, CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?) END),
+    consent_at = COALESCE(m.consent_at, CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?)
+      WHEN c.resolved IN ('bounced','unsubscribed') THEN c.consent_at END),
     withdrawn_at = COALESCE(m.withdrawn_at, CASE WHEN c.resolved IN ('bounced','unsubscribed') THEN COALESCE(c.withdrawn_at,c.suppressed_at,?) END),
     confirmation_token = CASE WHEN c.resolved = 'pending' THEN m.confirmation_token END,
     confirmation_expires_at = CASE WHEN c.resolved = 'pending' THEN m.confirmation_expires_at END
@@ -205,7 +206,7 @@ export async function applyContacts(db: D1Database, audience: string, items: Imp
   const add = db.prepare(`${data} INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,evidence,
       consent_at,withdrawn_at,unsubscribe_token,created_at)
     SELECT c.id,?,c.email,c.first_name,c.last_name,c.resolved,c.source,c.evidence,
-      CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?) END,
+      CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?) WHEN c.resolved IN ('bounced','unsubscribed') THEN c.consent_at END,
       CASE WHEN c.resolved IN ('bounced','unsubscribed') THEN COALESCE(c.withdrawn_at,c.suppressed_at,?) END,c.token,?
     FROM candidate c WHERE c.existing IS NULL AND ${actionable}`).bind(...bind, audience, now, now, now);
   const crmAssociation = db.prepare(`${data} INSERT INTO crm_associations(audience_id,email,contact_id,created_at)
