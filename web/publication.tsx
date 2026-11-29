@@ -129,7 +129,7 @@ export function Templates() {
   const [creating, setCreating] = useState<Template>();
   const [remove, setRemove] = useState<Template>();
   return <>
-    <PageHeading eyebrow="Design library" title="Templates" description="Start from an editorial layout, or reuse a design saved from one of your issues." actions={<Link className="button button--secondary" href="/studio/mail">Open campaigns <ArrowRight size={16} aria-hidden="true" /></Link>} />
+    <PageHeading title="Templates" actions={<Link className="button button--secondary" href="/studio/mail">Open campaigns <ArrowRight size={16} aria-hidden="true" /></Link>} />
     {catalog.error && <LoadError error={catalog.error} retry={catalog.refresh} />}
     {catalog.loading && !catalog.data && <Pending label="Loading the library…" />}
     {catalog.data && [true, false].map((builtIn) => {

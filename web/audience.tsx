@@ -18,7 +18,7 @@ export function AudiencePage({ search }: { search: string }) {
   const requested = new URLSearchParams(search).get('list');
   const current = list.data?.find((item) => item.id === requested) ?? list.data?.find((item) => item.id === settings.data?.defaultAudienceId) ?? list.data?.[0];
   return <>
-    <PageHeading eyebrow="Readership" title="Audience" description="Manage lists, record consent, and give new readers a place to sign up." actions={<AddButton onClick={() => setShowNew(true)}>New audience</AddButton>} />
+    <PageHeading title="Audience" actions={<AddButton onClick={() => setShowNew(true)}>New audience</AddButton>} />
     {list.error && <LoadError error={list.error} retry={list.refresh} />}
     {list.loading && !list.data && <Pending label="Loading audiences…" />}
     {current && <div className="toolbar audience-picker"><Field label="Selected audience"><select value={current.id} onChange={(event) => navigate('/studio/audience?list=' + localPath(event.target.value))}>{list.data?.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></Field></div>}

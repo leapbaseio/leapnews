@@ -33,7 +33,7 @@ export function SettingsPage({ onSaved, owner }: { onSaved: () => void; owner: b
     onSaved();
   }, 'Settings saved.');
   return <>
-    <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and integrations.' : 'Manage publication identity, senders, and local integrations.'} />
+    <PageHeading title="Settings" />
     <div className="toolbar"><nav aria-label="Settings sections" className="tabs">
       {(['publication', 'integrations', 'sources', 'team'] as const)
         .filter(item => (item !== 'sources' || showSources) && (item !== 'team' || owner))

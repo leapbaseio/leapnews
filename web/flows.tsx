@@ -15,7 +15,7 @@ export function Automations() {
   const audiences = useData(() => api<Audience[]>('/api/audiences'));
   const [starting, setStarting] = useState(false);
   return <>
-    <PageHeading eyebrow="Reader journeys" title="Automations" description="Welcome newly confirmed readers with a sequence tied to one audience." actions={<AddButton onClick={() => setStarting(true)}>New flow</AddButton>} />
+    <PageHeading title="Automations" actions={<AddButton onClick={() => setStarting(true)}>New flow</AddButton>} />
     {flows.error && <LoadError error={flows.error} retry={flows.refresh} />}
     {flows.loading && !flows.data && <Pending label="Loading automations…" />}
     {flows.data?.length ? <div className="table-wrap"><table>

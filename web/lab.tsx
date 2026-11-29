@@ -34,7 +34,7 @@ export function Lab({ search }: { search: string }) {
   }
   const mailbox = (lab.data?.mailbox ?? []).filter((mail) => (kind === 'all' || kind === mail.kind) && (mail.recipient + ' ' + mail.subject).toLowerCase().includes(query.toLowerCase()));
   return <>
-    <PageHeading eyebrow="Local simulation" title="Delivery lab" description="Run queued work, inspect captured emails, and reproduce provider outcomes with the pilot clock." actions={<Button onClick={lab.refresh} disabled={lab.loading}><RefreshCw size={16} aria-hidden="true" />Refresh lab</Button>} />
+    <PageHeading title="Delivery lab" actions={<Button onClick={lab.refresh} disabled={lab.loading}><RefreshCw size={16} aria-hidden="true" />Refresh lab</Button>} />
     {lab.error && <LoadError error={lab.error} retry={lab.refresh} />}
     {lab.loading && !lab.data && <Pending label="Loading the delivery lab…" />}
     {lab.data && <div className="lab-overview">
