@@ -15,14 +15,22 @@ The production Worker sends test mail, confirmation notices, campaigns and welco
 
 The **Retry eligible failures** action lets the operator apply a corrected sender to definitively rejected recipients. A retry uses the approved issue content and original recipient selection. Uncertain handoffs reuse the frozen payload and key within the provider’s deduplication window. Live handoff checks current consent and welcome-step readiness.
 
-## Capture mode and future connections
+## OpenAI editorial assistant
 
-Capture mode uses a local mailbox, a clock controlled by the Delivery lab, synthetic signed events, example.test sender checks and injectable failures. It also provides the following three simulations through `worker/core/integrations.ts`. Their studio controls and API routes are disabled in live mode until a real adapter is supplied.
+The live assistant calls the OpenAI Responses API directly. Apply the D1 migrations, including `0011_assistant_provider.sql`, before deploying the assistant. Use `npx wrangler secret put OPENAI_API_KEY --env production` to set the OpenAI project key as a Worker secret. The default model is `gpt-6.1-terra`. To use a different Responses API model that supports Structured Outputs, set the optional `OPENAI_MODEL` Worker variable. In the studio, **Settings → Integrations → OpenAI assistant** shows the model and lets the operator enable or disable the assistant. The editor offers the assistant when the key is configured and the setting is enabled.
 
-| Simulation | Live replacement |
+Each request sends the prompt, the issue’s subject, preview text and design, its full content or selected blocks, and up to six recent live exchanges for that issue. Audience records and image files stay in LeapNewsletter. Image attachments use local placement and the alternative text supplied by the operator. Requests use `store: false`. The Worker saves conversation history in D1 and keeps live conversations separate from capture mode. OpenAI returns a proposal for the operator to review, apply and undo in the editor.
+
+[OpenAI model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+## Capture simulations and live connections
+
+Capture mode uses a local mailbox, a clock controlled by the Delivery lab, synthetic signed events, example.test sender checks and injectable failures.
+
+| Capture feature | Live connection |
 | --- | --- |
-| Assistant generates deterministic edit proposals from prompt, current issue and fixture source context. It persists proposal history and the editor applies accepted edits. | Add a model adapter such as OpenRouter. Keep the API key on the Worker, send the issue context and relevant prior turns, validate structured edits, and retain explicit apply and undo in the editor. Connect source retrieval separately when drafts need factual grounding. |
-| GitHub generates sample commits for configured repository names and branches. | Add a read-only GitHub App or token. Exchange the configured owner, repository and branch for actual commit history, honor private-repository permissions, and return provider errors in the existing source list and search. Keep credentials on the Worker. |
+| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured. For now, paste factual release notes into the prompt. |
+| GitHub Sources generates sample commits for configured repository names and branches. The application's own repository is hosted on GitHub separately. | Sources is unavailable in live mode. A future read-only adapter can fetch actual commits for selected repositories and branches through the GitHub API. Use a GitHub App installation or a fine-grained token with repository **Contents: read** for private repositories. Keep credentials on the Worker. |
 | CRM exposes a fixed synthetic directory, with local import associations and activity rows. | Add an authenticated CRM directory and activity adapter. Preserve external contact IDs, check selected records again at import, and store consent in LeapNewsletter. Write activity to the real CRM through the adapter after an import or unsubscribe. |
 
 The studio runs standalone. An embedded Clawnify workspace would need its own authenticated navigation and issue-edit bridge. Campaign and welcome scheduling already run through Cloudflare in live mode.

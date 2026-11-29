@@ -34,7 +34,8 @@ function IssueEditor({ seed }: { seed: Issue }) {
   const canOpenDelivery = !readOnly;
   const audiences = useData(() => api<Audience[]>('/api/audiences'));
   const settings = useData(getSettings);
-  const showAssistant = !!settings.data && settings.data.mailMode !== 'resend';
+  const showAssistant = !!settings.data && (settings.data.mailMode !== 'resend' ||
+    (settings.data.assistantProvider === 'openai' && settings.data.assistantEnabled !== false));
   const activeScreen = screen === 'assistant' && !showAssistant ? 'edit' : screen;
   const audienceId = issue.audienceId || settings.data?.defaultAudienceId || '';
   const audience = audiences.data?.find(list => list.id === audienceId);
@@ -114,7 +115,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
         <details className="panel tokens"><summary>Personalization fields</summary><p>Use a reader’s name with a fallback, for example <code>{'{{ first_name | friend }}'}</code>.</p><ul>{['first_name', 'last_name', 'email'].map((key) => <li key={key}><code>{'{{ ' + key + ' }}'}</code></li>)}</ul></details>
       </aside>} />}
 
-    {activeScreen === 'assistant' && <Assistant issue={issue} blockId={blockId} readOnly={readOnly} onClearTarget={() => setBlockId(undefined)} onApply={(starting, proposal) => {
+    {activeScreen === 'assistant' && settings.data && <Assistant issue={issue} settings={settings.data} prepareIssue={draft.flush} blockId={blockId} readOnly={readOnly} onClearTarget={() => setBlockId(undefined)} onApply={(starting, proposal) => {
       draft.change((current) => ({ ...current, ...authored(reconcile(starting, proposal, current)) }));
       setNote('Assistant changes applied.');
     }} onUndo={() => draft.restore('undo')} undoable={draft.historyCount.undo > 0} />}

@@ -6,8 +6,6 @@ import { Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadEr
 
 interface PilotSettings extends Settings {
   transport?: 'connected' | 'disconnected' | 'unavailable';
-  assistantEnabled?: boolean;
-  assistantAvailable?: boolean;
   githubEnabled?: boolean;
   crmAvailable?: boolean;
   trackingStartedAt?: string;
@@ -27,6 +25,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   if (data.error && !settings) return <LoadError error={data.error} retry={data.refresh} />;
   if (!settings) return <Pending label="Loading publication settings…" />;
   const live = settings.mailMode === 'resend';
+  const openAI = settings.assistantProvider === 'openai';
   const update = (patch: Partial<PilotSettings>) => setSettings((latest) => latest ? { ...latest, ...patch } : latest);
   const updateSender = (index: number, patch: Partial<{ name: string; email: string }>) => update({ senders: settings.senders?.map((entry, position) => position === index ? { ...entry, ...patch } : entry) });
   const save = (values: Partial<PilotSettings>) => void action.run(async () => {
@@ -35,7 +34,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     onSaved();
   }, 'Settings saved.');
   return <>
-    <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and Resend.' : 'Manage publication identity, senders, and local integrations.'} />
+    <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and integrations.' : 'Manage publication identity, senders, and local integrations.'} />
     <div className="toolbar"><nav aria-label="Settings sections" className="tabs">
       {(['publication', 'integrations', 'sources'] as const).filter(item => !live || item !== 'sources').map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
     </nav></div>
@@ -79,7 +78,8 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     </form>}
     {section === 'integrations' && <form className="stack" onSubmit={(event) => {
       event.preventDefault();
-      save(live ? { tracking: settings.tracking } : { transport: settings.transport, tracking: settings.tracking, assistantEnabled: settings.assistantEnabled, assistantAvailable: settings.assistantAvailable, githubEnabled: settings.githubEnabled, crmEnabled: settings.crmEnabled, crmAvailable: settings.crmAvailable });
+      save(live ? { tracking: settings.tracking, ...(openAI ? { assistantEnabled: settings.assistantEnabled } : {}) }
+        : { transport: settings.transport, tracking: settings.tracking, assistantEnabled: settings.assistantEnabled, assistantAvailable: settings.assistantAvailable, githubEnabled: settings.githubEnabled, crmEnabled: settings.crmEnabled, crmAvailable: settings.crmAvailable });
     }}>
       <div className="two-up">
         <section className="panel stack"><div className="section-heading"><h2><Mail size={18} aria-hidden="true" /> Email transport</h2><Chip state={settings.transport ?? 'connected'} /></div>
@@ -92,6 +92,14 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
             <Link href="/studio/lab?tab=events" className="text-link">Tracking events <ArrowUpRight size={15} aria-hidden="true" /></Link></>}
           {live && <LiveTracking />}
         </section>
+        {live && <section className="panel stack">
+          <div className="section-heading"><h2><Sparkles size={18} aria-hidden="true" /> OpenAI assistant</h2>
+            <Chip state={openAI && settings.assistantEnabled ? 'ready' : 'off'}>{!openAI ? 'Setup required' : settings.assistantEnabled ? 'Configured' : 'Off'}</Chip></div>
+          {openAI ? <>
+            <label className="check"><input type="checkbox" checked={settings.assistantEnabled === true} onChange={event => update({ assistantEnabled: event.target.checked })} />Enable the editorial assistant</label>
+            <p>Model <code>{settings.assistantModel}</code></p>
+          </> : <p>Set <code>OPENAI_API_KEY</code> on the Worker to enable the assistant.</p>}
+        </section>}
         {!live && <><section className="panel stack"><div className="section-heading"><h2><Sparkles size={18} aria-hidden="true" /> Assistant</h2><Chip state={settings.assistantEnabled === false ? 'off' : settings.assistantAvailable === false ? 'unavailable' : 'connected'} /></div>
           <label className="check"><input type="checkbox" checked={settings.assistantEnabled !== false} onChange={(event) => update({ assistantEnabled: event.target.checked })} />Enable the simulated assistant</label>
           <label className="check"><input type="checkbox" checked={settings.assistantAvailable !== false} onChange={(event) => update({ assistantAvailable: event.target.checked })} />Simulate an available assistant</label>

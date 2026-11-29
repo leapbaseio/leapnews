@@ -59,6 +59,8 @@ export interface Member {
 }
 export interface Settings { mailMode?: 'capture' | 'resend'; publication: string; senderName: string; senderEmail: string; footer: string; tracking: boolean; crmEnabled: boolean;
   logo?: string; defaultAudienceId?: string | null; senders?: {name: string; email: string}[];
+  assistantProvider?: 'capture' | 'openai' | null; assistantModel?: string | null;
+  assistantEnabled?: boolean; assistantAvailable?: boolean;
 }
 export interface FlowStep { id: string; kind: 'email' | 'delay' | 'end'; issueId?: string; minutes?: number; ready?: boolean }
 export interface Flow {

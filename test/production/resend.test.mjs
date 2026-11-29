@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { unstable_splitSqlQuery } = require('wrangler');
 const { Miniflare, convertV4MiniflareOptions, Response: WorkerResponse } = createRequire(require.resolve('wrangler'))('miniflare');
 
-async function fixture(t, { workerSecret = true } = {}) {
+async function fixture(t, { workerSecret = true, openAI = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'opennewsletter-resend-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   execFileSync(process.execPath, [resolve('node_modules/wrangler/bin/wrangler.js'),'deploy','--env','production','--dry-run','--outdir',dir],{
@@ -26,7 +26,8 @@ async function fixture(t, { workerSecret = true } = {}) {
   }}`);
   const captured = new Map();
   const attempts = [];
-  const controls = { domainStatus: 200, webhookStatus: 200, webhook: null, registrations: 0, recent: [], emailFailure: () => null };
+  const controls = { domainStatus: 200, webhookStatus: 200, webhook: null, registrations: 0, recent: [],
+    emailFailure: () => null, openAIRequests: [], openAIResponse: null };
   const secret = 'whsec_'+randomBytes(32).toString('base64');
   const origin = 'https://newsletter.example.org';
   const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,cf:false,workers:[{name:'app',modules:[
@@ -35,10 +36,19 @@ async function fixture(t, { workerSecret = true } = {}) {
     ],modulesRoot:dir,
     compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['IMAGES'],
     bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,OPERATOR_PASSWORD:'fixture-password',RESEND_API_KEY:'fixture-only',
-      ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {})},
+      ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
+      ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {})},
     outboundService:async req => {
       const url = new URL(req.url);
       if(url.hostname === 'cloudflare-dns.com') return WorkerResponse.json({Status:0,Answer:[{type:16,data:'"v=DMARC1; p=reject"'}]});
+      if (url.origin === 'https://api.openai.com') {
+        assert.equal(openAI, true);
+        assert.equal(url.pathname, '/v1/responses');
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers.get('Authorization'), 'Bearer openai-fixture-only');
+        controls.openAIRequests.push(await req.json());
+        return controls.openAIResponse();
+      }
       assert.equal(url.origin,'https://api.resend.com');
       assert.equal(req.headers.get('Authorization'),'Bearer fixture-only');
       assert.match(req.headers.get('User-Agent'),/^OpenNewsletter\//);
@@ -207,6 +217,75 @@ async function campaign(fixture, name, emails, title = name) {
   return { issue, path, route };
 }
 
+test('the live editorial assistant scopes OpenAI requests and stages changes for review', async t => {
+  const f = await fixture(t, { openAI: true });
+  const { controls, db, mf, origin, read, post } = f;
+  const settings = await read('/api/settings');
+  assert.equal(settings.assistantEnabled, true);
+  assert.equal(settings.assistantProvider, 'openai');
+  assert.equal(settings.assistantModel, 'gpt-6.1-terra');
+  assert.doesNotMatch(JSON.stringify(settings), /openai-fixture-only/);
+  const reader = 'private-reader@example.net';
+  const { path } = await campaign(f, 'OpenAI editorial review', [reader]);
+  const before = await read(path);
+  const issue = await read(path, { revision: before.revision, content: { ...before.content,
+    blocks: [...before.content.blocks, { id: 'other', kind: 'text', text: 'Separate unselected paragraph.' }],
+  } }, 'PATCH');
+  await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at)
+    VALUES(?,?,'Old simulated instruction','Old simulated reply','["Fixture commit"]','draft','2030-01-02')`)
+    .bind(randomUUID(), issue.id).run();
+  assert.deepEqual(await read(path + '/assistant'), []);
+  assert.equal((await mf.dispatchFetch(origin + '/api/assistant', { method: 'POST' })).status, 401);
+  assert.equal((await post('/api/sources', undefined, 'GET')).status, 404);
+  assert.equal((await post('/api/assistant', { issue, prompt: 'Draft from repo activity', sourceIds: ['fixture'] })).status, 400);
+  assert.equal(controls.openAIRequests.length, 0);
+
+  const complete = (reply, edit) => WorkerResponse.json({ status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ reply, edit }) }] }],
+  });
+  const rewrite = id => ({ operation: 'rewrite', eyebrow: null, title: null, deck: null,
+    blocks: [{ id, text: 'A clearer opening.' }],
+  });
+  controls.openAIResponse = () => complete('Tightened the opening.', rewrite('body'));
+  const prompt = 'Tighten the selected paragraph.';
+  const draft = await read('/api/assistant', { issue, prompt, mode: 'rewrite', blockIds: ['body'] });
+  assert.equal(draft.operation, 'rewrite');
+  assert.deepEqual(draft.issue.content.blocks, [{ ...issue.content.blocks[0], text: 'A clearer opening.' }, issue.content.blocks[1]]);
+  assert.deepEqual(draft.sources, []);
+  assert.deepEqual(await read(path), issue);
+  const [apiRequest] = controls.openAIRequests;
+  assert.equal(apiRequest.model, 'gpt-6.1-terra');
+  assert.equal(apiRequest.store, false);
+  assert.equal(apiRequest.text.format.type, 'json_schema');
+  assert.equal(apiRequest.text.format.strict, true);
+  const context = JSON.parse(apiRequest.input);
+  assert.deepEqual(context.selectedBlockIds, ['body']);
+  assert.deepEqual(context.issue.content.blocks, [issue.content.blocks[0]]);
+  assert.deepEqual(context.previousExchanges, []);
+  assert.equal(context.issue.audienceId, undefined);
+  assert.ok(!apiRequest.input.includes(reader));
+
+  controls.openAIResponse = () => complete('Please provide the release date.', { operation: 'answer' });
+  const answer = await read('/api/assistant', { issue, prompt: 'Do we know the release date?' });
+  assert.equal(answer.operation, 'answer');
+  assert.deepEqual(answer.issue, issue);
+  assert.deepEqual(JSON.parse(controls.openAIRequests[1].input).previousExchanges,
+    [{ prompt, reply: draft.reply }]);
+
+  controls.openAIResponse = () => complete('Tightened another block.', rewrite('other'));
+  const unsafe = await post('/api/assistant', { issue, prompt, mode: 'rewrite', blockIds: ['body'] });
+  assert.equal(unsafe.status, 503);
+  assert.match((await unsafe.json()).error, /unusable proposal/);
+  controls.openAIResponse = () => WorkerResponse.json({ error: { message: 'Fixture rate limit' } }, { status: 429 });
+  const throttled = await post('/api/assistant', { issue, prompt });
+  assert.equal(throttled.status, 503);
+  assert.match((await throttled.json()).error, /usage limit/);
+  assert.deepEqual((await read(path + '/assistant')).map(turn => turn.id), [draft.id, answer.id]);
+  assert.equal((await read('/api/settings', { assistantEnabled: false }, 'PATCH')).assistantEnabled, false);
+  assert.equal((await post('/api/assistant', { issue, prompt })).status, 503);
+  assert.equal(controls.openAIRequests.length, 4);
+});
+
 test('live setup provisions signed events, installs layouts, and excludes simulations', async t => {
   const f = await fixture(t, { workerSecret: false });
   const { controls, origin, read, post, secret } = f;
@@ -214,6 +293,7 @@ test('live setup provisions signed events, installs layouts, and excludes simula
   assert.equal((await read('/api/issues')).length, 0, 'the built-ins migration added no demo issues');
   const settings = await read('/api/settings', { senderName: 'Journal', senderEmail: addr }, 'PATCH');
   assert.equal(settings.assistantEnabled, false);
+  assert.equal(settings.assistantProvider, null);
   assert.equal(settings.githubEnabled, false);
   assert.equal(settings.crmEnabled, false);
   const issue = await read('/api/issues', {});

@@ -1,3 +1,4 @@
+import { openAIConfig } from '../provider/openai';
 import { liveMail, publicationOrigin, verifiedSenderDomains } from '../provider/resend';
 import { configureTracking, trackingSetup } from '../provider/tracking';
 import { Hono } from 'hono';
@@ -99,9 +100,12 @@ core.delete('/api/templates/:id', async c => {
 
 function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
   const senders = [senderReadiness(settings), ...(settings.senders ?? []).map(sender => senderReadiness(settings, sender.email))];
-  const live = Boolean(liveMail());
+  const live = liveMail();
+  const assistant = openAIConfig(live);
   return { ...settings, mailMode: live ? 'resend' : 'capture', senderReadiness: senders,
-    ...(live ? { assistantEnabled: false, assistantAvailable: false, githubEnabled: false, crmEnabled: false, crmAvailable: false } : {}) };
+    assistantProvider: live ? (assistant ? 'openai' : null) : 'capture', assistantModel: assistant?.model ?? null,
+    ...(live ? { assistantEnabled: !!assistant && settings.assistantEnabled, assistantAvailable: !!assistant,
+      githubEnabled: false, crmEnabled: false, crmAvailable: false } : {}) };
 }
 core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
 core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
