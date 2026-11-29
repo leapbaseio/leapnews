@@ -2,46 +2,85 @@ import { expect, test } from '@playwright/test';
 import type { Audience, Issue } from '../../shared/model';
 import { modal, openSection, readApi, runId } from './support';
 
-test('reuses publication data during navigation and refreshes summaries after deleting a campaign', async ({ page, request }) => {
+test('reuses publication data during navigation and refreshes summaries after deleting a campaign', async ({
+  page,
+  request,
+}) => {
   const title = 'Cache review ' + runId;
-  expect((await request.post('/api/issues', { data: { subject: title } })).ok()).toBeTruthy();
-  const reads = new Map([['/api/settings', 0], ['/api/audiences', 0], ['/api/issues?view=summary', 0]]);
-  page.on('request', request => {
+  expect(
+    (await request.post('/api/issues', { data: { subject: title } })).ok(),
+  ).toBeTruthy();
+  const reads = new Map([
+    ['/api/settings', 0],
+    ['/api/audiences', 0],
+    ['/api/issues?view=summary', 0],
+  ]);
+  page.on('request', (request) => {
     const url = new URL(request.url());
     const path = url.pathname + url.search;
-    if (request.method() === 'GET' && reads.has(path)) reads.set(path, reads.get(path)! + 1);
+    if (request.method() === 'GET' && reads.has(path))
+      reads.set(path, reads.get(path)! + 1);
   });
   await page.goto('/studio/overview');
-  await expect(page.getByRole('link', { name: title, exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Confirmed memberships \d+/ })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: title, exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: /Confirmed memberships \d+/ }),
+  ).toBeVisible();
   await openSection(page, 'Campaigns');
   const row = page.getByRole('row').filter({ hasText: title });
   await expect(row).toBeVisible();
   await openSection(page, 'Settings');
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Settings', exact: true }),
+  ).toBeVisible();
   await openSection(page, 'Campaigns');
   await expect(row).toBeVisible();
   expect([...reads.values()]).toEqual([1, 1, 1]);
   await row.getByRole('button', { name: 'Delete ' + title }).click();
-  await modal(page, 'Delete this draft?').getByRole('button', { name: 'Delete draft', exact: true }).click();
+  await modal(page, 'Delete this draft?')
+    .getByRole('button', { name: 'Delete draft', exact: true })
+    .click();
   await expect(row).toHaveCount(0);
   expect(reads.get('/api/issues?view=summary')).toBe(2);
   await openSection(page, 'Overview');
-  await expect(page.getByRole('link', { name: title, exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: title, exact: true }),
+  ).toHaveCount(0);
 });
 
-test('explains a missed send, shows bounce details and cancels a removed schedule', async ({ page, request }) => {
+test('explains a missed send, shows bounce details and cancels a removed schedule', async ({
+  page,
+  request,
+}) => {
   const accepted = async (path: string, data: object) => {
     const response = await request.post(path, { data });
     expect(response.ok(), await response.text()).toBeTruthy();
     return response;
   };
-  const list: Audience = await (await accepted('/api/audiences', { name: 'Readers for delivery review ' + runId })).json();
+  const list: Audience = await (
+    await accepted('/api/audiences', {
+      name: 'Readers for delivery review ' + runId,
+    })
+  ).json();
   const title = 'Delivery review ' + runId;
-  const issue: Issue = await (await accepted('/api/issues', { subject: title, audienceId: list.id })).json();
+  const issue: Issue = await (
+    await accepted('/api/issues', { subject: title, audienceId: list.id })
+  ).json();
   const route = '/api/issues/' + issue.id;
-  const edited = await request.patch(route, { data: { revision: issue.revision, subject: title,
-    content: { title, eyebrow: '', deck: '', blocks: [{ id: 'review', kind: 'text', text: 'A synthetic edition.' }] } } });
+  const edited = await request.patch(route, {
+    data: {
+      revision: issue.revision,
+      subject: title,
+      content: {
+        title,
+        eyebrow: '',
+        deck: '',
+        blocks: [{ id: 'review', kind: 'text', text: 'A synthetic edition.' }],
+      },
+    },
+  });
   expect(edited.ok()).toBeTruthy();
   const future = async () => {
     const { now } = await readApi<{ now: string }>(request, '/api/clock');
@@ -51,42 +90,83 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await accepted('/api/lab/tick', { minutes: 2 });
   await page.goto('/studio/overview');
   await page.getByRole('link', { name: title, exact: true }).click();
-  await expect(page.getByText('This audience has no eligible readers.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('This audience has no eligible readers.', { exact: true }),
+  ).toBeVisible();
   await page.getByRole('link', { name: 'All campaigns', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: title })).toContainText('This audience has no eligible readers.');
+  await expect(page.getByRole('row').filter({ hasText: title })).toContainText(
+    'This audience has no eligible readers.',
+  );
 
   const reader = 'report-' + runId + '@example.test';
-  await accepted('/api/audiences/' + list.id + '/import', { csv: 'email\n' + reader,
-    mapping: { email: 'email' }, status: 'subscribed', evidence: 'Requested the synthetic reporting fixture.' });
+  await accepted('/api/audiences/' + list.id + '/import', {
+    csv: 'email\n' + reader,
+    mapping: { email: 'email' },
+    status: 'subscribed',
+    evidence: 'Requested the synthetic reporting fixture.',
+  });
   await accepted(route + '/send', {});
   await accepted('/api/lab/tick', {});
-  const report = await readApi<{recipients: {id:string}[]}>(request, route + '/report');
-  await accepted('/api/lab/event', { eventId: 'soft-' + runId, deliveryId: report.recipients[0].id, type: 'soft-bounce' });
+  const report = await readApi<{ recipients: { id: string }[] }>(
+    request,
+    route + '/report',
+  );
+  await accepted('/api/lab/event', {
+    eventId: 'soft-' + runId,
+    deliveryId: report.recipients[0].id,
+    type: 'soft-bounce',
+  });
   await page.goto('/studio/mail/' + issue.id + '/report');
-  await expect(page.getByRole('row').filter({ hasText: reader })).toContainText('Soft bounce');
+  await expect(page.getByRole('row').filter({ hasText: reader })).toContainText(
+    'Soft bounce',
+  );
   await page.getByRole('link', { name: 'Back to issue' }).click();
-  await expect(page.getByRole('button', { name: 'Save as template' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(0);
-  await page.getByLabel('Preview text').fill('Updated for a test after the campaign');
+  await expect(
+    page.getByRole('button', { name: 'Save as template' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(
+    0,
+  );
+  await page
+    .getByLabel('Preview text')
+    .fill('Updated for a test after the campaign');
   await page.getByRole('button', { name: 'Send test', exact: true }).click();
   const retest = modal(page, 'Send a test email');
   await expect(retest.getByRole('button', { name: 'Send now' })).toHaveCount(0);
   await retest.getByLabel('Send test to').fill('after-send@example.test');
   await retest.getByRole('button', { name: 'Send test email' }).click();
-  await expect(retest.getByText('Test sent to after-send@example.test.')).toBeVisible();
-  const inbox = await readApi<{ mailbox: {recipient: string; kind: string; html: string}[] }>(request, '/api/lab');
-  expect(inbox.mailbox.find(mail => mail.recipient === 'after-send@example.test' && mail.kind === 'test')?.html).toContain('Updated for a test after the campaign');
+  await expect(
+    retest.getByText('Test sent to after-send@example.test.'),
+  ).toBeVisible();
+  const inbox = await readApi<{
+    mailbox: { recipient: string; kind: string; html: string }[];
+  }>(request, '/api/lab');
+  expect(
+    inbox.mailbox.find(
+      (mail) =>
+        mail.recipient === 'after-send@example.test' && mail.kind === 'test',
+    )?.html,
+  ).toContain('Updated for a test after the campaign');
   await retest.getByRole('button', { name: 'Done' }).click();
 
-  const duplicate: Issue = await (await accepted(route + '/duplicate', {})).json();
+  const duplicate: Issue = await (
+    await accepted(route + '/duplicate', {})
+  ).json();
   const copyRoute = '/api/issues/' + duplicate.id;
   await accepted(copyRoute + '/schedule', { at: await future() });
   await page.goto('/studio/mail?status=scheduled');
   await page.getByRole('button', { name: 'Delete ' + title }).click();
-  await modal(page,'Delete this campaign?').getByRole('button', { name: 'Delete campaign', exact: true }).click();
+  await modal(page, 'Delete this campaign?')
+    .getByRole('button', { name: 'Delete campaign', exact: true })
+    .click();
   await expect(page.getByRole('row').filter({ hasText: title })).toHaveCount(0);
   await accepted('/api/lab/tick', { minutes: 2 });
   expect((await request.get(copyRoute)).status()).toBe(404);
-  const lab = await readApi<{jobs: {ref:string;kind:string;status:string}[]}>(request,'/api/lab');
-  expect(lab.jobs.find(j => j.ref === duplicate.id && j.kind === 'schedule')?.status).toBe('cancelled');
+  const lab = await readApi<{
+    jobs: { ref: string; kind: string; status: string }[];
+  }>(request, '/api/lab');
+  expect(
+    lab.jobs.find((j) => j.ref === duplicate.id && j.kind === 'schedule')
+      ?.status,
+  ).toBe('cancelled');
 });

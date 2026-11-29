@@ -1,21 +1,92 @@
 import type { MemberState } from './model';
 
-export type MappingField = 'email' | 'firstName' | 'lastName' | 'fullName' | 'status' | 'consentAt' | 'evidence' | 'source' | 'withdrawnAt';
+export type MappingField =
+  | 'email'
+  | 'firstName'
+  | 'lastName'
+  | 'fullName'
+  | 'status'
+  | 'consentAt'
+  | 'evidence'
+  | 'source'
+  | 'withdrawnAt';
 export type ContactMapping = Partial<Record<MappingField, string>>;
 export type CsvStatus = MemberState | 'skip';
 
 const aliases: Record<MappingField, string[]> = {
-  email: ['email', 'emailaddress', 'subscriberemail', 'email1', 'mail', 'emailadres', 'eposta'],
+  email: [
+    'email',
+    'emailaddress',
+    'subscriberemail',
+    'email1',
+    'mail',
+    'emailadres',
+    'eposta',
+  ],
   firstName: ['firstname', 'fname', 'givenname', 'first', 'voornaam', 'nome'],
-  lastName: ['lastname', 'lname', 'surname', 'familyname', 'last', 'achternaam', 'cognome'],
-  fullName: ['name', 'fullname', 'displayname', 'subscribername', 'contactname'],
-  status: ['status', 'subscribertype', 'subscriptionstatus', 'subscribedtoemails', 'state', 'emailstatus', 'subscribed',
-    'subscriberstatus', 'consentstatus', 'membershipstatus'],
-  consentAt: ['consentat', 'confirmtime', 'optintime', 'subscriptiondate', 'subscribedat', 'subscribeddate', 'optedinat',
-    'optindate', 'optinat', 'consenttime', 'createdat', 'createddate', 'createddateandtime', 'creationdate', 'dateadded', 'created', 'signupdate'],
-  evidence: ['consentevidence', 'evidence', 'proof', 'consentproof', 'optinevidence'],
+  lastName: [
+    'lastname',
+    'lname',
+    'surname',
+    'familyname',
+    'last',
+    'achternaam',
+    'cognome',
+  ],
+  fullName: [
+    'name',
+    'fullname',
+    'displayname',
+    'subscribername',
+    'contactname',
+  ],
+  status: [
+    'status',
+    'subscribertype',
+    'subscriptionstatus',
+    'subscribedtoemails',
+    'state',
+    'emailstatus',
+    'subscribed',
+    'subscriberstatus',
+    'consentstatus',
+    'membershipstatus',
+  ],
+  consentAt: [
+    'consentat',
+    'confirmtime',
+    'optintime',
+    'subscriptiondate',
+    'subscribedat',
+    'subscribeddate',
+    'optedinat',
+    'optindate',
+    'optinat',
+    'consenttime',
+    'createdat',
+    'createddate',
+    'createddateandtime',
+    'creationdate',
+    'dateadded',
+    'created',
+    'signupdate',
+  ],
+  evidence: [
+    'consentevidence',
+    'evidence',
+    'proof',
+    'consentproof',
+    'optinevidence',
+  ],
   source: ['source', 'consentsource', 'signupsource'],
-  withdrawnAt: ['withdrawnat', 'withdrawaltime', 'unsubscribedate', 'unsubscribedat', 'bouncedat', 'optoutdate'],
+  withdrawnAt: [
+    'withdrawnat',
+    'withdrawaltime',
+    'unsubscribedate',
+    'unsubscribedat',
+    'bouncedat',
+    'optoutdate',
+  ],
 };
 export const mappingFields = Object.keys(aliases) as MappingField[];
 const key = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -26,7 +97,9 @@ export function guessMapping(headers: string[]): ContactMapping {
   const keys = headers.map(key);
   for (const name of mappingFields) {
     for (const alias of aliases[name]) {
-      const index = keys.findIndex((value, index) => value === alias && !used.has(headers[index]));
+      const index = keys.findIndex(
+        (value, index) => value === alias && !used.has(headers[index]),
+      );
       if (index === -1) continue;
       result[name] = headers[index];
       used.add(headers[index]);
@@ -34,20 +107,86 @@ export function guessMapping(headers: string[]): ContactMapping {
     }
   }
   if (!result.email) {
-    const index = keys.findIndex((value, index) => value.includes('email') && !used.has(headers[index]));
+    const index = keys.findIndex(
+      (value, index) => value.includes('email') && !used.has(headers[index]),
+    );
     if (index !== -1) result.email = headers[index];
   }
   return result;
 }
 
 const statusAliases: [CsvStatus, string[]][] = [
-  ['bounced', ['bounced', 'cleaned', 'undeliverable', 'complained', 'complaint', 'blocked', 'spam', 'hardbounce', 'bounce', 'invalid']],
-  ['unsubscribed', ['unsubscribed', 'inactive', 'cancelled', 'canceled', 'churned', 'optedout', 'optout', 'removed',
-    'false', 'no', '0', 'withdrawn', 'unsubscribe']],
+  [
+    'bounced',
+    [
+      'bounced',
+      'cleaned',
+      'undeliverable',
+      'complained',
+      'complaint',
+      'blocked',
+      'spam',
+      'hardbounce',
+      'bounce',
+      'invalid',
+    ],
+  ],
+  [
+    'unsubscribed',
+    [
+      'unsubscribed',
+      'inactive',
+      'cancelled',
+      'canceled',
+      'churned',
+      'optedout',
+      'optout',
+      'removed',
+      'false',
+      'no',
+      '0',
+      'withdrawn',
+      'unsubscribe',
+    ],
+  ],
   ['skip', ['skip', 'nonsubscribed', 'transactional', 'archived', 'deleted']],
-  ['pending', ['pending', 'unconfirmed', 'unactivated', 'needsapproval', 'validating', 'paused', 'new']],
-  ['subscribed', ['subscribed', 'active', 'confirmed', 'regular', 'premium', 'paid', 'free', 'comp', 'gifted', 'gift', 'trialed',
-    'founding', 'cold', 'churning', 'pastdue', 'unpaid', 'true', 'yes', '1', 'optedin']],
+  [
+    'pending',
+    [
+      'pending',
+      'unconfirmed',
+      'unactivated',
+      'needsapproval',
+      'validating',
+      'paused',
+      'new',
+    ],
+  ],
+  [
+    'subscribed',
+    [
+      'subscribed',
+      'active',
+      'confirmed',
+      'regular',
+      'premium',
+      'paid',
+      'free',
+      'comp',
+      'gifted',
+      'gift',
+      'trialed',
+      'founding',
+      'cold',
+      'churning',
+      'pastdue',
+      'unpaid',
+      'true',
+      'yes',
+      '1',
+      'optedin',
+    ],
+  ],
 ];
 
 export function mappedStatus(value: string): CsvStatus | undefined {
@@ -64,7 +203,9 @@ export function statusFromFileName(value: string): CsvStatus | undefined {
 }
 
 export function decodeCell(value: string) {
-  return value.startsWith("'") && safeSpreadsheet.test(value.slice(1)) ? value.slice(1) : value;
+  return value.startsWith("'") && safeSpreadsheet.test(value.slice(1))
+    ? value.slice(1)
+    : value;
 }
 
 export const safeSpreadsheet = /^(?:'+)?(?:[\t\r\n]|\s*[=+\-@])/;
@@ -87,7 +228,7 @@ function parseRows(raw: string, separator: string): string[][] {
   };
   const pushRow = () => {
     pushCell();
-    if (values.some(entry => entry.trim())) rows.push(values);
+    if (values.some((entry) => entry.trim())) rows.push(values);
     values = [];
   };
   for (let index = 0; index < raw.length; index += 1) {
@@ -113,7 +254,10 @@ function parseRows(raw: string, separator: string): string[][] {
       quoted = true;
       started = true;
     } else if (closed) {
-      if (char !== ' ' && char !== '\t') throw new CsvParseError('A CSV quote must end at a separator or line ending.');
+      if (char !== ' ' && char !== '\t')
+        throw new CsvParseError(
+          'A CSV quote must end at a separator or line ending.',
+        );
     } else {
       started = true;
       value += char;
@@ -124,10 +268,17 @@ function parseRows(raw: string, separator: string): string[][] {
   return rows;
 }
 
-export function parseCsv(input: string): { headers: string[]; records: string[][] } {
+export function parseCsv(input: string): {
+  headers: string[];
+  records: string[][];
+} {
   const raw = input.replace(/^\uFEFF/, '');
   let separator = ',';
-  const counts = new Map([ [',', 0], [';', 0], ['\t', 0] ]);
+  const counts = new Map([
+    [',', 0],
+    [';', 0],
+    ['\t', 0],
+  ]);
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const c = raw[index];
@@ -146,7 +297,7 @@ export function parseCsv(input: string): { headers: string[]; records: string[][
     if (count > (counts.get(separator) ?? 0)) separator = item;
   }
   const [head = [], ...records] = parseRows(raw, separator);
-  const headers = head.map(item => item.trim());
+  const headers = head.map((item) => item.trim());
   if (!headers.length) throw new CsvParseError('The CSV has no header row.');
   if (headers.some((item, index) => !item || headers.indexOf(item) !== index)) {
     throw new CsvParseError('Every CSV column needs its own header.');

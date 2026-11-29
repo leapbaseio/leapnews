@@ -5,13 +5,17 @@ import { client, plusMinutes } from '../api/client.mjs';
 
 const api = client(process.env.PILOT_URL);
 const day = 1440;
-const event = (deliveryId, type, at) => api.post('/api/lab/event', { deliveryId, type, at, eventId: randomUUID() });
+const event = (deliveryId, type, at) =>
+  api.post('/api/lab/event', { deliveryId, type, at, eventId: randomUUID() });
 
 test('inactivity uses the chosen tracking window and awaits only confirmed deliveries', async () => {
   const list = await api.audience('Inactivity delivery evidence');
-  const address = label => label + '-inactivity-evidence@example.test';
+  const address = (label) => label + '-inactivity-evidence@example.test';
   const labels = ['opener', 'prompt', 'late', 'no-event', 'retried'];
-  await api.importReaders(list.id, labels.map(label => [address(label), label]));
+  await api.importReaders(
+    list.id,
+    labels.map((label) => [address(label), label]),
+  );
   let opener;
   for (let edition = 1; edition <= 5; edition++) {
     const issue = await api.issue(list.id, 'Evidence edition ' + edition);
@@ -38,11 +42,21 @@ test('inactivity uses the chosen tracking window and awaits only confirmed deliv
   await api.fault(address('retried'), 'reject-once');
   await api.post(issuePath + '/send');
 
-  assert.equal((await review()).waiting, 0, 'Queued attempts do not count as awaiting');
+  assert.equal(
+    (await review()).waiting,
+    0,
+    'Queued attempts do not count as awaiting',
+  );
   await api.tick({});
-  const recipients = Object.fromEntries((await api.report(ask.id)).recipients.map(row => [row.email, row]));
-  const receipt = label => recipients[address(label)].id;
-  assert.equal((await review()).waiting, 0, 'Provider acceptance alone does not count as confirmed delivery');
+  const recipients = Object.fromEntries(
+    (await api.report(ask.id)).recipients.map((row) => [row.email, row]),
+  );
+  const receipt = (label) => recipients[address(label)].id;
+  assert.equal(
+    (await review()).waiting,
+    0,
+    'Provider acceptance alone does not count as confirmed delivery',
+  );
   assert.equal((await review()).earliest, null);
 
   const sentAt = (await api.lab()).now;
@@ -56,20 +70,39 @@ test('inactivity uses the chosen tracking window and awaits only confirmed deliv
   assert.equal((await review()).waiting, 1);
   assert.equal((await review()).removed, 1);
   assert.equal((await review()).earliest, plusMinutes(sentAt, 19 * day));
-  assert.equal((await api.member(list.id, address('prompt'))).status, 'unsubscribed');
-  assert.equal((await api.member(list.id, address('late'))).status, 'subscribed');
-  assert.equal((await api.member(list.id, address('no-event'))).status, 'subscribed');
-  assert.equal((await review()).eligible, 2, 'The missing event no longer blocks a later ask');
+  assert.equal(
+    (await api.member(list.id, address('prompt'))).status,
+    'unsubscribed',
+  );
+  assert.equal(
+    (await api.member(list.id, address('late'))).status,
+    'subscribed',
+  );
+  assert.equal(
+    (await api.member(list.id, address('no-event'))).status,
+    'subscribed',
+  );
+  assert.equal(
+    (await review()).eligible,
+    2,
+    'The missing event no longer blocks a later ask',
+  );
 
   // A callback arriving after the ask closed cannot silently remove the reader.
   await event(receipt('no-event'), 'delivered', plusMinutes(sentAt, 1));
   await api.tick({});
   assert.equal((await review()).waiting, 1);
-  assert.equal((await api.member(list.id, address('no-event'))).status, 'subscribed');
+  assert.equal(
+    (await api.member(list.id, address('no-event'))).status,
+    'subscribed',
+  );
   await api.tick({ minutes: 9 * day });
   assert.equal((await review()).waiting, 0);
   assert.equal((await review()).removed, 2);
-  assert.equal((await api.member(list.id, address('late'))).status, 'unsubscribed');
+  assert.equal(
+    (await api.member(list.id, address('late'))).status,
+    'unsubscribed',
+  );
 
   // An explicit retry of a definite failure opens a new grace period after acceptance.
   assert.equal((await api.post(issuePath + '/retry')).queued, 1);
@@ -81,13 +114,23 @@ test('inactivity uses the chosen tracking window and awaits only confirmed deliv
   await api.tick({ minutes: 10 * day });
   assert.equal((await review()).waiting, 0);
   assert.equal((await review()).removed, 3);
-  assert.equal((await api.member(list.id, address('no-event'))).status, 'subscribed');
+  assert.equal(
+    (await api.member(list.id, address('no-event'))).status,
+    'subscribed',
+  );
 });
 
 test('delayed evidence protects readers active before the inactivity selection', async () => {
   const list = await api.audience('Delayed engagement before selection');
-  const readers = ['activity-signal', 'activity-before-send', 'activity-before-sweep'].map(label => label + '@example.test');
-  await api.importReaders(list.id, readers.map(email => [email, 'Reader']));
+  const readers = [
+    'activity-signal',
+    'activity-before-send',
+    'activity-before-sweep',
+  ].map((label) => label + '@example.test');
+  await api.importReaders(
+    list.id,
+    readers.map((email) => [email, 'Reader']),
+  );
   const earlier = new Map();
   for (let i = 0; i < 5; i++) {
     const issue = await api.issue(list.id, 'Earlier edition ' + i);
@@ -103,7 +146,11 @@ test('delayed evidence protects readers active before the inactivity selection',
   await api.tick({ minutes: 40 * day });
   await event(earlier.get(readers[0]), 'open');
   const occurrence = (await api.lab()).now;
-  const ask = await api.post('/api/audiences/' + list.id + '/inactivity', { days: 30 }, 201);
+  const ask = await api.post(
+    '/api/audiences/' + list.id + '/inactivity',
+    { days: 30 },
+    201,
+  );
   await api.tick({ minutes: 1, limit: 0 });
   assert.equal((await api.post('/api/issues/' + ask.id + '/send')).queued, 2);
   await event(earlier.get(readers[1]), 'click', occurrence);

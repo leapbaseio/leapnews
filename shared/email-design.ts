@@ -4,17 +4,34 @@ export const fonts: Record<ThemeFont, { label: string; stack: string }> = {
   serif: { label: 'Serif', stack: 'Georgia, Times New Roman, serif' },
   sans: { label: 'Sans serif', stack: 'Arial, Helvetica, sans-serif' },
   mono: { label: 'Monospace', stack: 'Courier New, monospace' },
-  georgia: { label: 'Georgia', stack: 'Georgia, "Times New Roman", Times, serif' },
-  newsreader: { label: 'Newsreader', stack: 'Newsreader, Georgia, "Times New Roman", serif' },
-  iowan: { label: 'Iowan Old Style', stack: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif' },
-  inter: { label: 'Inter', stack: 'Inter, system-ui, "Segoe UI", Arial, sans-serif' },
-  system: { label: 'System', stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif' },
+  georgia: {
+    label: 'Georgia',
+    stack: 'Georgia, "Times New Roman", Times, serif',
+  },
+  newsreader: {
+    label: 'Newsreader',
+    stack: 'Newsreader, Georgia, "Times New Roman", serif',
+  },
+  iowan: {
+    label: 'Iowan Old Style',
+    stack: '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+  },
+  inter: {
+    label: 'Inter',
+    stack: 'Inter, system-ui, "Segoe UI", Arial, sans-serif',
+  },
+  system: {
+    label: 'System',
+    stack:
+      'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif',
+  },
 };
 
 export const defaultPagePadding = { block: 18, inline: 10 };
 
 export function inheritedMobilePadding(key: string, value: number | undefined) {
-  return key === 'padding' ? Math.min(value ?? Number(defaultTheme.padding), 24)
+  return key === 'padding'
+    ? Math.min(value ?? Number(defaultTheme.padding), 24)
     : Math.min(value ?? defaultPagePadding.block, 12);
 }
 
@@ -50,24 +67,36 @@ export function line(value: string): string {
 }
 
 export function validColor(value: unknown): value is string {
-  return typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value);
+  return (
+    typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)
+  );
 }
 
-export const textPreset = (block: Block) => block.preset ?? (block.kind === 'heading' ? 'heading' : 'body');
+export const textPreset = (block: Block) =>
+  block.preset ?? (block.kind === 'heading' ? 'heading' : 'body');
 
 function textBlocks(content: Content) {
-  return content.blocks.filter(block => (block.kind === 'heading' || block.kind === 'text') && block.text.trim());
+  return content.blocks.filter(
+    (block) =>
+      (block.kind === 'heading' || block.kind === 'text') && block.text.trim(),
+  );
 }
 
 export function displayBlock(content: Content) {
-  return textBlocks(content).find(block => textPreset(block) === 'display');
+  return textBlocks(content).find((block) => textPreset(block) === 'display');
 }
 
 export function subjectFrom(content: Content): string {
   if (content.title.trim()) return line(content.title);
   const blocks = textBlocks(content);
-  const display = blocks.find(block => textPreset(block) === 'display');
+  const display = blocks.find((block) => textPreset(block) === 'display');
   if (display) return line(display.text);
-  const heading = blocks.find(block => ['heading', 'subheading'].includes(textPreset(block)));
-  return line(heading?.text ?? '') || line(blocks[0]?.text ?? '').slice(0, 80) || 'Untitled issue';
+  const heading = blocks.find((block) =>
+    ['heading', 'subheading'].includes(textPreset(block)),
+  );
+  return (
+    line(heading?.text ?? '') ||
+    line(blocks[0]?.text ?? '').slice(0, 80) ||
+    'Untitled issue'
+  );
 }

@@ -1,9 +1,18 @@
 import { subjectFrom } from '../shared/email-design';
 import type { Block, Issue, Member, Theme } from '../shared/model';
-import { closeStudioReads, invalidateStudioRead, setStudioRead, type StudioSettings } from './studio-cache';
+import {
+  closeStudioReads,
+  invalidateStudioRead,
+  setStudioRead,
+  type StudioSettings,
+} from './studio-cache';
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly data: Record<string, unknown>) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly data: Record<string, unknown>,
+  ) {
     super(message);
   }
 }
@@ -13,22 +22,43 @@ async function apiResponse(path: string, init?: RequestInit) {
   if (response.ok) return response;
   if (response.status === 401) {
     closeStudioReads();
-    if (location.pathname === '/' || location.pathname.startsWith('/studio')) location.replace('/sign-in');
+    if (location.pathname === '/' || location.pathname.startsWith('/studio'))
+      location.replace('/sign-in');
   }
-  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
-  throw new ApiError(typeof data.error === 'string' ? data.error : 'The studio could not complete that request.', response.status, data);
+  const data = (await response.json().catch(() => ({}))) as Record<
+    string,
+    unknown
+  >;
+  throw new ApiError(
+    typeof data.error === 'string'
+      ? data.error
+      : 'The studio could not complete that request.',
+    response.status,
+    data,
+  );
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await apiResponse(path, init);
-  const data = response.status === 204 ? undefined as T : await response.json() as T;
+  const data =
+    response.status === 204 ? (undefined as T) : ((await response.json()) as T);
   if (init?.method && init.method !== 'GET' && init.method !== 'HEAD') {
     if (path === '/api/studio/sign-out') closeStudioReads();
-    if (path === '/api/settings') setStudioRead('settings', data as StudioSettings);
-    if (path === '/api/issues' || path.startsWith('/api/issues/') || path.endsWith('/inactivity') || path === '/api/lab/tick') {
+    if (path === '/api/settings')
+      setStudioRead('settings', data as StudioSettings);
+    if (
+      path === '/api/issues' ||
+      path.startsWith('/api/issues/') ||
+      path.endsWith('/inactivity') ||
+      path === '/api/lab/tick'
+    ) {
       invalidateStudioRead('campaigns');
     }
-    if (path === '/api/audiences' || path.startsWith('/api/audiences/') || path === '/api/lab/tick') {
+    if (
+      path === '/api/audiences' ||
+      path.startsWith('/api/audiences/') ||
+      path === '/api/lab/tick'
+    ) {
       invalidateStudioRead('audiences');
     }
   }
@@ -37,37 +67,70 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function apiPage<T>(path: string) {
   const response = await apiResponse(path);
-  const items = await response.json() as T[];
-  return { items, total: Number(response.headers.get('X-Total-Count') ?? items.length) };
+  const items = (await response.json()) as T[];
+  return {
+    items,
+    total: Number(response.headers.get('X-Total-Count') ?? items.length),
+  };
 }
 
 export function request<T>(path: string, method: string, body?: unknown) {
-  return api<T>(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+  return api<T>(path, {
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+  });
 }
 
-export const getIssue = (id: string) => api<Issue>('/api/issues/' + encodeURIComponent(id));
+export const getIssue = (id: string) =>
+  api<Issue>('/api/issues/' + encodeURIComponent(id));
 export const localPath = (id: string) => encodeURIComponent(id);
-export const message = (error: unknown) => error instanceof Error ? error.message : 'The studio could not complete that request.';
-export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const message = (error: unknown) =>
+  error instanceof Error
+    ? error.message
+    : 'The studio could not complete that request.';
+export const same = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
 
-export const fallbackTheme: Theme = { paper: '#f4f0e8', surface: '#fffdf8', ink: '#25241f', accent: '#40533c', font: 'serif', width: 640 };
+export const fallbackTheme: Theme = {
+  paper: '#f4f0e8',
+  surface: '#fffdf8',
+  ink: '#25241f',
+  accent: '#40533c',
+  font: 'serif',
+  width: 640,
+};
 
 export const memberNames: Record<Member['status'], string> = {
-  pending: 'Pending', subscribed: 'Confirmed', unsubscribed: 'Unsubscribed', bounced: 'Bounced',
+  pending: 'Pending',
+  subscribed: 'Confirmed',
+  unsubscribed: 'Unsubscribed',
+  bounced: 'Bounced',
 };
 
 export function dateLabel(value: string | null | undefined, withTime = false) {
   if (!value) return '—';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', ...(withTime ? { hour: 'numeric', minute: 'numeric' } : {}) }).format(date);
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    ...(withTime ? { hour: 'numeric', minute: 'numeric' } : {}),
+  }).format(date);
 }
 
 export function localDateTime(value: string | null | undefined) {
   if (!value) return '';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
 }
 
 export function subjectOf(issue: Issue) {
@@ -84,12 +147,22 @@ export interface IssueEdits {
 
 export function authored(issue: Issue): IssueEdits {
   const { subject, preheader, content, theme, mobileTheme } = issue;
-  return { subject, preheader, content, theme, mobileTheme: mobileTheme && Object.keys(mobileTheme).length ? mobileTheme : null };
+  return {
+    subject,
+    preheader,
+    content,
+    theme,
+    mobileTheme:
+      mobileTheme && Object.keys(mobileTheme).length ? mobileTheme : null,
+  };
 }
 
 function mergeFields<T extends object>(base: T, local: T, remote: T): T {
   const merged = { ...remote };
-  for (const key of new Set([...Object.keys(base), ...Object.keys(local)] as (keyof T)[])) {
+  for (const key of new Set([
+    ...Object.keys(base),
+    ...Object.keys(local),
+  ] as (keyof T)[])) {
     if (same(base[key], local[key])) continue;
     if (Object.hasOwn(local, key)) merged[key] = local[key];
     else delete merged[key];
@@ -101,15 +174,30 @@ function mergeBlocks(base: Block[], local: Block[], remote: Block[]) {
   const previous = new Map(base.map((block) => [block.id, block]));
   const nearby = new Map(local.map((block) => [block.id, block]));
   const latest = new Map(remote.map((block) => [block.id, block]));
-  const localOrder = local.map((block) => block.id).filter((id) => previous.has(id));
-  const originalOrder = base.map((block) => block.id).filter((id) => nearby.has(id));
-  const order = (same(localOrder, originalOrder) ? remote : local).map((block) => block.id);
+  const localOrder = local
+    .map((block) => block.id)
+    .filter((id) => previous.has(id));
+  const originalOrder = base
+    .map((block) => block.id)
+    .filter((id) => nearby.has(id));
+  const order = (same(localOrder, originalOrder) ? remote : local).map(
+    (block) => block.id,
+  );
   const secondary = same(localOrder, originalOrder) ? local : remote;
   secondary.forEach((block, index) => {
     if (order.includes(block.id)) return;
-    const previousNeighbor = secondary.slice(0, index).reverse().find((item) => order.includes(item.id));
-    const nextNeighbor = secondary.slice(index + 1).find((item) => order.includes(item.id));
-    const position = previousNeighbor ? order.indexOf(previousNeighbor.id) + 1 : nextNeighbor ? order.indexOf(nextNeighbor.id) : order.length;
+    const previousNeighbor = secondary
+      .slice(0, index)
+      .reverse()
+      .find((item) => order.includes(item.id));
+    const nextNeighbor = secondary
+      .slice(index + 1)
+      .find((item) => order.includes(item.id));
+    const position = previousNeighbor
+      ? order.indexOf(previousNeighbor.id) + 1
+      : nextNeighbor
+        ? order.indexOf(nextNeighbor.id)
+        : order.length;
     order.splice(position, 0, block.id);
   });
 
@@ -125,11 +213,24 @@ function mergeBlocks(base: Block[], local: Block[], remote: Block[]) {
 
 export function reconcile(base: Issue, local: Issue, remote: Issue): Issue {
   const content = mergeFields(base.content, local.content, remote.content);
-  content.blocks = mergeBlocks(base.content.blocks, local.content.blocks, remote.content.blocks);
+  content.blocks = mergeBlocks(
+    base.content.blocks,
+    local.content.blocks,
+    remote.content.blocks,
+  );
   return {
-    ...mergeFields(base, local, remote), content, status: remote.status, scheduledAt: remote.scheduledAt,
-    createdAt: remote.createdAt, updatedAt: remote.updatedAt, revision: remote.revision,
+    ...mergeFields(base, local, remote),
+    content,
+    status: remote.status,
+    scheduledAt: remote.scheduledAt,
+    createdAt: remote.createdAt,
+    updatedAt: remote.updatedAt,
+    revision: remote.revision,
     theme: mergeFields(base.theme, local.theme, remote.theme),
-    mobileTheme: mergeFields(base.mobileTheme ?? {}, local.mobileTheme ?? {}, remote.mobileTheme ?? {}),
+    mobileTheme: mergeFields(
+      base.mobileTheme ?? {},
+      local.mobileTheme ?? {},
+      remote.mobileTheme ?? {},
+    ),
   };
 }

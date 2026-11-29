@@ -41,11 +41,11 @@ Production uses a private GitHub App installed only on the repository named in `
 
 Capture mode uses a local mailbox, a clock controlled by the Delivery lab, synthetic signed events, example.test sender checks and injectable failures.
 
-| Capture feature | Live connection |
-| --- | --- |
-| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured. |
-| GitHub Sources generates sample commits for configured repository names and branches. | A read-only GitHub App retrieves actual commit subjects for the assigned repository and branch. |
-| CRM exposes a fixed synthetic directory, with local import associations and activity rows. | Add an authenticated CRM directory and activity adapter. Preserve external contact IDs, check selected records again at import, and store consent in LeapNewsletter. Write activity to the real CRM through the adapter after an import or unsubscribe. |
+| Capture feature                                                                                   | Live connection                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured.                                                                                                                                                                                                       |
+| GitHub Sources generates sample commits for configured repository names and branches.             | A read-only GitHub App retrieves actual commit subjects for the assigned repository and branch.                                                                                                                                                         |
+| CRM exposes a fixed synthetic directory, with local import associations and activity rows.        | Add an authenticated CRM directory and activity adapter. Preserve external contact IDs, check selected records again at import, and store consent in LeapNewsletter. Write activity to the real CRM through the adapter after an import or unsubscribe. |
 
 The studio runs standalone. An embedded Clawnify workspace would need its own authenticated navigation and issue-edit bridge. Campaign and welcome scheduling already run through Cloudflare in live mode.
 

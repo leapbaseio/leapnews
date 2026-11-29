@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const group = process.argv[2] ?? 'api';
-if (!['core', 'delivery', 'api', 'browser'].includes(group)) throw new Error('Choose core, delivery, api or browser');
+if (!['core', 'delivery', 'api', 'browser'].includes(group))
+  throw new Error('Choose core, delivery, api or browser');
 const state = await mkdtemp(join(tmpdir(), 'newsletter-verify-'));
 const wrangler = resolve('node_modules/wrangler/bin/wrangler.js');
 const extra = ['--local', '--persist-to', state];
@@ -14,28 +15,58 @@ const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
 
 async function unusedPort() {
   const server = createServer();
-  await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
+  await new Promise((ok, fail) =>
+    server.once('error', fail).listen(0, '127.0.0.1', ok),
+  );
   const port = server.address().port;
-  await new Promise(ok => server.close(ok));
+  await new Promise((ok) => server.close(ok));
   return String(port);
 }
 
 function run(args, options = {}) {
   return new Promise((ok, fail) => {
-    const child = spawn(process.execPath, args, { env, stdio: 'inherit', ...options });
+    const child = spawn(process.execPath, args, {
+      env,
+      stdio: 'inherit',
+      ...options,
+    });
     child.once('error', fail);
-    child.once('exit', code => code === 0 ? ok() : fail(new Error('Command exited with ' + code)));
+    child.once('exit', (code) =>
+      code === 0 ? ok() : fail(new Error('Command exited with ' + code)),
+    );
   });
 }
 
 let worker;
 try {
   await run([wrangler, 'd1', 'migrations', 'apply', 'DB', ...extra]);
-  await run([wrangler, 'd1', 'execute', 'DB', '--file', 'fixtures/pilot.sql', ...extra]);
+  await run([
+    wrangler,
+    'd1',
+    'execute',
+    'DB',
+    '--file',
+    'fixtures/pilot.sql',
+    ...extra,
+  ]);
   const port = await unusedPort();
   env.PILOT_URL = 'http://127.0.0.1:' + port;
-  worker = spawn(process.execPath, [wrangler, 'dev', ...extra, '--ip', '127.0.0.1', '--port', port,
-    '--inspector-port', await unusedPort(), '--show-interactive-dev-session=false'], { env, stdio: 'inherit', detached: true });
+  worker = spawn(
+    process.execPath,
+    [
+      wrangler,
+      'dev',
+      ...extra,
+      '--ip',
+      '127.0.0.1',
+      '--port',
+      port,
+      '--inspector-port',
+      await unusedPort(),
+      '--show-interactive-dev-session=false',
+    ],
+    { env, stdio: 'inherit', detached: true },
+  );
   let ready = false;
   for (let attempt = 0; attempt < 150 && worker.exitCode === null; attempt++) {
     try {
@@ -47,19 +78,27 @@ try {
   }
   if (!ready) throw new Error('The local Worker did not become ready');
   if (group !== 'browser') {
-    const files = (await readdir('test/' + group)).filter(file => file.endsWith('.test.mjs')).sort();
+    const files = (await readdir('test/' + group))
+      .filter((file) => file.endsWith('.test.mjs'))
+      .sort();
     if (files.length === 0) throw new Error('No tests found for ' + group);
-    await run(['--test', '--test-concurrency=1', ...files.map(file => join('test', group, file))]);
+    await run([
+      '--test',
+      '--test-concurrency=1',
+      ...files.map((file) => join('test', group, file)),
+    ]);
   }
   if (group === 'browser') {
     await run([resolve('node_modules/@playwright/test/cli.js'), 'test']);
   }
 } finally {
   if (worker?.pid && worker.exitCode === null) {
-    const exited = new Promise(ok => worker.once('exit', ok));
+    const exited = new Promise((ok) => worker.once('exit', ok));
     process.kill(-worker.pid, 'SIGTERM');
     await Promise.race([exited, delay(2000)]);
-    try { process.kill(-worker.pid, 'SIGKILL'); } catch {}
+    try {
+      process.kill(-worker.pid, 'SIGKILL');
+    } catch {}
   }
   await rm(state, { recursive: true, force: true });
 }
