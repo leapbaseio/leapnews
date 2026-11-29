@@ -23,7 +23,14 @@ const {
 
 async function fixture(
   t,
-  { workerSecret = true, openAI = false, gitHub = false } = {},
+  {
+    workerSecret = true,
+    openAI = false,
+    gitHub = false,
+    authenticate = true,
+    mailMode,
+    resendKey = true,
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'leapnews-resend-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -118,10 +125,10 @@ async function fixture(
               }),
           },
           bindings: {
-            MAIL_MODE: 'resend',
+            ...(mailMode && { MAIL_MODE: mailMode }),
             PUBLIC_ORIGIN: origin,
             BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
-            RESEND_API_KEY: 'fixture-only',
+            ...(resendKey && { RESEND_API_KEY: 'fixture-only' }),
             STUDIO_AUTH_FROM: 'studio@example.org',
             ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
             ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {}),
@@ -337,6 +344,7 @@ async function fixture(
     assert.match(cookie, /Secure/i);
     return cookie.split(';')[0];
   };
+  if (!authenticate) return { mf, db, origin, controls, attempts };
   const issued = await account('/api/studio/sign-in', { email: owner });
   assert.equal(issued.status, 200, await issued.text());
   const auth = sessionToken(await confirm(link(owner).code));
@@ -440,6 +448,30 @@ test('the owner invites and revokes an individual editor on the shared publicati
   const session = await read('/api/studio/session');
   assert.deepEqual(session, { email: owner, role: 'owner' });
   assert.deepEqual((await read('/api/settings')).operator, session);
+  const profile = '/api/studio/profile';
+  assert.equal(
+    (await post(profile, { name: 'Unauthenticated' }, 'PATCH', { cookie: '' }))
+      .status,
+    401,
+  );
+  assert.equal(
+    (
+      await post(profile, { name: 'Different origin' }, 'PATCH', {
+        origin: 'https://other.example.org',
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await post(profile, { name: 'x'.repeat(81) }, 'PATCH')).status,
+    400,
+  );
+  const editedOwner = { ...session, name: 'Studio owner' };
+  assert.deepEqual(
+    await read(profile, { name: '  Studio owner  ' }, 'PATCH'),
+    editedOwner,
+  );
+  assert.deepEqual((await read('/api/settings')).operator, editedOwner);
   const historicTime = '2000-01-01T00:00:00.000Z';
   await db
     .prepare('UPDATE pilot_clock SET now=? WHERE id=1')
@@ -486,6 +518,19 @@ test('the owner invites and revokes an individual editor on the shared publicati
   const inviteToken = invitation.code;
   const editorCookie = sessionToken(await confirm(inviteToken));
   assert.equal((await confirm(inviteToken)).status, 400);
+  const editorProfile = await post(
+    profile,
+    { name: 'Team editor', email: owner, role: 'owner' },
+    'PATCH',
+    { cookie: editorCookie },
+  );
+  assert.equal(editorProfile.status, 200);
+  assert.deepEqual(await editorProfile.json(), {
+    email: editor,
+    role: 'editor',
+    name: 'Team editor',
+  });
+  assert.deepEqual(await read('/api/studio/session'), editedOwner);
   const issue = await read('/api/issues', {
     subject: 'Shared publication edition',
   });
@@ -1079,6 +1124,13 @@ test('live setup provisions signed events, installs layouts, and excludes simula
   assert.equal(settings.assistantProvider, null);
   assert.equal(settings.githubEnabled, false);
   assert.equal(settings.crmEnabled, false);
+  const updated = await read(
+    '/api/settings',
+    { transport: 'unavailable', crmEnabled: true },
+    'PATCH',
+  );
+  assert.equal(updated.transport, 'connected');
+  assert.equal(updated.crmEnabled, false);
   const issue = await read('/api/issues', {});
   for (const path of [
     '/api/lab',
@@ -1338,4 +1390,43 @@ test('live delivery paces small campaigns and safely retries with a corrected se
     attempts.filter((row) => row.body.to.includes('quota@example.net')).length,
     1,
   );
+});
+
+test('missing credentials keep the studio private and never enable fixture delivery', async (t) => {
+  const { mf, origin, db, attempts } = await fixture(t, {
+    authenticate: false,
+    resendKey: false,
+  });
+  const get = (path) => mf.dispatchFetch(origin + path, { redirect: 'manual' });
+  assert.equal(
+    (await get('/studio/overview')).headers.get('Location'),
+    '/sign-in',
+  );
+  assert.equal((await get('/api/settings')).status, 401);
+  for (const path of [
+    '/studio/lab',
+    '/api/lab',
+    '/api/crm/contacts',
+    '/api/sources',
+    '/api/assistant',
+  ]) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+  assert.equal((await get('/signup')).status, 503);
+  assert.equal(
+    (await db.prepare('SELECT count(*) AS total FROM mailbox').first()).total,
+    0,
+  );
+  assert.equal(attempts.length, 0);
+});
+
+test('a legacy capture configuration requires an explicit upgrade', async (t) => {
+  const { mf, origin, attempts } = await fixture(t, {
+    authenticate: false,
+    mailMode: 'capture',
+  });
+  const result = await mf.dispatchFetch(origin + '/api/settings');
+  assert.equal(result.status, 503);
+  assert.match((await result.json()).error, /MAIL_MODE/);
+  assert.equal(attempts.length, 0);
 });

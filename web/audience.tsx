@@ -7,9 +7,8 @@ import {
   Plus,
   Trash2,
   Upload,
-  Users,
 } from 'lucide-react';
-import type { Audience, Issue, Member, Settings } from '../shared/model';
+import type { Audience, Issue, Member } from '../shared/model';
 import {
   api,
   apiPage,
@@ -20,7 +19,7 @@ import {
 } from './api';
 import type { StudioReads } from './studio-cache';
 import { useStudioData } from './studio-data';
-import { CsvImport, CrmImport } from './imports';
+import { CsvImport } from './imports';
 import { issuePath } from './publication';
 import {
   AddButton,
@@ -104,7 +103,6 @@ export function AudiencePage({ search }: { search: string }) {
         <AudienceDetail
           key={current.id}
           list={current}
-          settings={settings.data}
           refreshList={list.refresh}
         />
       ) : (
@@ -175,11 +173,9 @@ function CreateAudience({
 
 function AudienceDetail({
   list,
-  settings,
   refreshList,
 }: {
   list: List;
-  settings?: Settings;
   refreshList: () => void;
 }) {
   const [screen, setScreen] = useState('people');
@@ -188,7 +184,6 @@ function AudienceDetail({
   const [page, setPage] = useState(1);
   const [add, setAdd] = useState(false);
   const [csv, setCsv] = useState(false);
-  const [crm, setCrm] = useState(false);
   const [remove, setRemove] = useState<Contact>();
   const [selected, setSelected] = useState<Contact>();
   const action = useAction();
@@ -265,20 +260,7 @@ function AudienceDetail({
                 <Upload size={16} aria-hidden="true" />
                 Import CSV
               </Button>
-              {settings && settings.mailMode !== 'resend' && (
-                <Button
-                  onClick={() => setCrm(true)}
-                  disabled={!settings.crmEnabled}
-                  title={
-                    settings.crmEnabled
-                      ? undefined
-                      : 'Enable the simulated CRM in Settings.'
-                  }
-                >
-                  <Users size={16} aria-hidden="true" />
-                  Import from CRM
-                </Button>
-              )}
+
               <a
                 href={route + '/export'}
                 download
@@ -439,14 +421,6 @@ function AudienceDetail({
         <CsvImport
           route={route}
           onClose={() => setCsv(false)}
-          onImported={refresh}
-        />
-      )}
-      {crm && (
-        <CrmImport
-          list={list}
-          route={route}
-          onClose={() => setCrm(false)}
           onImported={refresh}
         />
       )}

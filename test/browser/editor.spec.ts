@@ -8,6 +8,7 @@ import {
   openSection,
   readApi,
   runId,
+  connectedSettings,
   saveIssue,
 } from './support';
 
@@ -390,15 +391,18 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   );
 
   const repository = 'print-studio/press-' + runId;
+  await connectedSettings(page, repository);
+  await page.reload();
   await openSection(page, 'Settings');
-  await page.getByRole('button', { name: 'Sources', exact: true }).click();
-  await page.getByLabel('Repository', { exact: true }).fill(repository);
+  await page.getByRole('link', { name: 'Sources', exact: true }).click();
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue(
+    repository,
+  );
   await page.getByLabel('Branch', { exact: true }).fill('folio');
   await page.getByRole('button', { name: 'Add repository' }).click();
   await expect(
     page.getByRole('heading', { name: repository, exact: true }),
   ).toBeVisible();
-  await page.getByLabel('Repository scope').selectOption({ label: repository });
   await page.getByLabel('Search commit subjects').fill('paper samples');
   await page.getByRole('button', { name: 'Search activity' }).click();
   await expect(
@@ -408,6 +412,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await page.goBack();
   await expect(page).toHaveURL(editorUrl);
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.getByLabel('Include recent commits', { exact: false }).check();
   await page.getByLabel('Request type').selectOption('draft');
   await page
     .getByLabel('Prompt', { exact: true })

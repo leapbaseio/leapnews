@@ -127,19 +127,27 @@ export async function signedInOperator(
   env: Bindings,
   headers: Headers,
 ): Promise<StudioOperator | null> {
+  if (!headers.has('Cookie')) return null;
   const session = await studioAuth(env).api.getSession({ headers });
   if (!session?.user.emailVerified) return null;
   const now = Date.now();
   const operator = await permitted(env.DB, session.user.email, now);
   if (!operator) return null;
-  if (operator.joined_at != null)
-    return { email: operator.email, role: operator.role };
-  return env.DB.prepare(
-    `UPDATE studio_members SET joined_at=coalesce(joined_at, ?),expires_at=NULL
+  const membership =
+    operator.joined_at != null
+      ? { email: operator.email, role: operator.role }
+      : await env.DB.prepare(
+          `UPDATE studio_members SET joined_at=coalesce(joined_at, ?),expires_at=NULL
     WHERE email=? AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?) RETURNING email,role`,
-  )
-    .bind(now, operator.email, now)
-    .first<StudioOperator>();
+        )
+          .bind(now, operator.email, now)
+          .first<StudioOperator>();
+  return (
+    membership && {
+      ...membership,
+      ...(session.user.name && { name: session.user.name }),
+    }
+  );
 }
 
 async function underLimit(
@@ -269,6 +277,27 @@ studioAccounts.post('/api/studio/sign-out', (c) =>
   }),
 );
 studioAccounts.get('/api/studio/session', (c) => c.json(c.get('operator')));
+
+studioAccounts.patch('/api/studio/profile', async (c) => {
+  const input = await c.req.json();
+  if (typeof input?.name !== 'string' || input.name.trim().length > 80)
+    return c.json(
+      { error: 'Enter a display name of up to 80 characters.' },
+      400,
+    );
+  const name = input.name.trim();
+  const { email, role } = c.get('operator');
+  const response = await studioAuth(c.env).api.updateUser({
+    headers: c.req.raw.headers,
+    body: { name },
+    asResponse: true,
+  });
+  if (!response.ok) return response;
+  const headers = new Headers({ 'Cache-Control': 'private, no-store' });
+  for (const cookie of response.headers.getSetCookie())
+    headers.append('Set-Cookie', cookie);
+  return Response.json({ email, role, ...(name && { name }) }, { headers });
+});
 
 studioAccounts.get('/api/studio/team', async (c) => {
   owner(c.get('operator'));

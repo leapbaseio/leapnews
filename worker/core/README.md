@@ -1,6 +1,6 @@
 # Core Worker contracts
 
-The local D1 clock drives issue, audience, proof, signup and confirmation timestamps. The migration creates the publication and its first audience. The pilot fixture adds the two starter issues, seven original templates and sample reader states exactly once. The printmaker’s table uses the supplied photograph at `/images/print-table.jpg`.
+The migrations create the publication, first audience and seven built-in layouts.
 
 ## Authoring and rendering
 
@@ -18,14 +18,10 @@ Signup allows ten valid, non-honeypot requests in a rolling hour per hashed netw
 
 CSV mapping supports `email`, `firstName`, `lastName`, `fullName`, `status`, `consentAt`, `evidence`, `source` and `withdrawnAt`. A request can supply a whole-file `status`, `statusMapping` by raw status value (including `skip`), or default `evidence`. Preview returns the raw header-to-cell records and projected counts for up to 5,000 data rows. Each write accepts up to 500 data rows. Results include `suppressed`, `unchanged` and `rejected` entries of `{row,reason}`. A row overrides file-level evidence when its evidence cell is populated. Subscribed imports require 12 characters of proof. Imports preserve existing consent and never append a welcome-triggering consent event.
 
-## Simulations
+## Integrations
 
-Settings expose `transport` (`connected`, `disconnected`, `unavailable`), `senderReadiness`, `assistantEnabled`, `assistantAvailable`, `githubEnabled` and `crmAvailable`, alongside the shared fields. Only `example.test` is treated as a verified sender domain. Confirmation notices use the configured primary sender and store their inert-before-POST link in the local mailbox. The Lab can apply an account, reject or throttle simulation to confirmation attempts once its migration is present.
-
-GitHub accepts up to ten unique normalized repositories. Repositories with a punctuation-separated `private` or `restricted` segment simulate an access restriction. Those with `offline`, `unavailable` or `missing` simulate an unavailable source. Dates, commit identifiers and commit copy are synthetic and repeatable. Repositories and settings persist in D1. CRM contacts come from a fixed address book under `example.test`. `GET /api/crm/contacts` defaults to 10 contacts per page. Imports rerun the source selection and consent checks and record local association and activity.
-
-The assistant supports `draft`, `rewrite`, `design`, `subject` and `preheader`, with `revise` and `style` aliases. It infers a mode for ordinary prompts. It uses configured sources for draft and rewrite context. An optional `sourceIds` restricts that context and `blockId` targets rewrite or block styling. Selected block styling understands a hex color, numeric padding or alignment. The route validates the entire proposal, persists its conversation entry only against the submitted revision and leaves applying the proposed issue to one revision-checked authoring save. `GET /api/issues/:id/assistant` returns up to 75 conversation entries in chronological order.
+Resend verifies sender domains and delivers confirmation emails. The editor offers OpenAI when configured and enabled. GitHub Sources reads recent commits from the repository assigned to the read-only GitHub App. See the [connection settings](../../docs/production-mail.md).
 
 ## Focused verification
 
-With the seeded pilot running on a local port, run `PILOT_URL=http://127.0.0.1:8846 node --test test/core/core.test.mjs` against an isolated test database. The checks create fresh synthetic records.
+Run `node scripts/verify.mjs core` after building. The test runner starts a disposable Worker and seeds its database with synthetic records.

@@ -1,9 +1,16 @@
 import { subjectFrom } from '../shared/email-design';
-import type { Block, Issue, Member, Theme } from '../shared/model';
+import type {
+  Block,
+  Issue,
+  Member,
+  StudioOperator,
+  Theme,
+} from '../shared/model';
 import {
   closeStudioReads,
   invalidateStudioRead,
   setStudioRead,
+  studioSnapshot,
   type StudioSettings,
 } from './studio-cache';
 
@@ -46,19 +53,20 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     if (path === '/api/studio/sign-out') closeStudioReads();
     if (path === '/api/settings')
       setStudioRead('settings', data as StudioSettings);
+    if (path === '/api/studio/profile') {
+      const settings = studioSnapshot('settings').data;
+      const operator = data as StudioOperator;
+      if (settings?.operator?.email === operator.email)
+        setStudioRead('settings', { ...settings, operator });
+    }
     if (
       path === '/api/issues' ||
       path.startsWith('/api/issues/') ||
-      path.endsWith('/inactivity') ||
-      path === '/api/lab/tick'
+      path.endsWith('/inactivity')
     ) {
       invalidateStudioRead('campaigns');
     }
-    if (
-      path === '/api/audiences' ||
-      path.startsWith('/api/audiences/') ||
-      path === '/api/lab/tick'
-    ) {
+    if (path === '/api/audiences' || path.startsWith('/api/audiences/')) {
       invalidateStudioRead('audiences');
     }
   }

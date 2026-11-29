@@ -30,7 +30,13 @@ async function isolatedWorker() {
   const state = await mkdtemp(join(tmpdir(), 'newsletter-restart-'));
   const port = await freePort();
   const api = client(`http://127.0.0.1:${port}`);
-  const localArgs = ['--local', '--persist-to', state];
+  const localArgs = [
+    '--config',
+    'test/fixtures/wrangler.jsonc',
+    '--local',
+    '--persist-to',
+    state,
+  ];
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
   let processGroup;
   let log = '';

@@ -94,42 +94,55 @@ export function rowsFor(scope: Page | Locator, value: string) {
     .filter({ has: scope.getByRole('cell', { name: value, exact: true }) });
 }
 
-export async function openLab(page: Page) {
-  await page
-    .locator('.sidebar')
-    .getByRole('link', { name: 'Delivery lab', exact: true })
-    .click();
-  await expect(
-    page.getByRole('heading', { name: 'Delivery lab' }),
-  ).toBeVisible();
+export async function fixtureAction(
+  request: APIRequestContext,
+  path: string,
+  data = {},
+) {
+  const response = await request.post('/api/lab/' + path, { data });
+  expect(response.ok(), await response.text()).toBeTruthy();
 }
 
-export async function advanceClock(page: Page, button: string) {
-  const completed = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/api/lab/tick') &&
-      response.request().method() === 'POST',
-  );
-  await page.getByRole('button', { name: button, exact: true }).click();
-  expect((await completed).ok()).toBeTruthy();
-  await expect(
-    page.getByRole('status').filter({ hasText: 'Due work ran' }),
-  ).toBeVisible();
+export async function mailbox(request: APIRequestContext, recipient: string) {
+  const { mailbox } = await readApi<{
+    mailbox: {
+      recipient: string;
+      subject: string;
+      html: string;
+      headers: Record<string, string>;
+      deliveryId: string;
+      providerId: string;
+    }[];
+  }>(request, '/api/lab');
+  return mailbox.filter((message) => message.recipient === recipient);
 }
 
-export async function openMailbox(
-  page: Page,
-  recipient: string,
+export async function messageFor(
+  request: APIRequestContext,
+  email: string,
   subject: string,
 ) {
-  const mailbox = page.getByRole('button', { name: 'Mailbox', exact: true });
-  if ((await mailbox.getAttribute('aria-pressed')) !== 'true')
-    await mailbox.click();
-  await page.getByRole('searchbox', { name: 'Search mailbox' }).fill(recipient);
-  await rowsFor(page, recipient)
-    .getByRole('button', { name: subject, exact: true })
-    .click();
-  return modal(page, subject);
+  const message = (await mailbox(request, email)).find(
+    (message) => message.subject === subject,
+  );
+  expect(message, subject).toBeDefined();
+  return message!;
+}
+
+export async function connectedSettings(page: Page, repo?: string) {
+  await page.route('**/api/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        assistantProvider: 'openai',
+        assistantEnabled: true,
+        githubSourceRepo: repo ?? null,
+        githubEnabled: !!repo,
+      },
+    });
+  });
 }
 
 export async function closeModal(dialog: Locator) {

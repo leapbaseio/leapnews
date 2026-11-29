@@ -17,7 +17,11 @@ export function StudioWordmark() {
   return (
     <span className="studio-wordmark">
       <img src="/brand/monogram.svg" alt="" width={28} height={26} />
-      LeapNews
+      <span className="studio-wordmark-text">
+        <span>leapbase</span>
+        <span className="studio-wordmark-divider" aria-hidden="true" />
+        <span className="studio-wordmark-product">News</span>
+      </span>
     </span>
   );
 }
@@ -85,9 +89,10 @@ export function useAction() {
 
 export function Link({
   href,
+  replace = false,
   children,
   ...props
-}: ComponentProps<'a'> & { href: string }) {
+}: ComponentProps<'a'> & { href: string; replace?: boolean }) {
   return (
     <a
       href={href}
@@ -105,7 +110,7 @@ export function Link({
           href.startsWith('/studio')
         ) {
           event.preventDefault();
-          navigate(href);
+          navigate(href, { replace });
         }
       }}
     >
@@ -155,12 +160,13 @@ export function Button({
 export function IconButton({
   label,
   children,
+  className = '',
   ...props
 }: Omit<ComponentProps<'button'>, 'aria-label'> & { label: string }) {
   return (
     <button
       type="button"
-      className="icon-button"
+      className={`icon-button ${className}`.trim()}
       title={label}
       aria-label={label}
       {...props}

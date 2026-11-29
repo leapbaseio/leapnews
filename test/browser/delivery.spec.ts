@@ -2,12 +2,11 @@ import { expect, test } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import {
   addBlock,
-  advanceClock,
+  fixtureAction,
   closeModal,
   createIssue,
   modal,
-  openLab,
-  openMailbox,
+  messageFor,
   openSection,
   readApi,
   rowsFor,
@@ -62,27 +61,11 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   await expect(
     delivery.getByText('Test sent to mira@example.test.'),
   ).toBeVisible();
-  await delivery.getByRole('link', { name: 'Open delivery lab' }).click();
-  const testMessage = await openMailbox(page, 'mira@example.test', miraTitle);
-  await expect(
-    testMessage.getByText('Provider receipt', { exact: true }),
-  ).toBeVisible();
-  await expect(
-    testMessage
-      .frameLocator('iframe')
-      .getByText('The ink has dried. Hello, Mira.'),
-  ).toBeVisible();
-  await testMessage.getByRole('button', { name: 'View HTML source' }).click();
-  const html = await testMessage.locator('pre.code-input').textContent();
-  expect(html).toContain('See the new ink, Mira.');
-  expect(html).toContain('<table');
-  await closeModal(testMessage);
-  await expect(
-    page
-      .getByLabel('Filter message type')
-      .locator('option')
-      .filter({ hasText: /^test$/ }),
-  ).toHaveCount(1);
+  const message = await messageFor(request, 'mira@example.test', miraTitle);
+  expect(message.providerId).toBeTruthy();
+  expect(message.html).toContain('The ink has dried. Hello, Mira.');
+  expect(message.html).toContain('See the new ink, Mira.');
+  expect(message.html).toContain('<table');
 
   await page.goto(issueUrl);
   await expect(page.getByLabel('Preview text')).toHaveValue(previewText);
@@ -111,25 +94,17 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
     page.getByRole('link', { name: rawTitle, exact: true }),
   ).toBeVisible();
 
-  await openLab(page);
-  await page.getByRole('button', { name: 'Provider faults' }).click();
-  await page
-    .getByLabel('Recipient email', { exact: true })
-    .fill('theo@example.test');
-  await page.getByLabel('Fault mode').selectOption('reject-once');
-  await page.getByRole('button', { name: 'Set provider fault' }).click();
-  await expect(page.getByText('Provider fault configured.')).toBeVisible();
-  await advanceClock(page, 'Run due work');
-  await expect(
-    page.getByRole('row').filter({ hasText: theoTitle }),
-  ).toHaveCount(0);
+  await fixtureAction(request, 'fault', {
+    email: 'theo@example.test',
+    mode: 'reject-once',
+  });
+  await fixtureAction(request, 'tick');
   expect((await readApi<Issue>(request, '/api/issues/' + id)).status).toBe(
     'scheduled',
   );
-  await page.getByRole('button', { name: 'Clock & jobs' }).click();
-  await advanceClock(page, '+1 hour');
+  await fixtureAction(request, 'tick', { minutes: 60 });
 
-  await openSection(page, 'Campaigns');
+  await page.goto('/studio/mail');
   await page
     .getByRole('searchbox', { name: 'Search campaigns' })
     .fill(rawTitle);
@@ -162,25 +137,15 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   await expect(
     page.getByText('Eligible failed recipients were queued for retry.'),
   ).toBeVisible();
-  await openLab(page);
-  await advanceClock(page, 'Run due work');
-  const broadcast = await openMailbox(page, 'theo@example.test', theoTitle);
-  await expect(
-    broadcast
-      .frameLocator('iframe')
-      .getByText('The ink has dried. Hello, Theo.'),
-  ).toBeVisible();
-  await expect(
-    broadcast.getByRole('link', { name: 'Unsubscribe' }),
-  ).toHaveAttribute('href', /\/unsubscribe\//);
-  await broadcast
-    .getByRole('button', { name: 'Record tracking event' })
-    .click();
-  await expect(page.getByLabel('Delivery ID')).not.toHaveValue('');
-  await page.getByLabel('Event ID').fill('browser-delivered-' + runId);
-  await page.getByLabel('Event type').selectOption('delivered');
-  await page.getByRole('button', { name: 'Submit event' }).click();
-  await expect(page.getByText(/Event processed/)).toBeVisible();
+  await fixtureAction(request, 'tick');
+  const broadcast = await messageFor(request, 'theo@example.test', theoTitle);
+  expect(broadcast.html).toContain('The ink has dried. Hello, Theo.');
+  expect(broadcast.headers['List-Unsubscribe']).toContain('/unsubscribe/');
+  await fixtureAction(request, 'event', {
+    deliveryId: broadcast.deliveryId,
+    eventId: 'browser-delivered-' + runId,
+    type: 'delivered',
+  });
 
   await page.goto(reportUrl);
   await expect(theo).toContainText(/delivered/i);

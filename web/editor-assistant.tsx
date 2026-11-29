@@ -85,7 +85,6 @@ export function Assistant({
     issue.content.blocks.some((block) => block.id === id),
   );
   const chosen = new Set(selected);
-  const openAI = settings.assistantProvider === 'openai';
   const githubSource = canUseGitHub
     ? githubSources.data?.find((source) => source.status === 'connected')
     : undefined;
@@ -110,11 +109,7 @@ export function Assistant({
             <h2>
               <Sparkles size={18} aria-hidden="true" /> Editorial assistant
             </h2>
-            <p>
-              {openAI
-                ? 'Draft, revise, or adjust issue design with OpenAI.'
-                : 'Draft, revise, or adjust issue design with the simulated assistant.'}
-            </p>
+            <p>Draft, revise, or adjust issue design with OpenAI.</p>
           </div>
         </div>
         {unavailable && (
@@ -139,7 +134,7 @@ export function Assistant({
                 }
                 attachment = { url, alt };
               }
-              const starting = openAI ? await prepareIssue() : issue;
+              const starting = await prepareIssue();
               const proposal = await request<Proposal>(
                 '/api/assistant',
                 'POST',
@@ -217,11 +212,7 @@ export function Assistant({
           )}
           <Field
             label="Prompt"
-            hint={
-              openAI
-                ? 'Include any release notes or facts you want the assistant to use.'
-                : 'For a source-grounded draft, ask for an issue about activity in your configured repositories.'
-            }
+            hint="Include any release notes or facts you want the assistant to use."
           >
             <textarea
               required

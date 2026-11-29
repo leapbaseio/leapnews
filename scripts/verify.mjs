@@ -10,7 +10,13 @@ if (!['core', 'delivery', 'api', 'browser'].includes(group))
   throw new Error('Choose core, delivery, api or browser');
 const state = await mkdtemp(join(tmpdir(), 'newsletter-verify-'));
 const wrangler = resolve('node_modules/wrangler/bin/wrangler.js');
-const extra = ['--local', '--persist-to', state];
+const extra = [
+  '--config',
+  'test/fixtures/wrangler.jsonc',
+  '--local',
+  '--persist-to',
+  state,
+];
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
 
 async function unusedPort() {
@@ -46,7 +52,7 @@ try {
     'execute',
     'DB',
     '--file',
-    'fixtures/pilot.sql',
+    'test/fixtures/publication.sql',
     ...extra,
   ]);
   const port = await unusedPort();

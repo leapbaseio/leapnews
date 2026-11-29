@@ -4,7 +4,7 @@ Each lane uses these fresh interfaces. All dates on the wire are UTC ISO strings
 
 ## Core lane
 
-Own `worker/core/`, `migrations/0001_core.sql`, `fixtures/pilot.sql` and core-specific tests. Export default Hono<AppEnv> from `worker/core/routes.ts`. Routes are mounted at the root and declare their full paths.
+Own `worker/core/`, `migrations/0001_core.sql`, `test/fixtures/publication.sql` and core-specific tests. Export default Hono<AppEnv> from `worker/core/routes.ts`. Routes are mounted at the root and declare their full paths.
 
 | Method and path                                   | Input and result                                                                                                                                                                                               |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

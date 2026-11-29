@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Issue } from '../../shared/model';
-import { modal, readApi, saveIssue } from './support';
+import { connectedSettings, modal, readApi, saveIssue } from './support';
 
 test('targets several blocks from the inspector and applies an uploaded image proposal', async ({
   page,
   request,
 }) => {
+  await connectedSettings(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const created = await request.post('/api/issues', {
     data: { subject: 'News from the studio' },

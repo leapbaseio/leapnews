@@ -517,7 +517,7 @@ export function Templates() {
                   }
                   description={
                     builtIn
-                      ? 'Check your local studio setup and reload.'
+                      ? 'Check your publication settings and reload.'
                       : 'Use “Save as template” from an open issue to add a design here.'
                   }
                 />
