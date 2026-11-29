@@ -11,7 +11,11 @@
     "build": "npm run check && vite build && wrangler deploy --dry-run --outdir dist/worker",
     "db:migrate": "wrangler d1 migrations apply DB --local",
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8846 --show-interactive-dev-session=false",
-    "start": "npm run build && npm run db:migrate && npm run dev"
+    "start": "npm run build && npm run db:migrate && npm run db:seed && npm run dev",
+    "db:seed": "wrangler d1 execute DB --local --file fixtures/pilot.sql",
+    "test": "node scripts/verify.mjs",
+    "test:api": "node scripts/verify.mjs api",
+    "test:browser": "node scripts/verify.mjs browser"
   },
   "dependencies": {
     "hono": "4.13.23",

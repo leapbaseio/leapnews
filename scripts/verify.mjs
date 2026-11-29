@@ -1,0 +1,67 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const group = process.argv[2] ?? 'all';
+if (!['api', 'browser', 'all'].includes(group)) throw new Error('Choose api, browser or all');
+const state = await mkdtemp(join(tmpdir(), 'newsletter-verify-'));
+const wrangler = resolve('node_modules/wrangler/bin/wrangler.js');
+const extra = ['--local', '--persist-to', state];
+const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
+
+async function unusedPort() {
+  const server = createServer();
+  await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
+  const port = server.address().port;
+  await new Promise(ok => server.close(ok));
+  return String(port);
+}
+
+function run(args, options = {}) {
+  return new Promise((ok, fail) => {
+    const child = spawn(process.execPath, args, { env, stdio: 'inherit', ...options });
+    child.once('error', fail);
+    child.once('exit', code => code === 0 ? ok() : fail(new Error('Command exited with ' + code)));
+  });
+}
+
+let worker;
+try {
+  if (!process.env.PILOT_URL) {
+    await run([wrangler, 'd1', 'migrations', 'apply', 'DB', ...extra]);
+    await run([wrangler, 'd1', 'execute', 'DB', '--file', 'fixtures/pilot.sql', ...extra]);
+    const port = await unusedPort();
+    env.PILOT_URL = 'http://127.0.0.1:' + port;
+    worker = spawn(process.execPath, [wrangler, 'dev', ...extra, '--ip', '127.0.0.1', '--port', port,
+      '--inspector-port', await unusedPort(), '--show-interactive-dev-session=false'], { env, stdio: 'inherit', detached: true });
+    let ready = false;
+    for (let attempt = 0; attempt < 150 && worker.exitCode === null; attempt++) {
+      try {
+        const response = await fetch(env.PILOT_URL + '/api/health');
+        ready = response.ok && (await response.json()).ok === true;
+      } catch {}
+      if (ready) break;
+      await delay(200);
+    }
+    if (!ready) throw new Error('The local Worker did not become ready');
+  }
+  if (group !== 'browser') {
+    const files = (await readdir('test/api')).filter(file => file.endsWith('.test.mjs')).sort();
+    if (files.length === 0) throw new Error('No API tests found');
+    await run(['--test', '--test-concurrency=1', ...files.map(file => 'test/api/' + file)]);
+  }
+  if (group !== 'api') {
+    await run([resolve('node_modules/@playwright/test/cli.js'), 'test']);
+  }
+} finally {
+  if (worker?.pid && worker.exitCode === null) {
+    const exited = new Promise(ok => worker.once('exit', ok));
+    process.kill(-worker.pid, 'SIGTERM');
+    await Promise.race([exited, delay(2000)]);
+    try { process.kill(-worker.pid, 'SIGKILL'); } catch {}
+  }
+  await rm(state, { recursive: true, force: true });
+}
