@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Clock3, Copy, FilePenLine, Plus, Send, Trash2, Users } from 'lucide-react';
-import type { Audience, Issue, Template } from '../shared/model';
+import type { Issue, IssueSummary, Template } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
+import { useStudioData } from './studio-data';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, Link, LoadError, Modal, PageHeading, Pending, navigate, useAction, useData } from './ui';
 
 export const issuePath = (id: string) => '/studio/mail/' + localPath(id);
 export const flowPath = (id: string) => '/studio/automations/' + localPath(id);
-const campaignState = (issue: Issue) => issue.deliveryPartial ? 'partial' : issue.status;
+const campaignState = (issue: IssueSummary) => issue.deliveryPartial ? 'partial' : issue.status;
 
-export function CampaignStatus({ issue }: { issue: Issue }) {
+export function CampaignStatus({ issue }: { issue: IssueSummary }) {
   return issue.deliveryPartial ? <Chip state="warning">Partial send</Chip> : <Chip state={issue.status} />;
 }
 
@@ -41,8 +42,8 @@ export function NewIssue({ onClose, template }: { onClose: () => void; template?
 }
 
 export function Overview() {
-  const issues = useData(() => api<Issue[]>('/api/issues'));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const issues = useStudioData('campaigns');
+  const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
   return <>
     <PageHeading title="Overview" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
@@ -53,13 +54,13 @@ export function Overview() {
     <div className="two-up">
       <section className="panel stack"><h2>Recent campaigns</h2>
         {issues.error && <LoadError error={issues.error} retry={issues.refresh} />}
-        {issues.loading && <Pending label="Loading campaigns…" />}
+        {issues.loading && !issues.data && <Pending label="Loading campaigns…" />}
         {issues.data?.slice(0,5).map(issue => <div className="section-heading" key={issue.id}><Link className="table-link" href={issuePath(issue.id)}>{issue.subject}</Link><CampaignStatus issue={issue} /></div>)}
         {issues.data?.length === 0 && <p>No campaigns yet.</p>}<Link className="text-link" href="/studio/mail">All campaigns</Link>
       </section>
       <section className="panel stack"><h2>Audiences</h2>
         {audiences.error && <LoadError error={audiences.error} retry={audiences.refresh} />}
-        {audiences.loading && <Pending label="Loading audiences…" />}
+        {audiences.loading && !audiences.data && <Pending label="Loading audiences…" />}
         {audiences.data?.map(list => <div className="section-heading" key={list.id}><Link className="table-link" href={'/studio/audience?list=' + localPath(list.id)}>{list.name}</Link><span>{list.subscribed} confirmed</span></div>)}
         {audiences.data?.length === 0 && <p>No audiences yet.</p>}
       </section>
@@ -67,16 +68,16 @@ export function Overview() {
   </>;
 }
 export function Mail({ search }: { search: string }) {
-  const list = useData(() => api<Issue[]>('/api/issues'));
+  const list = useStudioData('campaigns');
   const clock = useData(() => api<{ now: string }>('/api/clock').catch(() => ({ now: '' })));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
-  const [remove, setRemove] = useState<Issue>();
+  const [remove, setRemove] = useState<IssueSummary>();
   const [query, setQuery] = useState('');
   const action = useAction();
   const status = new URLSearchParams(search).get('status') || 'all';
   const filtered = (list.data ?? []).filter((item) => (status === 'all' || campaignState(item) === status) && (item.subject || 'Untitled issue').toLowerCase().includes(query.toLowerCase()));
-  const duplicate = (issue: Issue) => void action.run(async () => navigate(issuePath((await request<Issue>('/api/issues/' + localPath(issue.id) + '/duplicate', 'POST')).id)));
+  const duplicate = (issue: IssueSummary) => void action.run(async () => navigate(issuePath((await request<Issue>('/api/issues/' + localPath(issue.id) + '/duplicate', 'POST')).id)));
   return <>
     <PageHeading title="Campaigns" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
     <section className="queue-counts" aria-label="Campaign totals">
@@ -119,7 +120,6 @@ export function Mail({ search }: { search: string }) {
     {creating && <NewIssue onClose={() => setCreating(false)} />}
     {remove && <Confirm title={remove.status === 'draft' ? 'Delete this draft?' : 'Delete this campaign?'} action={remove.status === 'draft' ? 'Delete draft' : 'Delete campaign'} onClose={() => setRemove(undefined)} onConfirm={async () => {
       await request('/api/issues/' + localPath(remove.id), 'DELETE');
-      list.refresh();
     }}><p>“{remove.subject || 'Untitled issue'}” will be deleted.{remove.status === 'scheduled' ? ' Its scheduled send will be cancelled.' : ''}</p></Confirm>}
   </>;
 }

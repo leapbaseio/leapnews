@@ -57,6 +57,8 @@ export interface Member {
   id: string; audienceId: string; email: string; firstName: string; lastName: string;
   status: MemberState; source: string; evidence: string; createdAt: string; confirmationCount: number;
 }
+export type IssueSummary = Pick<Issue, 'id' | 'subject' | 'preheader' | 'status' | 'audienceId' | 'scheduledAt' | 'updatedAt' | 'deliveryDetail' | 'deliveryPartial'>;
+export type StudioOperator = { email: string; role: 'owner' | 'editor' };
 export interface Settings { mailMode?: 'capture' | 'resend'; publication: string; senderName: string; senderEmail: string; footer: string; tracking: boolean; crmEnabled: boolean;
   logo?: string; defaultAudienceId?: string | null; senders?: {name: string; email: string}[];
   assistantProvider?: 'capture' | 'openai' | null; assistantModel?: string | null;

@@ -10,6 +10,7 @@ import { processNotices } from './provider/confirmations';
 import { resendWebhook } from './provider/webhook';
 import { webhookSigningSecret } from './provider/tracking';
 import { signedInOperator, studioAccounts, studioAuthPublic } from './studio-auth';
+import { readNow } from './core/store';
 import type { AppEnv, Bindings } from './env';
 
 const app = new Hono<AppEnv>();
@@ -17,6 +18,7 @@ const publicPaths = new Set(['/signup','/widget.js','/api/subscribe','/api/confi
 app.use('*', async (c,next) => {
   const path = c.req.path;
   const config = liveMail();
+  const read = c.req.method === 'GET' || c.req.method === 'HEAD';
   if (config) {
     const url = new URL(c.req.url);
     if (url.protocol !== 'https:') {
@@ -41,7 +43,7 @@ app.use('*', async (c,next) => {
         const operator = await signedInOperator(c.env, c.req.raw.headers);
         if (operator) {
           c.set('operator', operator);
-          if (path.startsWith('/api/') && !path.startsWith('/api/studio/')) await prepareRuntime(c.env);
+          if (path.startsWith('/api/') && !path.startsWith('/api/studio/')) await prepareRuntime(c.env, !read);
           await next();
         } else {
           c.res = path.startsWith('/api/')
@@ -55,11 +57,14 @@ app.use('*', async (c,next) => {
   } else if (path.startsWith('/api/studio/')) {
     return c.notFound();
   }
-  if (path.startsWith('/api/') || /^\/(confirm|unsubscribe|keep)\//.test(path) || path==='/signup') await prepareRuntime(c.env);
+  if (path.startsWith('/api/') || /^\/(confirm|unsubscribe|keep)\//.test(path) || path==='/signup') {
+    // A keep link changes consent on GET.
+    await prepareRuntime(c.env, !read || path.startsWith('/keep/'));
+  }
   await next();
 });
 app.post('/api/resend/webhook', async c => c.json(await resendWebhook(c.env.DB,c.req.raw)));
-app.get('/api/clock', async c => c.json({now:await c.env.DB.prepare('SELECT now FROM pilot_clock WHERE id=1').first<string>('now')}));
+app.get('/api/clock', async c => c.json({ now: await readNow(c.env.DB) }));
 app.use('/api/*', async (c, next) => {
   const origin = c.req.header('Origin');
   if (origin && origin !== new URL(c.req.url).origin && c.req.path !== '/api/subscribe') {
@@ -90,7 +95,7 @@ export default {
   },
   async scheduled(_event: ScheduledController, bindings: Bindings) {
     if (!liveMail()) return;
-    await prepareRuntime(bindings);
+    await prepareRuntime(bindings, true);
     const now = new Date().toISOString();
     if (await webhookSigningSecret(bindings.DB)) await processNotices(bindings.DB,now);
     await runDueWork(bindings.DB,now,30);

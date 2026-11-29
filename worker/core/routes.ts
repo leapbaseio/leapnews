@@ -13,7 +13,7 @@ import { importLegacyLinks, originalContactId } from './legacy-links';
 import { addSource, assistantHistory, importCrm, listCommits, listCrm, listSources, proposeEdit, removeSource } from './integrations';
 import { escapeHtml, renderBlock, renderEmail, type Recipient } from './render';
 import { previewKeepLink, primaryDisplayId } from '../../shared/email';
-import { audienceExists, createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
+import { audienceExists, createIssue, deleteIssue, deleteTemplate, duplicateIssue, firstAudience, getIssue, getSettings, listIssues, listIssueSummaries, listTemplates, requireIssue, requireTemplate, saveTemplate, senderReadiness, updateIssue, updateSettings } from './store';
 import { cleanContent, cleanTheme, CoreError, emptyContent, field, line, mobileTheme, object, subjectFrom } from './values';
 
 const core = new Hono<AppEnv>();
@@ -26,7 +26,8 @@ core.onError((error, c) => {
   return c.json({ error: 'The operation could not be completed.' }, 500);
 });
 
-core.get('/api/issues', async c => c.json(await listIssues(c.env.DB)));
+core.get('/api/issues', async c => c.json(c.req.query('view') === 'summary'
+  ? await listIssueSummaries(c.env.DB) : await listIssues(c.env.DB)));
 core.post('/api/issues', async c => {
   const input = object(await c.req.json());
   const issue = await createIssue(c.env.DB, {
@@ -110,8 +111,14 @@ function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
     ...(live ? { assistantEnabled: !!assistant && settings.assistantEnabled, assistantAvailable: !!assistant,
       githubEnabled: !!github && settings.githubEnabled, crmEnabled: false, crmAvailable: false } : {}) };
 }
-core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
-core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
+core.get('/api/settings', async c => c.json({
+  ...presentedSettings(await getSettings(c.env.DB)),
+  operator: c.get('operator'),
+}));
+core.patch('/api/settings', async c => c.json({
+  ...presentedSettings(await updateSettings(c.env.DB, await c.req.json())),
+  operator: c.get('operator'),
+}));
 core.get('/api/settings/senders', async c => liveMail() ? c.json({ domains: await verifiedSenderDomains() }) : c.notFound());
 core.get('/api/tracking', async c => liveMail() ? c.json(await trackingSetup(c.env.DB, new URL(c.req.url).origin)) : c.notFound());
 core.post('/api/tracking', async c => c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin)));

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Eye, Monitor, Redo2, Send, Smartphone, Sparkles, Undo2 } from 'lucide-react';
-import type { Issue, Template, Audience } from '../shared/model';
-import { api, authored, getIssue, getSettings, reconcile, request } from './api';
+import type { Issue, Template } from '../shared/model';
+import { api, authored, getIssue, reconcile, request } from './api';
+import { useStudioData } from './studio-data';
 import { useDraft } from './draft';
 import { Assistant } from './editor-assistant';
 import { Blocks } from './editor-blocks';
@@ -32,8 +33,8 @@ function IssueEditor({ seed }: { seed: Issue }) {
   const location = useRoute();
   const deliveryOpen = new URL(location, window.location.origin).searchParams.get('view') === 'delivery';
   const canOpenDelivery = !readOnly;
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
-  const settings = useData(getSettings);
+  const audiences = useStudioData('audiences');
+  const settings = useStudioData('settings');
   const showAssistant = !!settings.data && (settings.data.mailMode !== 'resend' ||
     (settings.data.assistantProvider === 'openai' && settings.data.assistantEnabled !== false));
   const activeScreen = screen === 'assistant' && !showAssistant ? 'edit' : screen;

@@ -1,9 +1,9 @@
 import { useState } from 'react';
+import type { StudioOperator } from '../shared/model';
 import { request } from './api';
 import { Button, Chip, Confirm, Feedback, Field, LoadError, Pending, useAction, useData } from './ui';
 
-export type Operator = { email: string; role: 'owner' | 'editor' };
-type Teammate = Operator & { status: 'active' | 'invited' | 'expired' };
+type Teammate = StudioOperator & { status: 'active' | 'invited' | 'expired' };
 
 export function StudioSignIn({ confirm }: { confirm: boolean }) {
   const action = useAction();
@@ -43,7 +43,7 @@ export function StudioSignIn({ confirm }: { confirm: boolean }) {
   </main>;
 }
 
-export function StudioAccount({ operator }: { operator: Operator }) {
+export function StudioAccount({ operator }: { operator: StudioOperator }) {
   const action = useAction();
   return <div className="studio-account">
     <span className="studio-account-email">{operator.email}</span>

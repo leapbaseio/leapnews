@@ -1,5 +1,5 @@
 import { liveMail } from '../provider/resend';
-import type { Content, Issue, Settings, Template, Theme } from '../../shared/model';
+import type { Content, Issue, IssueSummary, Settings, Template, Theme } from '../../shared/model';
 import { cleanContent, cleanTheme, CoreError, defaultTheme, emptyContent, field, line, mobileTheme, normalizeEmail, object, subjectFrom, validEmail } from './values';
 import { safeUrl } from './render';
 
@@ -34,6 +34,10 @@ export async function getNow(db: D1Database): Promise<string> {
   const now = await db.prepare('SELECT now FROM pilot_clock WHERE id = 1').first<string>('now');
   if (!now) throw new Error('The pilot database clock has not been initialized.');
   return now;
+}
+
+export function readNow(db: D1Database): Promise<string> {
+  return liveMail() ? Promise.resolve(new Date().toISOString()) : getNow(db);
 }
 
 export async function getSettings(db: D1Database): Promise<StudioSettings> {
@@ -201,6 +205,14 @@ export async function requireIssue(db: D1Database, id: string): Promise<StoredIs
 export async function listIssues(db: D1Database): Promise<StoredIssue[]> {
   const result = await db.prepare('SELECT * FROM issues WHERE flow_id IS NULL ORDER BY updated_at DESC, rowid DESC').all<IssueRow>();
   return result.results.map(asIssue);
+}
+
+export async function listIssueSummaries(db: D1Database): Promise<IssueSummary[]> {
+  const result = await db.prepare(`SELECT id,subject,preheader,status,audience_id AS audienceId,
+    scheduled_at AS scheduledAt,updated_at AS updatedAt,delivery_detail AS deliveryDetail,delivery_partial AS deliveryPartial
+    FROM issues WHERE flow_id IS NULL ORDER BY updated_at DESC, rowid DESC`)
+    .all<Omit<IssueSummary, 'deliveryPartial'> & { deliveryPartial: number }>();
+  return result.results.map(row => ({ ...row, deliveryPartial: Boolean(row.deliveryPartial) }));
 }
 
 export interface CreateIssueInput {

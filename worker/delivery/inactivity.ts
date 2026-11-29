@@ -1,5 +1,5 @@
-import { createIssue, getSettings } from '../core/store';
-import { addTime, audienceExists, clock, DAY, eligibility, GRACE_DAYS, invalid, conflict, type Job } from './store';
+import { createIssue, getSettings, readNow } from '../core/store';
+import { addTime, audienceExists, DAY, eligibility, GRACE_DAYS, invalid, conflict, type Job } from './store';
 
 export function inactivityDays(value: unknown) {
   if (value === null || value === undefined || value === '') return 90;
@@ -84,7 +84,7 @@ export async function inactivityHealth(db: D1Database, now: string, days: number
 
 export async function inactivityReview(db: D1Database, audienceId: string, days: number) {
   await audienceExists(db, audienceId);
-  const now = await clock(db);
+  const now = await readNow(db);
   const health = await inactivityHealth(db, now, days);
   const qualified = health.ready ? await db.prepare(`SELECT count(*) AS count FROM members m
     CROSS JOIN (SELECT ? AS cutoff, ? AS tracking_at) rules WHERE m.audience_id=? AND ${inactivityEligible('m')}`)

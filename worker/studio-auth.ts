@@ -16,8 +16,9 @@ const entryPoints = new Set(['/api/studio/sign-in', '/api/studio/confirm']);
 export const studioAuthPublic = (path: string) => authPages.has(path) || entryPoints.has(path);
 
 function permitted(db: D1Database, email: string, now = Date.now()) {
-  return db.prepare(`SELECT email,role FROM studio_members WHERE email=?
-    AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?)`).bind(email, now).first<StudioOperator>();
+  return db.prepare(`SELECT email,role,joined_at FROM studio_members WHERE email=?
+    AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?)`)
+    .bind(email, now).first<StudioOperator & { joined_at: number | null }>();
 }
 
 function studioAuth(env: Bindings) {
@@ -72,8 +73,7 @@ export async function signedInOperator(env: Bindings, headers: Headers): Promise
   const now = Date.now();
   const operator = await permitted(env.DB, session.user.email, now);
   if (!operator) return null;
-  const row = await env.DB.prepare('SELECT joined_at FROM studio_members WHERE email=?').bind(operator.email).first<{ joined_at: number | null }>();
-  if (row?.joined_at != null) return operator;
+  if (operator.joined_at != null) return { email: operator.email, role: operator.role };
   return env.DB.prepare(`UPDATE studio_members SET joined_at=coalesce(joined_at, ?),expires_at=NULL
     WHERE email=? AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?) RETURNING email,role`)
     .bind(now, operator.email, now).first<StudioOperator>();

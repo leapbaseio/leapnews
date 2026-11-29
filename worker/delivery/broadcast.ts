@@ -1,6 +1,6 @@
 import { dmarcCheck, domainAssessment, liveMail } from '../provider/resend';
 import { requireWebhook, webhookSigningSecret } from '../provider/tracking';
-import { getIssue, getSettings, senderReadiness } from '../core/store';
+import { getIssue, getSettings, readNow, senderReadiness } from '../core/store';
 import { renderEmail } from '../core/render';
 import type { Issue } from '../../shared/model';
 import { inactivityEligible, inactivityGraceStart, inactivityHealth, reengagementStillNeeded } from './inactivity';
@@ -79,7 +79,7 @@ export async function preflight(db: D1Database, issue: Issue, audienceId: string
   let confirmed = 0;
   if (audienceId) {
     await audienceExists(db, audienceId);
-    const now = await clock(db);
+    const now = await readNow(db);
     const rules = await recipientRules(db, issue.id, audienceId, now);
     const totals = await db.prepare(`SELECT count(CASE WHEN ${rules.where} THEN 1 END) AS eligible,
       count(CASE WHEN m.status='pending' THEN 1 END) AS pending, count(CASE WHEN m.status='subscribed' THEN 1 END) AS confirmed

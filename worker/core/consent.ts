@@ -3,7 +3,7 @@ import { dispatchNotice } from '../provider/confirmations';
 import { webhookSigningSecret } from '../provider/tracking';
 import type { Audience, Member, MemberState } from '../../shared/model';
 import { escapeHtml, safeUrl } from './render';
-import { audienceExists, firstAudience, getNow, getSettings, senderReadiness } from './store';
+import { audienceExists, firstAudience, getNow, getSettings, readNow, senderReadiness } from './store';
 import { CoreError, field, normalizeEmail, nowOffset, validEmail } from './values';
 
 export interface MemberRow {
@@ -62,7 +62,7 @@ const operatorDue = `m.confirmation_count < 3 AND (m.last_confirmation_at IS NUL
   AND ${noOutstandingNotice}`;
 
 export async function listAudiences(db: D1Database) {
-  const yesterday = nowOffset(await getNow(db), -86400000);
+  const yesterday = nowOffset(await readNow(db), -86400000);
   const { results } = await db.prepare(`SELECT a.id, a.name, count(m.id) AS total,
     count(CASE WHEN m.status = 'subscribed' THEN 1 END) AS subscribed,
     count(CASE WHEN m.status = 'pending' THEN 1 END) AS pending,
@@ -104,7 +104,7 @@ export async function listMembers(db: D1Database, audience: string, query: Recor
   const page = numeric(query.page, 1, 1, 10000);
   const offset = numeric(query.offset, (page - 1) * limit, 0, 5000000);
   const where = filters.join(' AND ');
-  const yesterday = nowOffset(await getNow(db), -86400000);
+  const yesterday = nowOffset(await readNow(db), -86400000);
   const [rows, count] = await db.batch<MemberRow>([
     db.prepare(`SELECT m.*, CASE WHEN ${eligiblePending('m')} AND ${operatorDue}
       THEN CASE WHEN m.confirmation_count = 0 THEN 'first' ELSE 'reminder' END END AS confirmation_due
@@ -307,7 +307,7 @@ export async function signup(db: D1Database, input: Record<string, unknown>, ori
 const confirmationIdentity = `m.confirmation_token = ? AND m.confirmation_expires_at > ? AND ${eligiblePending('m')}`;
 
 export async function canConfirm(db: D1Database, value: string) {
-  return !!await db.prepare(`SELECT m.id FROM members m WHERE ${confirmationIdentity}`).bind(value, await getNow(db)).first();
+  return !!await db.prepare(`SELECT m.id FROM members m WHERE ${confirmationIdentity}`).bind(value, await readNow(db)).first();
 }
 
 export async function confirm(db: D1Database, value: string) {

@@ -1,36 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight, FlaskConical, GitBranch, Mail, Plus, Save, Sparkles, Trash2, Users } from 'lucide-react';
-import type { Audience, GitHubCommit, GitHubSource, Settings } from '../shared/model';
+import type { GitHubCommit, GitHubSource } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
+import type { StudioSettings } from './studio-cache';
+import { useStudioData } from './studio-data';
 import { Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, PageHeading, Pending, useAction, useData } from './ui';
 import { StudioTeam } from './studio-accounts';
 
-interface PilotSettings extends Settings {
-  transport?: 'connected' | 'disconnected' | 'unavailable';
-  crmAvailable?: boolean;
-  trackingStartedAt?: string;
-}
-
-export function SettingsPage({ onSaved, owner }: { onSaved: () => void; owner: boolean }) {
-  const data = useData(() => api<PilotSettings>('/api/settings'));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+export function SettingsPage({ owner }: { owner: boolean }) {
+  const data = useStudioData('settings');
+  const audiences = useStudioData('audiences');
   const action = useAction();
-  const [settings, setSettings] = useState<PilotSettings>();
+  const [edits, setEdits] = useState<Partial<StudioSettings>>({});
+  const settings = data.data && { ...data.data, ...edits };
   const [section, setSection] = useState<'publication' | 'integrations' | 'sources' | 'team'>('publication');
   const needsDomains = data.data?.mailMode === 'resend' && section === 'publication';
-  const domains = useData(() => needsDomains ? api<{ domains: string[] }>('/api/settings/senders') : Promise.resolve(null), String(needsDomains));
-  useEffect(() => { if (data.data) setSettings(data.data); }, [data.data]);
+  const domains = useStudioData(needsDomains ? 'senderDomains' : null);
   if (data.error && !settings) return <LoadError error={data.error} retry={data.refresh} />;
   if (!settings) return <Pending label="Loading publication settings…" />;
   const live = settings.mailMode === 'resend';
   const openAI = settings.assistantProvider === 'openai';
   const showSources = !live || !!settings.githubSourceRepo;
-  const update = (patch: Partial<PilotSettings>) => setSettings((latest) => latest ? { ...latest, ...patch } : latest);
+  const update = (patch: Partial<StudioSettings>) => setEdits((latest) => ({ ...latest, ...patch }));
   const updateSender = (index: number, patch: Partial<{ name: string; email: string }>) => update({ senders: settings.senders?.map((entry, position) => position === index ? { ...entry, ...patch } : entry) });
-  const save = (values: Partial<PilotSettings>) => void action.run(async () => {
-    const stored = await request<PilotSettings>('/api/settings', 'PATCH', values);
-    setSettings((previous) => ({ ...previous, ...values, ...stored }));
-    onSaved();
+  const save = (values: Partial<StudioSettings>) => void action.run(async () => {
+    await request('/api/settings', 'PATCH', values);
+    setEdits((current) => {
+      const remaining = { ...current };
+      for (const key of Object.keys(values) as (keyof StudioSettings)[]) {
+        if (current[key] === values[key]) delete remaining[key];
+      }
+      return remaining;
+    });
   }, 'Settings saved.');
   return <>
     <PageHeading title="Settings" />
@@ -84,7 +85,7 @@ export function SettingsPage({ onSaved, owner }: { onSaved: () => void; owner: b
     }}>
       <div className="two-up">
         <section className="panel stack"><div className="section-heading"><h2><Mail size={18} aria-hidden="true" /> Email transport</h2><Chip state={settings.transport ?? 'connected'} /></div>
-          {live ? <p>Resend sends mail from your verified domain. Scheduled campaigns and welcome flows run automatically.</p> : <><Field label="Simulated connection"><select value={settings.transport ?? 'connected'} onChange={(event) => update({ transport: event.target.value as PilotSettings['transport'] })}><option value="connected">Connected</option><option value="disconnected">Disconnected</option><option value="unavailable">Unavailable</option></select></Field>
+          {live ? <p>Resend sends mail from your verified domain. Scheduled campaigns and welcome flows run automatically.</p> : <><Field label="Simulated connection"><select value={settings.transport ?? 'connected'} onChange={(event) => update({ transport: event.target.value as StudioSettings['transport'] })}><option value="connected">Connected</option><option value="disconnected">Disconnected</option><option value="unavailable">Unavailable</option></select></Field>
           <p>{settings.transport === 'disconnected' ? 'Set the connection to Connected to enable mail handoff.' : settings.transport === 'unavailable' ? 'Restore the simulated connection, then retry outstanding work.' : 'Messages are captured locally. Sender and domain checks run before each send.'}</p>
           <Link className="text-link" href="/studio/lab"><FlaskConical size={16} aria-hidden="true" />Delivery lab <ArrowUpRight size={15} aria-hidden="true" /></Link></>}</section>
         <section className="panel stack"><div className="section-heading"><h2>Tracking</h2><Chip state={settings.tracking ? 'ready' : 'off'}>{settings.tracking ? 'Tracking on' : 'Tracking off'}</Chip></div>

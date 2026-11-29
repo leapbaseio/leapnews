@@ -1,5 +1,6 @@
 import { subjectFrom } from '../shared/email-design';
-import type { Block, Issue, Member, Settings, Theme } from '../shared/model';
+import type { Block, Issue, Member, Theme } from '../shared/model';
+import { closeStudioReads, invalidateStudioRead, setStudioRead, type StudioSettings } from './studio-cache';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly data: Record<string, unknown>) {
@@ -10,14 +11,28 @@ export class ApiError extends Error {
 async function apiResponse(path: string, init?: RequestInit) {
   const response = await fetch(path, init);
   if (response.ok) return response;
-  if (response.status === 401 && location.pathname.startsWith('/studio')) location.replace('/sign-in');
+  if (response.status === 401) {
+    closeStudioReads();
+    if (location.pathname === '/' || location.pathname.startsWith('/studio')) location.replace('/sign-in');
+  }
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
   throw new ApiError(typeof data.error === 'string' ? data.error : 'The studio could not complete that request.', response.status, data);
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await apiResponse(path, init);
-  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+  const data = response.status === 204 ? undefined as T : await response.json() as T;
+  if (init?.method && init.method !== 'GET' && init.method !== 'HEAD') {
+    if (path === '/api/studio/sign-out') closeStudioReads();
+    if (path === '/api/settings') setStudioRead('settings', data as StudioSettings);
+    if (path === '/api/issues' || path.startsWith('/api/issues/') || path.endsWith('/inactivity') || path === '/api/lab/tick') {
+      invalidateStudioRead('campaigns');
+    }
+    if (path === '/api/audiences' || path.startsWith('/api/audiences/') || path === '/api/lab/tick') {
+      invalidateStudioRead('audiences');
+    }
+  }
+  return data;
 }
 
 export async function apiPage<T>(path: string) {
@@ -31,7 +46,6 @@ export function request<T>(path: string, method: string, body?: unknown) {
 }
 
 export const getIssue = (id: string) => api<Issue>('/api/issues/' + encodeURIComponent(id));
-export const getSettings = () => api<Settings>('/api/settings');
 export const localPath = (id: string) => encodeURIComponent(id);
 export const message = (error: unknown) => error instanceof Error ? error.message : 'The studio could not complete that request.';
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Clock3, Mail, Pause, Play, Plus, RotateCcw, Trash2, Zap } from 'lucide-react';
-import type { Audience, Flow, FlowStep, Issue } from '../shared/model';
+import type { Flow, FlowStep, Issue } from '../shared/model';
+import { useStudioData } from './studio-data';
 import { api, dateLabel, getIssue, localPath, request } from './api';
 import { flowPath, issuePath, usePageTitle } from './publication';
 import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, Modal, PageHeading, Pending, Stats, navigate, useAction, useData } from './ui';
@@ -12,7 +13,7 @@ const pathFor = (id: string) => '/api/flows/' + localPath(id);
 
 export function Automations() {
   const flows = useData(() => api<StudioFlow[]>('/api/flows'));
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const [starting, setStarting] = useState(false);
   return <>
     <PageHeading title="Automations" actions={<AddButton onClick={() => setStarting(true)}>New flow</AddButton>} />
@@ -27,7 +28,7 @@ export function Automations() {
 }
 
 function NewFlow({ onClose }: { onClose: () => void }) {
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const action = useAction();
   const [name, setName] = useState('');
   const [audience, setAudience] = useState('');
@@ -59,7 +60,7 @@ export function FlowEditor({ id }: { id: string }) {
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
   const activity = useData(() => api<FlowEvent[]>(address + '/activity'), id);
-  const audiences = useData(() => api<Audience[]>('/api/audiences'));
+  const audiences = useStudioData('audiences');
   const action = useAction();
   const [flow, setFlow] = useState<StudioFlow>();
   const [name, setName] = useState('');

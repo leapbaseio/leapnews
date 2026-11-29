@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Clock3, FlaskConical, Send } from 'lucide-react';
-import type { Audience, Issue } from '../shared/model';
-import { api, dateLabel, getIssue, getSettings, localDateTime, localPath, request } from './api';
+import type { Issue } from '../shared/model';
+import { api, dateLabel, getIssue, localDateTime, localPath, request } from './api';
+import { useStudioData } from './studio-data';
 import { CampaignStatus, issuePath, usePageTitle } from './publication';
 import { Button, Chip, Empty, Feedback, Field, Link, LoadError, Modal, PageHeading, Pending, Stats, useAction, useData } from './ui';
 
-type AudienceCounts = Audience & { pending?: number };
 interface Preflight {
   checks: { label: string; status: string; detail: string }[];
   eligible: number;
@@ -20,8 +20,8 @@ function checkState(status: string) {
 }
 
 export function SendDialog({ issue, flush, onClose, onUpdated }: { issue: Issue; flush: () => Promise<Issue>; onClose: () => void; onUpdated: (value: Issue) => void }) {
-  const settings = useData(getSettings);
-  const audiences = useData(() => api<AudienceCounts[]>('/api/audiences'));
+  const settings = useStudioData('settings');
+  const audiences = useStudioData('audiences');
   const live = settings.data?.mailMode === 'resend';
   const clock = useData(() => api<{ now: string }>('/api/clock').catch(() => ({ now: '' })));
   const action = useAction();
@@ -135,7 +135,7 @@ interface ReportResponse {
 export function Report({ id }: { id: string }) {
   const issue = useData(() => getIssue(id), id);
   const report = useData(() => api<ReportResponse>('/api/issues/' + localPath(id) + '/report'), id);
-  const settings = useData(getSettings);
+  const settings = useStudioData('settings');
   const action = useAction();
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');

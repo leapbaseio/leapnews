@@ -164,7 +164,7 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
 }
 
 test('the owner invites and revokes an individual editor on the shared publication', async t => {
-  const { controls, origin, mf, account, confirm, link, sessionToken, auth, owner, read, post } = await fixture(t);
+  const { controls, db, origin, mf, account, confirm, link, sessionToken, auth, owner, read, post } = await fixture(t);
   const unauth = await mf.dispatchFetch(origin + '/api/settings');
   assert.equal(unauth.status, 401);
   assert.equal(unauth.headers.get('Strict-Transport-Security'), 'max-age=31536000');
@@ -182,6 +182,12 @@ test('the owner invites and revokes an individual editor on the shared publicati
   assert.equal(redirect.headers.get('Location'), origin + '/studio/settings?view=team');
   const session = await read('/api/studio/session');
   assert.deepEqual(session, { email: owner, role: 'owner' });
+  assert.deepEqual((await read('/api/settings')).operator, session);
+  const historicTime = '2000-01-01T00:00:00.000Z';
+  await db.prepare('UPDATE pilot_clock SET now=? WHERE id=1').bind(historicTime).run();
+  assert.ok(Math.abs(Date.parse((await read('/api/clock')).now) - Date.now()) < 5000);
+  await read('/api/audiences');
+  assert.equal(await db.prepare('SELECT now FROM pilot_clock WHERE id=1').first('now'), historicTime);
   const editor = 'editor@example.org';
   assert.equal((await account('/api/studio/sign-in', { email: editor }, undefined, 'https://other.example.org')).status, 403);
   assert.equal((await account('/api/studio/sign-in', { email: editor })).status, 200);
@@ -196,6 +202,10 @@ test('the owner invites and revokes an individual editor on the shared publicati
   const editorCookie = sessionToken(await confirm(inviteToken));
   assert.equal((await confirm(inviteToken)).status, 400);
   const issue = await read('/api/issues', { subject: 'Shared publication edition' });
+  const [summary] = await read('/api/issues?view=summary');
+  assert.equal(summary.id, issue.id);
+  assert.equal(summary.subject, issue.subject);
+  assert.equal('content' in summary || 'theme' in summary, false);
   const editorIssue = await post('/api/issues/' + issue.id, undefined, 'GET', { cookie: editorCookie });
   assert.equal(editorIssue.status, 200);
   assert.equal((await editorIssue.json()).subject, issue.subject);

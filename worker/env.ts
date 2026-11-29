@@ -1,3 +1,6 @@
+import type { StudioOperator } from '../shared/model';
+export type { StudioOperator } from '../shared/model';
+
 export interface Bindings {
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
@@ -15,5 +18,4 @@ export interface Bindings {
   IMAGES: R2Bucket;
   ASSETS: Fetcher;
 }
-export type StudioOperator = { email: string; role: 'owner' | 'editor' };
 export type AppEnv = { Bindings: Bindings; Variables: { operator: StudioOperator } };
