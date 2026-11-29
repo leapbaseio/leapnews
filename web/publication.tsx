@@ -1,158 +1,555 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Clock3, Copy, FilePenLine, Plus, Send, Trash2, Users } from 'lucide-react';
+import {
+  ArrowRight,
+  Clock3,
+  Copy,
+  FilePenLine,
+  Plus,
+  Send,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import type { Issue, IssueSummary, Template } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
 import { useStudioData } from './studio-data';
-import { AddButton, Button, Chip, Confirm, Empty, Feedback, Field, Link, LoadError, Modal, PageHeading, Pending, navigate, useAction, useData } from './ui';
+import {
+  AddButton,
+  Button,
+  Chip,
+  Confirm,
+  Empty,
+  Feedback,
+  Field,
+  Link,
+  LoadError,
+  Modal,
+  PageHeading,
+  Pending,
+  navigate,
+  useAction,
+  useData,
+} from './ui';
 
 export const issuePath = (id: string) => '/studio/mail/' + localPath(id);
 export const flowPath = (id: string) => '/studio/automations/' + localPath(id);
-const campaignState = (issue: IssueSummary) => issue.deliveryPartial ? 'partial' : issue.status;
+const campaignState = (issue: IssueSummary) =>
+  issue.deliveryPartial ? 'partial' : issue.status;
 
 export function CampaignStatus({ issue }: { issue: IssueSummary }) {
-  return issue.deliveryPartial ? <Chip state="warning">Partial send</Chip> : <Chip state={issue.status} />;
+  return issue.deliveryPartial ? (
+    <Chip state="warning">Partial send</Chip>
+  ) : (
+    <Chip state={issue.status} />
+  );
 }
 
-export function NewIssue({ onClose, template }: { onClose: () => void; template?: Template }) {
+export function NewIssue({
+  onClose,
+  template,
+}: {
+  onClose: () => void;
+  template?: Template;
+}) {
   const library = useData(() => api<Template[]>('/api/templates'));
   const [choice, setChoice] = useState(template?.id ?? '');
   const action = useAction();
-  return <Modal title="New campaign" onClose={onClose}>
-    <form className="stack" onSubmit={(event) => {
-      event.preventDefault();
-      void action.run(async () => {
-        const issue = await request<Issue>('/api/issues', 'POST', choice ? { templateId: choice } : {});
-        onClose();
-        navigate(issuePath(issue.id));
-      });
-    }}>
-      <Field label="Starting layout">
-        <select value={choice} onChange={(event) => setChoice(event.target.value)}>
-          <option value="">Blank issue</option>
-          {library.data?.filter((item) => item.builtIn).length ? <optgroup label="Built-in layouts">{library.data.filter((item) => item.builtIn).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</optgroup> : null}
-          {library.data?.filter((item) => !item.builtIn).length ? <optgroup label="Personal layouts">{library.data.filter((item) => !item.builtIn).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</optgroup> : null}
-        </select>
-      </Field>
-      {library.loading && <Pending label="Loading layouts…" />}
-      {library.error && <LoadError error={library.error} retry={library.refresh} />}
-      <Feedback error={action.error} />
-      <div className="actions"><Button onClick={onClose}>Cancel</Button><AddButton type="submit" disabled={action.busy}>{action.busy ? 'Creating…' : 'Create campaign'}</AddButton></div>
-    </form>
-  </Modal>;
+  return (
+    <Modal title="New campaign" onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void action.run(async () => {
+            const issue = await request<Issue>(
+              '/api/issues',
+              'POST',
+              choice ? { templateId: choice } : {},
+            );
+            onClose();
+            navigate(issuePath(issue.id));
+          });
+        }}
+      >
+        <Field label="Starting layout">
+          <select
+            value={choice}
+            onChange={(event) => setChoice(event.target.value)}
+          >
+            <option value="">Blank issue</option>
+            {library.data?.filter((item) => item.builtIn).length ? (
+              <optgroup label="Built-in layouts">
+                {library.data
+                  .filter((item) => item.builtIn)
+                  .map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ) : null}
+            {library.data?.filter((item) => !item.builtIn).length ? (
+              <optgroup label="Personal layouts">
+                {library.data
+                  .filter((item) => !item.builtIn)
+                  .map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ) : null}
+          </select>
+        </Field>
+        {library.loading && <Pending label="Loading layouts…" />}
+        {library.error && (
+          <LoadError error={library.error} retry={library.refresh} />
+        )}
+        <Feedback error={action.error} />
+        <div className="actions">
+          <Button onClick={onClose}>Cancel</Button>
+          <AddButton type="submit" disabled={action.busy}>
+            {action.busy ? 'Creating…' : 'Create campaign'}
+          </AddButton>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 export function Overview() {
   const issues = useStudioData('campaigns');
   const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
-  return <>
-    <PageHeading title="Overview" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
-    <div className="queue-counts" aria-label="Publication totals">
-      {['draft','scheduled','sent'].map(status => <Link key={status} href={'/studio/mail?status=' + status}><span>{status === 'draft' ? 'Drafts' : status === 'sent' ? 'Sent' : 'Scheduled'}</span><strong>{issues.data?.filter(issue => campaignState(issue) === status).length ?? '—'}</strong></Link>)}
-      <Link href="/studio/audience"><span>Confirmed memberships</span><strong>{audiences.data?.reduce((n,a) => n + a.subscribed,0) ?? '—'}</strong></Link>
-    </div>
-    <div className="two-up">
-      <section className="panel stack"><h2>Recent campaigns</h2>
-        {issues.error && <LoadError error={issues.error} retry={issues.refresh} />}
-        {issues.loading && !issues.data && <Pending label="Loading campaigns…" />}
-        {issues.data?.slice(0,5).map(issue => <div className="section-heading" key={issue.id}><Link className="table-link" href={issuePath(issue.id)}>{issue.subject}</Link><CampaignStatus issue={issue} /></div>)}
-        {issues.data?.length === 0 && <p>No campaigns yet.</p>}<Link className="text-link" href="/studio/mail">All campaigns</Link>
-      </section>
-      <section className="panel stack"><h2>Audiences</h2>
-        {audiences.error && <LoadError error={audiences.error} retry={audiences.refresh} />}
-        {audiences.loading && !audiences.data && <Pending label="Loading audiences…" />}
-        {audiences.data?.map(list => <div className="section-heading" key={list.id}><Link className="table-link" href={'/studio/audience?list=' + localPath(list.id)}>{list.name}</Link><span>{list.subscribed} confirmed</span></div>)}
-        {audiences.data?.length === 0 && <p>No audiences yet.</p>}
-      </section>
-    </div>{creating && <NewIssue onClose={() => setCreating(false)} />}
-  </>;
+  return (
+    <>
+      <PageHeading
+        title="Overview"
+        actions={
+          <AddButton onClick={() => setCreating(true)}>New campaign</AddButton>
+        }
+      />
+      <div className="queue-counts" aria-label="Publication totals">
+        {['draft', 'scheduled', 'sent'].map((status) => (
+          <Link key={status} href={'/studio/mail?status=' + status}>
+            <span>
+              {status === 'draft'
+                ? 'Drafts'
+                : status === 'sent'
+                  ? 'Sent'
+                  : 'Scheduled'}
+            </span>
+            <strong>
+              {issues.data?.filter((issue) => campaignState(issue) === status)
+                .length ?? '—'}
+            </strong>
+          </Link>
+        ))}
+        <Link href="/studio/audience">
+          <span>Confirmed memberships</span>
+          <strong>
+            {audiences.data?.reduce((n, a) => n + a.subscribed, 0) ?? '—'}
+          </strong>
+        </Link>
+      </div>
+      <div className="two-up">
+        <section className="panel stack">
+          <h2>Recent campaigns</h2>
+          {issues.error && (
+            <LoadError error={issues.error} retry={issues.refresh} />
+          )}
+          {issues.loading && !issues.data && (
+            <Pending label="Loading campaigns…" />
+          )}
+          {issues.data?.slice(0, 5).map((issue) => (
+            <div className="section-heading" key={issue.id}>
+              <Link className="table-link" href={issuePath(issue.id)}>
+                {issue.subject}
+              </Link>
+              <CampaignStatus issue={issue} />
+            </div>
+          ))}
+          {issues.data?.length === 0 && <p>No campaigns yet.</p>}
+          <Link className="text-link" href="/studio/mail">
+            All campaigns
+          </Link>
+        </section>
+        <section className="panel stack">
+          <h2>Audiences</h2>
+          {audiences.error && (
+            <LoadError error={audiences.error} retry={audiences.refresh} />
+          )}
+          {audiences.loading && !audiences.data && (
+            <Pending label="Loading audiences…" />
+          )}
+          {audiences.data?.map((list) => (
+            <div className="section-heading" key={list.id}>
+              <Link
+                className="table-link"
+                href={'/studio/audience?list=' + localPath(list.id)}
+              >
+                {list.name}
+              </Link>
+              <span>{list.subscribed} confirmed</span>
+            </div>
+          ))}
+          {audiences.data?.length === 0 && <p>No audiences yet.</p>}
+        </section>
+      </div>
+      {creating && <NewIssue onClose={() => setCreating(false)} />}
+    </>
+  );
 }
 export function Mail({ search }: { search: string }) {
   const list = useStudioData('campaigns');
-  const clock = useData(() => api<{ now: string }>('/api/clock').catch(() => ({ now: '' })));
+  const clock = useData(() =>
+    api<{ now: string }>('/api/clock').catch(() => ({ now: '' })),
+  );
   const audiences = useStudioData('audiences');
   const [creating, setCreating] = useState(false);
   const [remove, setRemove] = useState<IssueSummary>();
   const [query, setQuery] = useState('');
   const action = useAction();
   const status = new URLSearchParams(search).get('status') || 'all';
-  const filtered = (list.data ?? []).filter((item) => (status === 'all' || campaignState(item) === status) && (item.subject || 'Untitled issue').toLowerCase().includes(query.toLowerCase()));
-  const duplicate = (issue: IssueSummary) => void action.run(async () => navigate(issuePath((await request<Issue>('/api/issues/' + localPath(issue.id) + '/duplicate', 'POST')).id)));
-  return <>
-    <PageHeading title="Campaigns" actions={<AddButton onClick={() => setCreating(true)}>New campaign</AddButton>} />
-    <section className="queue-counts" aria-label="Campaign totals">
-      {([
-        { label: 'Drafts', status: 'draft', Icon: FilePenLine },
-        { label: 'Scheduled', status: 'scheduled', Icon: Clock3 },
-        { label: 'Sent', status: 'sent', Icon: Send },
-      ] as const).map(({ label, status, Icon }) =>
-        <Link key={status} href={'/studio/mail?status=' + status}>
-          <span><Icon size={15} aria-hidden="true" />{label}</span>
-          <strong>{list.data ? list.data.filter(issue => campaignState(issue) === status).length : '—'}</strong>
+  const filtered = (list.data ?? []).filter(
+    (item) =>
+      (status === 'all' || campaignState(item) === status) &&
+      (item.subject || 'Untitled issue')
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  const duplicate = (issue: IssueSummary) =>
+    void action.run(async () =>
+      navigate(
+        issuePath(
+          (
+            await request<Issue>(
+              '/api/issues/' + localPath(issue.id) + '/duplicate',
+              'POST',
+            )
+          ).id,
+        ),
+      ),
+    );
+  return (
+    <>
+      <PageHeading
+        title="Campaigns"
+        actions={
+          <AddButton onClick={() => setCreating(true)}>New campaign</AddButton>
+        }
+      />
+      <section className="queue-counts" aria-label="Campaign totals">
+        {(
+          [
+            { label: 'Drafts', status: 'draft', Icon: FilePenLine },
+            { label: 'Scheduled', status: 'scheduled', Icon: Clock3 },
+            { label: 'Sent', status: 'sent', Icon: Send },
+          ] as const
+        ).map(({ label, status, Icon }) => (
+          <Link key={status} href={'/studio/mail?status=' + status}>
+            <span>
+              <Icon size={15} aria-hidden="true" />
+              {label}
+            </span>
+            <strong>
+              {list.data
+                ? list.data.filter((issue) => campaignState(issue) === status)
+                    .length
+                : '—'}
+            </strong>
+          </Link>
+        ))}
+        <Link href="/studio/audience">
+          <span>
+            <Users size={15} aria-hidden="true" />
+            Confirmed memberships
+          </span>
+          <strong>
+            {audiences.data
+              ? audiences.data.reduce(
+                  (count, audience) => count + audience.subscribed,
+                  0,
+                )
+              : '—'}
+          </strong>
         </Link>
+      </section>
+      <div className="toolbar">
+        <nav className="tabs" aria-label="Filter issues">
+          {[
+            'all',
+            'draft',
+            'scheduled',
+            'sending',
+            'sent',
+            'partial',
+            'failed',
+          ].map((state) => (
+            <Link
+              aria-current={state === status ? 'page' : undefined}
+              href={
+                '/studio/mail' + (state === 'all' ? '' : '?status=' + state)
+              }
+              key={state}
+            >
+              {state === 'all'
+                ? 'All campaigns'
+                : state === 'partial'
+                  ? 'Partial sends'
+                  : state.charAt(0).toUpperCase() + state.slice(1)}
+            </Link>
+          ))}
+        </nav>
+        <input
+          type="search"
+          aria-label="Search campaigns"
+          placeholder="Search campaigns"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <Feedback error={action.error} />
+      {list.error && <LoadError error={list.error} retry={list.refresh} />}
+      {list.loading && !list.data && <Pending label="Loading issues…" />}
+      {!!filtered.length && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Campaign</th>
+                <th>Status</th>
+                <th>Audience</th>
+                <th>Last edited</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <Link className="table-link" href={issuePath(item.id)}>
+                      {item.subject || 'Untitled issue'}
+                    </Link>
+                    {item.preheader && (
+                      <small className="block-text">{item.preheader}</small>
+                    )}
+                    {item.deliveryDetail && (
+                      <small className="block-text">
+                        {item.deliveryDetail}
+                      </small>
+                    )}
+                  </td>
+                  <td>
+                    <CampaignStatus issue={item} />
+                    {item.scheduledAt && (
+                      <small className="block-text">
+                        {clock.data?.now && clock.data.now >= item.scheduledAt
+                          ? 'Overdue · '
+                          : ''}
+                        {dateLabel(item.scheduledAt, true)}
+                      </small>
+                    )}
+                  </td>
+                  <td>
+                    {audiences.data?.find((list) => list.id === item.audienceId)
+                      ?.name || '—'}
+                  </td>
+                  <td>{dateLabel(item.updatedAt)}</td>
+                  <td>
+                    <div className="row-actions">
+                      {['sending', 'sent', 'failed'].includes(item.status) && (
+                        <Link
+                          className="text-link"
+                          href={issuePath(item.id) + '/report'}
+                        >
+                          Results
+                        </Link>
+                      )}
+                      <Button
+                        variant="quiet"
+                        onClick={() => duplicate(item)}
+                        disabled={action.busy}
+                        aria-label={'Duplicate ' + (item.subject || 'issue')}
+                      >
+                        <Copy size={16} aria-hidden="true" />
+                      </Button>
+                      {item.status !== 'sending' && (
+                        <Button
+                          variant="quiet"
+                          onClick={() => setRemove(item)}
+                          aria-label={'Delete ' + (item.subject || 'issue')}
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-      <Link href="/studio/audience">
-        <span><Users size={15} aria-hidden="true" />Confirmed memberships</span>
-        <strong>{audiences.data ? audiences.data.reduce((count, audience) => count + audience.subscribed, 0) : '—'}</strong>
-      </Link>
-    </section>
-    <div className="toolbar">
-      <nav className="tabs" aria-label="Filter issues">
-        {['all', 'draft', 'scheduled', 'sending', 'sent', 'partial', 'failed'].map((state) => <Link aria-current={state === status ? 'page' : undefined} href={'/studio/mail' + (state === 'all' ? '' : '?status=' + state)} key={state}>{state === 'all' ? 'All campaigns' : state === 'partial' ? 'Partial sends' : state.charAt(0).toUpperCase() + state.slice(1)}</Link>)}
-      </nav>
-      <input type="search" aria-label="Search campaigns" placeholder="Search campaigns" value={query} onChange={(event) => setQuery(event.target.value)} />
-    </div>
-    <Feedback error={action.error} />
-    {list.error && <LoadError error={list.error} retry={list.refresh} />}
-    {list.loading && !list.data && <Pending label="Loading issues…" />}
-    {!!filtered.length && <div className="table-wrap"><table>
-      <thead><tr><th>Campaign</th><th>Status</th><th>Audience</th><th>Last edited</th><th><span className="sr-only">Actions</span></th></tr></thead>
-      <tbody>{filtered.map((item) => <tr key={item.id}>
-        <td><Link className="table-link" href={issuePath(item.id)}>{item.subject || 'Untitled issue'}</Link>{item.preheader && <small className="block-text">{item.preheader}</small>}{item.deliveryDetail && <small className="block-text">{item.deliveryDetail}</small>}</td>
-        <td><CampaignStatus issue={item} />{item.scheduledAt && <small className="block-text">{clock.data?.now && clock.data.now >= item.scheduledAt ? 'Overdue · ' : ''}{dateLabel(item.scheduledAt, true)}</small>}</td>
-        <td>{audiences.data?.find((list) => list.id === item.audienceId)?.name || '—'}</td><td>{dateLabel(item.updatedAt)}</td>
-        <td><div className="row-actions">{['sending', 'sent', 'failed'].includes(item.status) && <Link className="text-link" href={issuePath(item.id) + '/report'}>Results</Link>}
-          <Button variant="quiet" onClick={() => duplicate(item)} disabled={action.busy} aria-label={'Duplicate ' + (item.subject || 'issue')}><Copy size={16} aria-hidden="true" /></Button>
-          {item.status !== 'sending' && <Button variant="quiet" onClick={() => setRemove(item)} aria-label={'Delete ' + (item.subject || 'issue')}><Trash2 size={16} aria-hidden="true" /></Button>}</div></td>
-      </tr>)}</tbody>
-    </table></div>}
-    {!filtered.length && list.data && <Empty title={list.data.length ? 'No matching issues' : 'No campaigns yet'} description={list.data.length ? 'Try another search or status.' : 'Create an issue to start writing.'}>{!list.data.length && <AddButton onClick={() => setCreating(true)}>New campaign</AddButton>}</Empty>}
-    {creating && <NewIssue onClose={() => setCreating(false)} />}
-    {remove && <Confirm title={remove.status === 'draft' ? 'Delete this draft?' : 'Delete this campaign?'} action={remove.status === 'draft' ? 'Delete draft' : 'Delete campaign'} onClose={() => setRemove(undefined)} onConfirm={async () => {
-      await request('/api/issues/' + localPath(remove.id), 'DELETE');
-    }}><p>“{remove.subject || 'Untitled issue'}” will be deleted.{remove.status === 'scheduled' ? ' Its scheduled send will be cancelled.' : ''}</p></Confirm>}
-  </>;
+      {!filtered.length && list.data && (
+        <Empty
+          title={list.data.length ? 'No matching issues' : 'No campaigns yet'}
+          description={
+            list.data.length
+              ? 'Try another search or status.'
+              : 'Create an issue to start writing.'
+          }
+        >
+          {!list.data.length && (
+            <AddButton onClick={() => setCreating(true)}>
+              New campaign
+            </AddButton>
+          )}
+        </Empty>
+      )}
+      {creating && <NewIssue onClose={() => setCreating(false)} />}
+      {remove && (
+        <Confirm
+          title={
+            remove.status === 'draft'
+              ? 'Delete this draft?'
+              : 'Delete this campaign?'
+          }
+          action={
+            remove.status === 'draft' ? 'Delete draft' : 'Delete campaign'
+          }
+          onClose={() => setRemove(undefined)}
+          onConfirm={async () => {
+            await request('/api/issues/' + localPath(remove.id), 'DELETE');
+          }}
+        >
+          <p>
+            “{remove.subject || 'Untitled issue'}” will be deleted.
+            {remove.status === 'scheduled'
+              ? ' Its scheduled send will be cancelled.'
+              : ''}
+          </p>
+        </Confirm>
+      )}
+    </>
+  );
 }
 
 export function Templates() {
   const catalog = useData(() => api<Template[]>('/api/templates'));
   const [creating, setCreating] = useState<Template>();
   const [remove, setRemove] = useState<Template>();
-  return <>
-    <PageHeading title="Templates" actions={<Link className="button button--secondary" href="/studio/mail">Open campaigns <ArrowRight size={16} aria-hidden="true" /></Link>} />
-    {catalog.error && <LoadError error={catalog.error} retry={catalog.refresh} />}
-    {catalog.loading && !catalog.data && <Pending label="Loading the library…" />}
-    {catalog.data && [true, false].map((builtIn) => {
-      const templates = catalog.data!.filter((item) => item.builtIn === builtIn);
-      return <section className="template-section" key={String(builtIn)}>
-        <div className="section-heading"><h2>{builtIn ? 'Built-in layouts' : 'Personal layouts'}</h2><span>{templates.length}</span></div>
-        {templates.length ? <div className="template-grid">{templates.map((item) => <article className="template-card" key={item.id}>
-          <div className="template-art" aria-hidden="true" style={{ background: item.theme.paper }}><iframe title={item.name + ' preview'} src={'/api/templates/' + localPath(item.id) + '/preview'} sandbox="" tabIndex={-1} loading="lazy" /></div>
-          <div className="template-info"><h3>{item.name}</h3>{item.description && <p>{item.description}</p>}
-            <div className="row-actions"><Button onClick={() => setCreating(item)}><Plus size={15} aria-hidden="true" />Use template</Button>
-              {!builtIn && <Button variant="quiet" aria-label={'Delete ' + item.name} onClick={() => setRemove(item)}><Trash2 size={16} aria-hidden="true" /></Button>}</div>
-          </div>
-        </article>)}</div> : <Empty title={builtIn ? 'No built-in layouts available' : 'No personal layouts yet'} description={builtIn ? 'Check your local studio setup and reload.' : 'Use “Save as template” from an open issue to add a design here.'} />}
-      </section>;
-    })}
-    {creating && <NewIssue template={creating} onClose={() => setCreating(undefined)} />}
-    {remove && <Confirm title="Delete saved template?" action="Delete template" onClose={() => setRemove(undefined)} onConfirm={async () => {
-      await request('/api/templates/' + localPath(remove.id), 'DELETE');
-      catalog.refresh();
-    }}><p>“{remove.name}” will be removed from your library. Issues already created from it keep their design.</p></Confirm>}
-  </>;
+  return (
+    <>
+      <PageHeading
+        title="Templates"
+        actions={
+          <Link className="button button--secondary" href="/studio/mail">
+            Open campaigns <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        }
+      />
+      {catalog.error && (
+        <LoadError error={catalog.error} retry={catalog.refresh} />
+      )}
+      {catalog.loading && !catalog.data && (
+        <Pending label="Loading the library…" />
+      )}
+      {catalog.data &&
+        [true, false].map((builtIn) => {
+          const templates = catalog.data!.filter(
+            (item) => item.builtIn === builtIn,
+          );
+          return (
+            <section className="template-section" key={String(builtIn)}>
+              <div className="section-heading">
+                <h2>{builtIn ? 'Built-in layouts' : 'Personal layouts'}</h2>
+                <span>{templates.length}</span>
+              </div>
+              {templates.length ? (
+                <div className="template-grid">
+                  {templates.map((item) => (
+                    <article className="template-card" key={item.id}>
+                      <div
+                        className="template-art"
+                        aria-hidden="true"
+                        style={{ background: item.theme.paper }}
+                      >
+                        <iframe
+                          title={item.name + ' preview'}
+                          src={
+                            '/api/templates/' + localPath(item.id) + '/preview'
+                          }
+                          sandbox=""
+                          tabIndex={-1}
+                          loading="lazy"
+                        />
+                      </div>
+                      <div className="template-info">
+                        <h3>{item.name}</h3>
+                        {item.description && <p>{item.description}</p>}
+                        <div className="row-actions">
+                          <Button onClick={() => setCreating(item)}>
+                            <Plus size={15} aria-hidden="true" />
+                            Use template
+                          </Button>
+                          {!builtIn && (
+                            <Button
+                              variant="quiet"
+                              aria-label={'Delete ' + item.name}
+                              onClick={() => setRemove(item)}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  title={
+                    builtIn
+                      ? 'No built-in layouts available'
+                      : 'No personal layouts yet'
+                  }
+                  description={
+                    builtIn
+                      ? 'Check your local studio setup and reload.'
+                      : 'Use “Save as template” from an open issue to add a design here.'
+                  }
+                />
+              )}
+            </section>
+          );
+        })}
+      {creating && (
+        <NewIssue template={creating} onClose={() => setCreating(undefined)} />
+      )}
+      {remove && (
+        <Confirm
+          title="Delete saved template?"
+          action="Delete template"
+          onClose={() => setRemove(undefined)}
+          onConfirm={async () => {
+            await request('/api/templates/' + localPath(remove.id), 'DELETE');
+            catalog.refresh();
+          }}
+        >
+          <p>
+            “{remove.name}” will be removed from your library. Issues already
+            created from it keep their design.
+          </p>
+        </Confirm>
+      )}
+    </>
+  );
 }
 
 export function usePageTitle(title: string) {
-  useEffect(() => { document.title = title + ' · Leapbase'; }, [title]);
+  useEffect(() => {
+    document.title = title + ' · Leapbase';
+  }, [title]);
 }

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Issue } from '../shared/model';
-import { ApiError, authored, localPath, message, reconcile, request, same, subjectOf } from './api';
+import {
+  ApiError,
+  authored,
+  localPath,
+  message,
+  reconcile,
+  request,
+  same,
+  subjectOf,
+} from './api';
 
 const HISTORY_LIMIT = 50;
 
@@ -32,28 +41,48 @@ export function useDraft(seed: Issue) {
     const save = async () => {
       setSaveError('');
       let races = 0;
-      while (!same(authored(base.current), authored(active.current)) || base.current.audienceId !== active.current.audienceId) {
+      while (
+        !same(authored(base.current), authored(active.current)) ||
+        base.current.audienceId !== active.current.audienceId
+      ) {
         const sentIssue = active.current;
         const basis = base.current;
         setSaveState('saving');
         try {
-          const stored = await request<Issue>('/api/issues/' + localPath(sentIssue.id), 'PATCH', {
-            ...authored(sentIssue), replaceTheme: true, audienceId: sentIssue.audienceId, revision: basis.revision,
-          });
+          const stored = await request<Issue>(
+            '/api/issues/' + localPath(sentIssue.id),
+            'PATCH',
+            {
+              ...authored(sentIssue),
+              replaceTheme: true,
+              audienceId: sentIssue.audienceId,
+              revision: basis.revision,
+            },
+          );
           base.current = stored;
           apply(reconcile(sentIssue, active.current, stored));
           races = 0;
         } catch (failure) {
-          const remote = failure instanceof ApiError && failure.status === 409 ? failure.data.issue as Issue | undefined : undefined;
+          const remote =
+            failure instanceof ApiError && failure.status === 409
+              ? (failure.data.issue as Issue | undefined)
+              : undefined;
           if (remote && races++ < 4) {
             const merged = reconcile(basis, active.current, remote);
             const editor = active.current;
-            if (!same(basis.content, editor.content) && editor.subject === subjectOf(editor) && (remote.subject === subjectOf(remote) || editor.subject !== basis.subject)) {
+            if (
+              !same(basis.content, editor.content) &&
+              editor.subject === subjectOf(editor) &&
+              (remote.subject === subjectOf(remote) ||
+                editor.subject !== basis.subject)
+            ) {
               merged.subject = subjectOf(merged);
             }
             base.current = remote;
             apply(merged);
-            setConflict('Merged changes from another editor. Your edits took precedence where they overlapped.');
+            setConflict(
+              'Merged changes from another editor. Your edits took precedence where they overlapped.',
+            );
             continue;
           }
           setSaveState('error');
@@ -76,13 +105,18 @@ export function useDraft(seed: Issue) {
   const queue = useCallback(() => {
     setSaveState('unsaved');
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { void flush().catch(() => undefined); }, 650);
+    timer.current = window.setTimeout(() => {
+      void flush().catch(() => undefined);
+    }, 650);
   }, [flush]);
 
   function change(update: (issue: Issue) => Issue, key = '') {
     const previous = active.current;
     const next = update(previous);
-    if (!same(previous.content, next.content) && previous.subject === next.subject) {
+    if (
+      !same(previous.content, next.content) &&
+      previous.subject === next.subject
+    ) {
       const before = subjectOf(previous);
       const after = subjectOf(next);
       if (before !== after || previous.subject === before) next.subject = after;
@@ -90,8 +124,15 @@ export function useDraft(seed: Issue) {
     if (same(previous, next)) return;
     if (!same(authored(previous), authored(next))) {
       const time = Date.now();
-      if (!key || key !== lastEdit.current.key || time - lastEdit.current.time > 1100) {
-        undo.current = [...undo.current.slice(1 - HISTORY_LIMIT), { before: previous, after: next }];
+      if (
+        !key ||
+        key !== lastEdit.current.key ||
+        time - lastEdit.current.time > 1100
+      ) {
+        undo.current = [
+          ...undo.current.slice(1 - HISTORY_LIMIT),
+          { before: previous, after: next },
+        ];
       } else {
         const latest = undo.current.at(-1);
         if (latest) latest.after = next;
@@ -112,7 +153,10 @@ export function useDraft(seed: Issue) {
     to.current = [...to.current.slice(1 - HISTORY_LIMIT), edit];
     lastEdit.current = { key: '', time: 0 };
     setHistoryCount({ undo: undo.current.length, redo: redo.current.length });
-    const [starting, intended] = direction === 'undo' ? [edit.after, edit.before] : [edit.before, edit.after];
+    const [starting, intended] =
+      direction === 'undo'
+        ? [edit.after, edit.before]
+        : [edit.before, edit.after];
     const merged = reconcile(starting, intended, active.current);
     apply({ ...active.current, ...authored(merged) });
     queue();
@@ -125,7 +169,11 @@ export function useDraft(seed: Issue) {
 
   useEffect(() => {
     const warning = (event: BeforeUnloadEvent) => {
-      if (same(authored(base.current), authored(active.current)) && base.current.audienceId === active.current.audienceId) return;
+      if (
+        same(authored(base.current), authored(active.current)) &&
+        base.current.audienceId === active.current.audienceId
+      )
+        return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -136,5 +184,15 @@ export function useDraft(seed: Issue) {
     };
   }, [flush]);
 
-  return { issue, change, flush, synchronize, restore, historyCount, saveState, saveError, conflict };
+  return {
+    issue,
+    change,
+    flush,
+    synchronize,
+    restore,
+    historyCount,
+    saveState,
+    saveError,
+    conflict,
+  };
 }

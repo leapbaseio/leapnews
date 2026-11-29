@@ -1,44 +1,76 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import {
+  expect,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 
 export const origin = process.env.PILOT_URL ?? '';
 const pilot = new URL(origin);
-if (pilot.protocol !== 'http:' || pilot.hostname !== '127.0.0.1' || pilot.port === '8846') {
-  throw new Error('Browser tests require an isolated Worker on a separate loopback port.');
+if (
+  pilot.protocol !== 'http:' ||
+  pilot.hostname !== '127.0.0.1' ||
+  pilot.port === '8846'
+) {
+  throw new Error(
+    'Browser tests require an isolated Worker on a separate loopback port.',
+  );
 }
 
 export const runId = randomUUID().slice(0, 8);
-export const navigation = (page: Page) => page.getByRole('navigation', { name: 'Studio', exact: true });
-export const modal = (page: Page, title: string) => page.getByRole('dialog', { name: title, exact: true });
-export const identifier = (page: Page) => new URL(page.url()).pathname.split('/').at(-1)!;
+export const navigation = (page: Page) =>
+  page.getByRole('navigation', { name: 'Studio', exact: true });
+export const modal = (page: Page, title: string) =>
+  page.getByRole('dialog', { name: title, exact: true });
+export const identifier = (page: Page) =>
+  new URL(page.url()).pathname.split('/').at(-1)!;
 
 export async function openSection(page: Page, name: string) {
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
-  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'false') await menu.click();
+  if (
+    (await menu.isVisible()) &&
+    (await menu.getAttribute('aria-expanded')) === 'false'
+  )
+    await menu.click();
   await navigation(page).getByRole('link', { name, exact: true }).click();
 }
 
 export async function createIssue(page: Page) {
-  await page.getByRole('button', { name: 'New campaign', exact: true }).first().click();
-  await modal(page, 'New campaign').getByRole('button', { name: 'Create campaign' }).click();
-  await expect(page.getByRole('heading', { name: 'Untitled issue' })).toBeVisible();
+  await page
+    .getByRole('button', { name: 'New campaign', exact: true })
+    .first()
+    .click();
+  await modal(page, 'New campaign')
+    .getByRole('button', { name: 'Create campaign' })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Untitled issue' }),
+  ).toBeVisible();
   return identifier(page);
 }
 
 export async function addBlock(page: Page, kind: string, where = 'Add block') {
   await page.getByRole('button', { name: where, exact: true }).click();
-  await modal(page, 'Add a block').getByRole('button', { name: kind, exact: true }).click();
+  await modal(page, 'Add a block')
+    .getByRole('button', { name: kind, exact: true })
+    .click();
 }
 
 export async function saveIssue(page: Page) {
   await page.getByRole('button', { name: 'Save now' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Saved$/ }),
+  ).toBeVisible();
 }
 
 export async function createAudience(page: Page, name: string) {
   await openSection(page, 'Audience');
-  await page.getByRole('button', { name: 'New audience', exact: true }).first().click();
+  await page
+    .getByRole('button', { name: 'New audience', exact: true })
+    .first()
+    .click();
   const dialog = modal(page, 'New audience');
   await dialog.getByLabel('Audience name').fill(name);
   await dialog.getByRole('button', { name: 'Create audience' }).click();
@@ -47,33 +79,56 @@ export async function createAudience(page: Page, name: string) {
   return selected.inputValue();
 }
 
-export async function readApi<T>(request: APIRequestContext, path: string): Promise<T> {
+export async function readApi<T>(
+  request: APIRequestContext,
+  path: string,
+): Promise<T> {
   const response = await request.get(path);
   expect(response.ok(), path).toBeTruthy();
   return response.json();
 }
 
 export function rowsFor(scope: Page | Locator, value: string) {
-  return scope.getByRole('row').filter({ has: scope.getByRole('cell', { name: value, exact: true }) });
+  return scope
+    .getByRole('row')
+    .filter({ has: scope.getByRole('cell', { name: value, exact: true }) });
 }
 
 export async function openLab(page: Page) {
-  await page.locator('.sidebar').getByRole('link', { name: 'Delivery lab', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Delivery lab' })).toBeVisible();
+  await page
+    .locator('.sidebar')
+    .getByRole('link', { name: 'Delivery lab', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Delivery lab' }),
+  ).toBeVisible();
 }
 
 export async function advanceClock(page: Page, button: string) {
-  const completed = page.waitForResponse(response => response.url().endsWith('/api/lab/tick') && response.request().method() === 'POST');
+  const completed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/lab/tick') &&
+      response.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: button, exact: true }).click();
   expect((await completed).ok()).toBeTruthy();
-  await expect(page.getByRole('status').filter({ hasText: 'Due work ran' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Due work ran' }),
+  ).toBeVisible();
 }
 
-export async function openMailbox(page: Page, recipient: string, subject: string) {
+export async function openMailbox(
+  page: Page,
+  recipient: string,
+  subject: string,
+) {
   const mailbox = page.getByRole('button', { name: 'Mailbox', exact: true });
-  if (await mailbox.getAttribute('aria-pressed') !== 'true') await mailbox.click();
+  if ((await mailbox.getAttribute('aria-pressed')) !== 'true')
+    await mailbox.click();
   await page.getByRole('searchbox', { name: 'Search mailbox' }).fill(recipient);
-  await rowsFor(page, recipient).getByRole('button', { name: subject, exact: true }).click();
+  await rowsFor(page, recipient)
+    .getByRole('button', { name: subject, exact: true })
+    .click();
   return modal(page, subject);
 }
 
@@ -85,13 +140,23 @@ export async function closeModal(dialog: Locator) {
 export async function widgetHost(snippet: string) {
   const server = createServer((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=UTF-8' });
-    response.end('<!doctype html><html lang="en"><title>Independent signup host</title><main><h1>Independent signup host</h1>' + snippet + '</main></html>');
+    response.end(
+      '<!doctype html><html lang="en"><title>Independent signup host</title><main><h1>Independent signup host</h1>' +
+        snippet +
+        '</main></html>',
+    );
   });
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) =>
+    server.once('error', reject).listen(0, '127.0.0.1', resolve),
+  );
   const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Widget host failed to bind.');
+  if (!address || typeof address === 'string')
+    throw new Error('Widget host failed to bind.');
   return {
     url: 'http://127.0.0.1:' + address.port,
-    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
   };
 }

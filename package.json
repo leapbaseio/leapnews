@@ -7,6 +7,8 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "check": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json",
     "build": "npm run check && vite build && wrangler deploy --dry-run --outdir dist/worker",
     "db:migrate": "wrangler d1 migrations apply DB --local",
@@ -35,6 +37,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
     "axe-core": "4.14.1",
+    "prettier": "3.10.1",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "wrangler": "4.169.1"

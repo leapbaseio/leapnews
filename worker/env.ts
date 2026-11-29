@@ -18,4 +18,7 @@ export interface Bindings {
   IMAGES: R2Bucket;
   ASSETS: Fetcher;
 }
-export type AppEnv = { Bindings: Bindings; Variables: { operator: StudioOperator } };
+export type AppEnv = {
+  Bindings: Bindings;
+  Variables: { operator: StudioOperator };
+};

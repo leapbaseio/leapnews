@@ -13,6 +13,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 960 },
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
-    launchOptions: process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
-  }
+    launchOptions: process.env.CHROMIUM_PATH
+      ? { executablePath: process.env.CHROMIUM_PATH }
+      : {},
+  },
 });
