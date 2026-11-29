@@ -1,0 +1,298 @@
+import type { Issue } from '../../shared/model';
+import { applyContacts, type ImportedContact } from './csv';
+import { getNow, getSettings, requireIssue } from './store';
+import { cleanContent, cleanTheme, CoreError, field, line, mobileTheme, object, subjectFrom } from './values';
+
+interface SourceRow { id: string; repo: string; branch: string; }
+type SourceState = 'connected' | 'disconnected' | 'private' | 'unavailable';
+
+function sourceState(source: SourceRow, connected: boolean): SourceState {
+  if (!connected) return 'disconnected';
+  const name = source.repo.split('/')[1];
+  if (/(?:^|[-_.])(?:private|restricted)(?:$|[-_.])/.test(name)) return 'private';
+  if (/(?:^|[-_.])(?:offline|unavailable|missing)(?:$|[-_.])/.test(name)) return 'unavailable';
+  return 'connected';
+}
+
+export async function listSources(db: D1Database) {
+  const settings = await getSettings(db);
+  const { results } = await db.prepare('SELECT id,repo,branch FROM sources ORDER BY rowid').all<SourceRow>();
+  return results.map(source => ({ ...source, status: sourceState(source, settings.githubEnabled) }));
+}
+
+export async function addSource(db: D1Database, input: Record<string, unknown>) {
+  let repo = field(input.repo, 300).replace(/\/$/, '').replace(/\.git$/i, '');
+  if (/^https?:/i.test(repo)) {
+    try {
+      const parsed = new URL(repo);
+      if (parsed.hostname.toLowerCase() !== 'github.com' || parsed.search || parsed.hash || parsed.username || parsed.password || parsed.port) {
+        throw new Error('Unsupported repository URL');
+      }
+      repo = parsed.pathname.slice(1);
+    } catch {
+      throw new CoreError('Enter a GitHub owner/repository or repository URL.');
+    }
+  }
+  if (!/^[a-z\d](?:[a-z\d-]{0,38})\/[a-z\d_.-]{1,100}$/i.test(repo) || /\/(?:\.|\.\.)$/.test(repo)) {
+    throw new CoreError('Enter a GitHub owner/repository or repository URL.');
+  }
+  repo = repo.toLowerCase();
+  const branch = field(input.branch, 100) || 'main';
+  if (!/^[a-z\d][a-z\d/._-]*$/i.test(branch) || branch.includes('..') || branch.endsWith('/')) throw new CoreError('Enter a valid branch name.');
+  const saved = await db.prepare(`INSERT INTO sources(id,repo,branch,created_at)
+    SELECT ?,?,?,now FROM pilot_clock WHERE id = 1 AND (SELECT count(*) FROM sources) < 10
+    ON CONFLICT(repo) DO NOTHING RETURNING id,repo,branch`).bind(crypto.randomUUID(), repo, branch).first<SourceRow>();
+  if (!saved) {
+    if (await db.prepare('SELECT id FROM sources WHERE repo = ?').bind(repo).first()) {
+      throw new CoreError('This repository is already connected.', 409);
+    }
+    throw new CoreError('Connect up to ten repositories.', 409);
+  }
+  return { ...saved, status: sourceState(saved, (await getSettings(db)).githubEnabled) };
+}
+
+export async function removeSource(db: D1Database, id: string) {
+  if (!(await db.prepare('DELETE FROM sources WHERE id = ?').bind(id).run()).meta.changes) {
+    throw new CoreError('This repository is not configured.', 404);
+  }
+}
+
+function syntheticCommits(source: SourceRow) {
+  const name = source.repo.split('/')[1].replace(/[-_.]+/g, ' ');
+  const changes = [
+    [`Add a materials index to ${name}`, '2030-04-14T15:30:00.000Z'],
+    [`Revise the ${source.branch} release notes and paper samples`, '2030-04-12T10:10:00.000Z'],
+    [`Document keyboard navigation for ${name}`, '2030-04-09T12:45:00.000Z'],
+  ];
+  let fingerprint = 2166136261;
+  for (const character of `${source.repo}:${source.branch}`) fingerprint = Math.imul(fingerprint ^ character.charCodeAt(0), 16777619);
+  return changes.map(([title, date], index) => ({
+    sha: ((fingerprint + index * 199) >>> 0).toString(16).padStart(8, '0'), title, date,
+  }));
+}
+
+export async function listCommits(db: D1Database, id: string, query = '') {
+  const source = (await listSources(db)).find(item => item.id === id);
+  if (!source) throw new CoreError('This repository is not configured.', 404);
+  if (source.status !== 'connected') {
+    const explanation = {
+      disconnected: 'Connect the simulated GitHub integration in Settings.',
+      private: 'The simulated repository is private. Choose a readable repository.',
+      unavailable: 'The simulated repository is unavailable. Choose another repository or retry.',
+    };
+    throw new CoreError(explanation[source.status], 503);
+  }
+  const term = query.trim().toLowerCase();
+  return syntheticCommits(source).filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
+}
+
+type Operation = 'draft' | 'rewrite' | 'design' | 'subject' | 'preheader';
+
+function operationOf(input: Record<string, unknown>, prompt: string): Operation {
+  const requested = field(input.mode, 30).toLowerCase();
+  if (requested && requested !== 'auto') {
+    if (requested === 'style') return 'design';
+    if (requested === 'revise') return 'rewrite';
+    if (['draft','rewrite','design','subject','preheader'].includes(requested)) return requested as Operation;
+    throw new CoreError('Choose draft, rewrite, design, subject or preheader.');
+  }
+  if (input.blockId || /\b(?:rewrite|revise|edit|shorten|tighten|concise)\b/i.test(prompt)) return 'rewrite';
+  if (/\b(?:design|style|color|colour|theme|font|spacing)\b/i.test(prompt)) return 'design';
+  if (/\b(?:preheader|inbox preview)\b/i.test(prompt)) return 'preheader';
+  if (/\bsubject\b/i.test(prompt)) return 'subject';
+  return 'draft';
+}
+
+const examples = ['#263c44', '#f8f0df', '#a34936'] as const;
+function designPrompt(issue: Issue, prompt: string): Issue {
+  const colors = prompt.match(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi) ?? [];
+  const palettes = { cool: examples[0], warm: examples[2], forest: '#40533c', blue: '#315779', red: '#a34936', green: '#426545' };
+  const word = Object.keys(palettes).find(item => new RegExp(`\\b${item}\\b`, 'i').test(prompt)) as keyof typeof palettes | undefined;
+  const key = /\b(?:paper|page background)\b/i.test(prompt) ? 'paper' : /\b(?:surface|card|background)\b/i.test(prompt) ? 'surface' : 'accent';
+  const font = prompt.match(/\b(?:sans|mono|serif)\b/i)?.[0].toLowerCase();
+  const size = prompt.match(/\b(title|body)\s*(?:size)?\s*(?:to\s*)?(\d+)\b/i);
+  const spacing = prompt.match(/\b(padding|spacing|width)\s*(?:to\s*)?(\d+)\b/i);
+  const changes: Record<string, unknown> = {};
+  if (colors[0] || word) changes[key] = colors[0] || palettes[word!];
+  if (colors[1]) changes.surface = colors[1];
+  if (font) changes.font = font;
+  if (size) changes[size[1].toLowerCase() === 'title' ? 'titleSize' : 'bodySize'] = Number(size[2]);
+  if (spacing) changes[spacing[1].toLowerCase()] = Number(spacing[2]);
+  if (!Object.keys(changes).length) { changes.accent = examples[0]; changes.surface = examples[1]; }
+  if (/\bmobile\b/i.test(prompt)) {
+    return { ...issue, mobileTheme: mobileTheme({ ...issue.mobileTheme, ...changes }, issue.theme) };
+  }
+  const theme = cleanTheme(changes, issue.theme);
+  return { ...issue, theme, mobileTheme: mobileTheme(issue.mobileTheme, theme) };
+}
+
+interface ConversationRow {
+  id: string; prompt: string; reply: string; sources: string; operation: Operation; created_at: string;
+}
+
+export async function assistantHistory(db: D1Database, issueId: string) {
+  await requireIssue(db, issueId);
+  const { results } = await db.prepare(`SELECT id,prompt,reply,sources,operation,created_at FROM assistant_history
+    WHERE issue_id = ? ORDER BY rowid DESC LIMIT 75`).bind(issueId).all<ConversationRow>();
+  return results.reverse().map(row => ({ id: row.id, prompt: row.prompt, reply: row.reply, sources: JSON.parse(row.sources),
+    operation: row.operation, createdAt: row.created_at }));
+}
+
+export async function proposeEdit(db: D1Database, input: Record<string, unknown>) {
+  const settings = await getSettings(db);
+  if (!settings.assistantEnabled) throw new CoreError('Enable the simulated assistant in Settings.', 503);
+  if (!settings.assistantAvailable) throw new CoreError('The simulated assistant is temporarily unavailable.', 503);
+  const prompt = field(input.prompt, 2500);
+  if (!prompt) throw new CoreError('Enter an instruction for the assistant.');
+  const raw = object(input.issue);
+  const current = await requireIssue(db, field(raw.id, 128));
+  if (current.revision !== raw.revision) throw new CoreError('Refresh the issue before asking for an assistant edit.', 409);
+  const issue: Issue = {
+    ...current,
+    content: raw.content ? cleanContent(raw.content) : current.content,
+    theme: raw.theme ? cleanTheme(raw.theme, current.theme) : current.theme,
+    preheader: typeof raw.preheader === 'string' ? line(raw.preheader).slice(0, 150) : current.preheader,
+    subject: typeof raw.subject === 'string' ? line(raw.subject).slice(0, 300) : current.subject,
+  };
+  issue.mobileTheme = mobileTheme(Object.hasOwn(raw, 'mobileTheme') ? raw.mobileTheme : current.mobileTheme, issue.theme);
+  const operation = operationOf(input, prompt);
+  const blockId = field(input.blockId, 128);
+  const target = blockId ? issue.content.blocks.find(block => block.id === blockId) : null;
+  if (blockId && !target) throw new CoreError('The selected block no longer exists.');
+  if (target && operation !== 'rewrite') throw new CoreError('Choose rewrite to edit a selected block.');
+
+  let configured = await listSources(db);
+  if (input.sourceIds != null) {
+    if (!Array.isArray(input.sourceIds) || input.sourceIds.some(id => !configured.some(source => source.id === id))) {
+      throw new CoreError('Choose sources currently configured in Settings.');
+    }
+    configured = configured.filter(source => (input.sourceIds as unknown[]).includes(source.id));
+  }
+  const commits = configured.filter(source => source.status === 'connected')
+    .flatMap(source => syntheticCommits(source).map(commit => ({ ...commit, repo: source.repo })))
+    .sort((a, b) => b.date.localeCompare(a.date) || a.repo.localeCompare(b.repo)).slice(0, 4);
+  const sourceLines = commits.map(commit => `${commit.repo} · ${commit.sha} · ${commit.title}`);
+  const sources = operation === 'draft' || operation === 'rewrite' ? sourceLines : [];
+  const topic = line(prompt.replace(/^(?:please\s+)?(?:draft|write|compose|create)(?:\s+an?)?(?:\s+(?:newsletter|issue|draft|email))?(?:\s+(?:about|on|from))?\s*/i, '')).replace(/[.!?]+$/, '');
+  let proposed = issue;
+  let reply = '';
+  if (operation === 'draft') {
+    const title = commits.length ? `Working notes from ${commits[0].repo.split('/')[1].replace(/[-_.]+/g, ' ')}`
+      : (topic ? topic.charAt(0).toUpperCase() + topic.slice(1, 84) : 'Notes from the worktable');
+    const deck = commits.length ? 'A short account of the changes worth carrying into the next edition.' : 'One object, one observation and a small detail worth keeping.';
+    const lead = commits.length ? commits.map(commit => `- ${commit.title} (${commit.repo})`).join('\n')
+      : `Start with a close look at ${topic || 'the work in front of us'}. The revealing part is usually a detail that was easy to miss on the first pass.\n\nTell us what you noticed when you looked again.`;
+    proposed = { ...issue, subject: title, preheader: deck, content: { eyebrow: 'Studio notes', title, deck,
+      blocks: [{ id: crypto.randomUUID(), kind: 'text', text: lead }] } };
+    reply = commits.length ? 'Drafted an opening and a short digest using the linked repository activity.' : 'Drafted an opening, a deck and a first section from your instruction.';
+  } else if (operation === 'design') {
+    proposed = designPrompt(issue, prompt);
+    reply = 'Prepared the requested design changes for review.';
+  } else if (operation === 'subject' || operation === 'preheader') {
+    const explicit = prompt.match(/(?:to|:)\s*["“](.+?)["”]\s*$/i)?.[1];
+    const title = subjectFrom(issue.content);
+    proposed = operation === 'subject'
+      ? { ...issue, subject: line(explicit || (title === 'Untitled issue' ? 'A new note from the studio' : `From the studio • ${title}`)).slice(0, 300) }
+      : { ...issue, preheader: line(explicit || issue.content.deck || `In this edition, ${title.toLowerCase()}.`).slice(0, 150) };
+    reply = operation === 'subject' ? 'Proposed an inbox subject.' : 'Proposed a short inbox preview.';
+  } else {
+    const explicit = prompt.match(/(?:to|:)\s*["“](.+?)["”]\s*$/i)?.[1];
+    const rewrite = (inputText: string) => {
+      if (explicit) return explicit;
+      const text = inputText.replace(/\b(?:really|very|quite|just|actually|basically)\s+/gi, '').trim();
+      const shortened = /\b(?:shorten|brief|concise|tighten)\b/i.test(prompt) ? text.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ') : text;
+      const lead = commits[0] ? `Studio update: ${commits[0].title}.` : 'A detail worth a closer look.';
+      return shortened && shortened !== inputText ? shortened : [shortened, lead].filter(Boolean).join('\n\n');
+    };
+    const writable = new Set(['text','heading','quote','button','list','html']);
+    if (target && !writable.has(target.kind)) throw new CoreError('Select a text-bearing block to rewrite.');
+    const selected = target ?? issue.content.blocks.find(block => writable.has(block.kind));
+    if (!selected) throw new CoreError('Add a text-bearing block to rewrite.');
+    proposed = { ...issue, content: { ...issue.content, blocks: issue.content.blocks.map(block =>
+      block.id === selected.id ? { ...block, text: rewrite(block.text) } : block) } };
+    if (issue.subject === subjectFrom(issue.content)) proposed.subject = subjectFrom(proposed.content);
+    reply = target ? 'Prepared a rewrite for the selected block.' : 'Prepared a rewrite for the first text-bearing block.';
+  }
+
+  const id = crypto.randomUUID();
+  const now = await getNow(db);
+  const written = await db.prepare(`INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at)
+    SELECT ?,id,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`)
+    .bind(id, prompt, reply, JSON.stringify(sources), operation, now, current.id, current.revision).run();
+  if (!written.meta.changes) throw new CoreError('The issue changed. Refresh it and try again.', 409);
+  return { id, prompt, reply, issue: proposed, sources, operation, createdAt: now };
+}
+
+const contacts = [
+  { id: 'crm-001', email: 'mira@example.test', firstName: 'Mira', lastName: 'Kane', eligible: true },
+  { id: 'crm-002', email: 'theo@example.test', firstName: 'Theo', lastName: 'Iqbal', eligible: true },
+  { id: 'crm-003', email: 'arden@example.test', firstName: 'Arden', lastName: 'Lin', eligible: true },
+  { id: 'crm-004', email: 'ruth@example.test', firstName: 'Ruth', lastName: 'Vale', eligible: true },
+  { id: 'crm-005', email: 'eli@example.test', firstName: 'Eli', lastName: 'Mora', eligible: true },
+  { id: 'crm-006', email: 'rory@example.test', firstName: 'Rory', lastName: 'Park', eligible: true },
+  { id: 'crm-007', email: 'jo@example.test', firstName: 'Jo', lastName: 'Bell', eligible: true },
+  { id: 'crm-008', email: 'withdrawn@example.test', firstName: 'Kit', lastName: 'Holt', eligible: false },
+  { id: 'crm-009', email: 'devon@example.test', firstName: 'Devon', lastName: 'Chen', eligible: true },
+  { id: 'crm-010', email: 'jules@example.test', firstName: 'Jules', lastName: 'Park', eligible: true },
+  { id: 'crm-011', email: 'asha@example.test', firstName: 'Asha', lastName: 'Quinn', eligible: true },
+  { id: 'crm-012', email: 'indir@example.test', firstName: 'Indir', lastName: 'Stone', eligible: true },
+  { id: 'crm-013', email: 'ida@example.test', firstName: 'Ida', lastName: 'Powell', eligible: true },
+  { id: 'crm-014', email: 'pax@example.test', firstName: 'Pax', lastName: 'Avery', eligible: true },
+  { id: 'crm-015', email: 'sanvi@example.test', firstName: 'Sanvi', lastName: 'Khan', eligible: true },
+];
+
+async function requireCrm(db: D1Database) {
+  const settings = await getSettings(db);
+  if (!settings.crmEnabled) throw new CoreError('Enable the simulated CRM in Settings.', 503);
+  if (!settings.crmAvailable) throw new CoreError('The simulated CRM is temporarily unavailable.', 503);
+}
+
+export async function listCrm(db: D1Database, query: Record<string, string | undefined>) {
+  await requireCrm(db);
+  const term = (query.q ?? '').trim().toLowerCase();
+  const filtered = contacts.filter(contact => `${contact.email} ${contact.firstName} ${contact.lastName}`.toLowerCase().includes(term));
+  const page = Math.max(1, Number.parseInt(query.page ?? '1', 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(query.limit ?? query.pageSize ?? '10', 10) || 10));
+  const local = await db.prepare(`SELECT email,status FROM members WHERE audience_id = ?
+    UNION SELECT email,'unsubscribed' AS status FROM list_optouts WHERE audience_id = ?
+    UNION SELECT email,'bounced' AS status FROM suppressions`).bind(query.audienceId ?? '', query.audienceId ?? '')
+    .all<{ email: string; status: string }>();
+  const statuses = new Map<string, string>();
+  for (const contact of local.results) {
+    const prior = statuses.get(contact.email);
+    if (!prior || ['bounced','unsubscribed','pending','subscribed'].indexOf(contact.status) < ['bounced','unsubscribed','pending','subscribed'].indexOf(prior)) {
+      statuses.set(contact.email, contact.status);
+    }
+  }
+  return { total: filtered.length, contacts: filtered.slice((page - 1) * limit, page * limit).map(contact => ({
+    ...contact, status: statuses.get(contact.email) ?? (contact.eligible ? 'available' : 'unsubscribed'),
+  })) };
+}
+
+export async function importCrm(db: D1Database, audience: string, input: Record<string, unknown>) {
+  await requireCrm(db);
+  const evidence = field(input.evidence, 2000);
+  if (evidence.length < 12) throw new CoreError('Provide at least 12 characters of consent evidence.');
+  const selected = input.ids;
+  if (!Array.isArray(selected) || selected.length < 1 || selected.length > 200 ||
+      new Set(selected).size !== selected.length || selected.some(id => typeof id !== 'string' || !id)) {
+    throw new CoreError('Select 1 to 200 distinct CRM contacts.');
+  }
+  const inputRows: ImportedContact[] = [];
+  const rejected: { id: string; reason: string }[] = [];
+  let invalid = 0;
+  for (const [index, id] of selected.entries()) {
+    const fresh = contacts.find(contact => contact.id === id);
+    if (!fresh || !fresh.eligible) {
+      if (!fresh) invalid += 1;
+      rejected.push({ id, reason: fresh ? 'The CRM marks this contact withdrawn or ineligible.' : 'The contact no longer exists in the CRM.' });
+      continue;
+    }
+    inputRows.push({ ...fresh, status: 'subscribed', evidence, source: 'crm', consentAt: null, withdrawnAt: null, row: index + 1, contactId: fresh.id });
+  }
+  const { outcomes, ...summary } = await applyContacts(db, audience, inputRows);
+  for (const outcome of outcomes) {
+    if (outcome.outcome === 'suppressed') rejected.push({ id: inputRows.find(row => row.email === outcome.email)!.contactId!, reason: 'The local membership is withdrawn or suppressed.' });
+  }
+  return { ...summary, skipped: rejected.length - invalid + summary.unchanged, invalid, rejected };
+}

@@ -1,0 +1,308 @@
+import type { Content, Issue, Settings, Template, Theme } from '../../shared/model';
+import { cleanContent, cleanTheme, CoreError, defaultTheme, emptyContent, field, line, mobileTheme, normalizeEmail, object, subjectFrom, validEmail } from './values';
+import { safeUrl } from './render';
+
+export type StudioSettings = Settings & {
+  transport: 'connected' | 'disconnected' | 'unavailable';
+  assistantEnabled: boolean;
+  assistantAvailable: boolean;
+  githubEnabled: boolean;
+  crmAvailable: boolean;
+  trackingStartedAt: string;
+};
+
+interface SettingsRow {
+  publication: string;
+  sender_name: string;
+  sender_email: string;
+  footer: string;
+  tracking: number;
+  crm_enabled: number;
+  logo: string;
+  default_audience_id: string;
+  senders: string;
+  transport: StudioSettings['transport'];
+  assistant_enabled: number;
+  assistant_available: number;
+  github_enabled: number;
+  crm_available: number;
+  tracking_started_at: string;
+}
+
+export async function getNow(db: D1Database): Promise<string> {
+  const now = await db.prepare('SELECT now FROM pilot_clock WHERE id = 1').first<string>('now');
+  if (!now) throw new Error('The pilot database clock has not been initialized.');
+  return now;
+}
+
+export async function getSettings(db: D1Database): Promise<StudioSettings> {
+  const row = await db.prepare('SELECT * FROM settings WHERE id = 1').first<SettingsRow>();
+  if (!row) throw new Error('The publication has not been initialized.');
+  return {
+    publication: row.publication,
+    senderName: row.sender_name,
+    senderEmail: row.sender_email,
+    footer: row.footer,
+    tracking: !!row.tracking,
+    crmEnabled: !!row.crm_enabled,
+    logo: row.logo,
+    defaultAudienceId: row.default_audience_id,
+    senders: JSON.parse(row.senders),
+    transport: row.transport,
+    assistantEnabled: !!row.assistant_enabled,
+    assistantAvailable: !!row.assistant_available,
+    githubEnabled: !!row.github_enabled,
+    crmAvailable: !!row.crm_available,
+    trackingStartedAt: row.tracking_started_at,
+  };
+}
+
+export async function audienceExists(db: D1Database, id: string): Promise<void> {
+  if (!await db.prepare('SELECT id FROM audiences WHERE id = ?').bind(id).first()) {
+    throw new CoreError('This audience could not be found.', 404);
+  }
+}
+
+export async function firstAudience(db: D1Database): Promise<string> {
+  const id = await db.prepare('SELECT id FROM audiences ORDER BY rowid LIMIT 1').first<string>('id');
+  if (!id) throw new Error('The first audience has not been initialized.');
+  return id;
+}
+
+export async function updateSettings(db: D1Database, value: unknown): Promise<StudioSettings> {
+  const input = object(value);
+  const changes: Record<string, string | number | null> = {};
+  const textFields = {
+    publication: ['publication', 120], senderName: ['sender_name', 120], senderEmail: ['sender_email', 254],
+    footer: ['footer', 1500], logo: ['logo', 2048],
+  } as const;
+  for (const [key, [column, limit]] of Object.entries(textFields)) {
+    if (!Object.hasOwn(input, key)) continue;
+    let text = field(input[key], limit);
+    if (key === 'publication' && !text) throw new CoreError('Enter a publication name.');
+    if (key === 'senderEmail') {
+      text = normalizeEmail(text);
+      if (text && !validEmail(text)) throw new CoreError('Enter a valid sender address.');
+    }
+    if (key === 'logo' && text && !safeUrl(text)) throw new CoreError('Enter a safe logo URL.');
+    changes[column] = text;
+  }
+  const booleans = {
+    tracking: 'tracking', crmEnabled: 'crm_enabled', assistantEnabled: 'assistant_enabled',
+    assistantAvailable: 'assistant_available', githubEnabled: 'github_enabled', crmAvailable: 'crm_available',
+  };
+  for (const [key, column] of Object.entries(booleans)) {
+    if (!Object.hasOwn(input, key)) continue;
+    if (typeof input[key] !== 'boolean') throw new CoreError(`Invalid setting: ${key}.`);
+    changes[column] = input[key] ? 1 : 0;
+  }
+  if (Object.hasOwn(input, 'transport')) {
+    const transport = input.transport;
+    if (transport !== 'connected' && transport !== 'disconnected' && transport !== 'unavailable') {
+      throw new CoreError('Choose a valid simulation state.');
+    }
+    changes.transport = transport;
+  }
+  if (Object.hasOwn(input, 'defaultAudienceId')) {
+    const audience = field(input.defaultAudienceId, 128);
+    if (audience) await audienceExists(db, audience);
+    changes.default_audience_id = audience || null;
+  }
+  if (Object.hasOwn(input, 'senders')) {
+    if (!Array.isArray(input.senders) || input.senders.length > 15) throw new CoreError('Save up to 15 alternate senders.');
+    const addresses = new Set<string>();
+    changes.senders = JSON.stringify(input.senders.map(item => {
+      const data = object(item);
+      const email = normalizeEmail(data.email);
+      if (!validEmail(email) || addresses.has(email)) throw new CoreError('Use a unique valid address for each sender.');
+      addresses.add(email);
+      return { name: line(field(data.name, 120)), email };
+    }));
+  }
+  const entries = Object.entries(changes);
+  if (entries.length) {
+    const assignments = entries.map(([column]) => `${column} = ?`);
+    if (changes.tracking === 1) {
+      assignments.push('tracking_started_at = CASE WHEN tracking = 0 THEN (SELECT now FROM pilot_clock WHERE id = 1) ELSE tracking_started_at END');
+    }
+    await db.prepare(`UPDATE settings SET ${assignments.join(', ')} WHERE id = 1`).bind(...entries.map(([,value]) => value)).run();
+  }
+  return getSettings(db);
+}
+
+export function senderReadiness(settings: Settings & { transport?: StudioSettings['transport'] }, from?: string) {
+  const addresses = [{ name: settings.senderName, email: settings.senderEmail }, ...(settings.senders ?? [])];
+  const sender = from ? addresses.find(item => item.email === normalizeEmail(from)) ?? null : addresses[0];
+  if (settings.transport === 'disconnected') return { status: 'disconnected', sender, detail: 'Connect simulated email in Settings.' } as const;
+  if (settings.transport === 'unavailable') return { status: 'unavailable', sender, detail: 'Set the simulated transport to Connected in Settings and retry.' } as const;
+  if (!sender?.email || !sender.name) return { status: 'missing', sender: null, detail: 'Save a sender name and address in Settings.' } as const;
+  if (!validEmail(sender.email) || !sender.email.endsWith('@example.test')) {
+    return { status: 'unverified', sender, detail: 'Choose a verified example.test sender for this simulation.' } as const;
+  }
+  return { status: 'ready', sender, detail: 'Sender domain passed the simulated DNS check.' } as const;
+}
+
+interface IssueRow {
+  id: string;
+  subject: string;
+  preheader: string;
+  content: string;
+  theme: string;
+  mobile_theme: string | null;
+  status: Issue['status'];
+  audience_id: string | null;
+  template_id: string | null;
+  scheduled_at: string | null;
+  created_at: string;
+  updated_at: string;
+  flow_id: string | null;
+  inactivity_days: number | null;
+  delivery_detail?: string | null;
+  revision: number;
+}
+
+export type StoredIssue = Issue & { inactivityDays?: number; deliveryDetail?: string | null };
+
+function asIssue(row: IssueRow): StoredIssue {
+  return {
+    id: row.id, subject: row.subject, preheader: row.preheader, content: JSON.parse(row.content),
+    theme: { ...defaultTheme, ...JSON.parse(row.theme) }, status: row.status, audienceId: row.audience_id,
+    templateId: row.template_id, scheduledAt: row.scheduled_at, createdAt: row.created_at,
+    updatedAt: row.updated_at, flowId: row.flow_id, revision: row.revision,
+    mobileTheme: row.mobile_theme ? JSON.parse(row.mobile_theme) : null,
+    ...(row.inactivity_days == null ? {} : { inactivityDays: row.inactivity_days }),
+    deliveryDetail: row.delivery_detail ?? null,
+  };
+}
+
+export async function getIssue(db: D1Database, id: string): Promise<StoredIssue | null> {
+  const row = await db.prepare('SELECT * FROM issues WHERE id = ?').bind(id).first<IssueRow>();
+  return row && asIssue(row);
+}
+
+export async function requireIssue(db: D1Database, id: string): Promise<StoredIssue> {
+  const issue = await getIssue(db, id);
+  if (!issue) throw new CoreError('This issue could not be found.', 404);
+  return issue;
+}
+
+export async function listIssues(db: D1Database): Promise<StoredIssue[]> {
+  const result = await db.prepare('SELECT * FROM issues WHERE flow_id IS NULL ORDER BY updated_at DESC, rowid DESC').all<IssueRow>();
+  return result.results.map(asIssue);
+}
+
+export interface CreateIssueInput {
+  templateId?: string | null;
+  audienceId?: string | null;
+  flowId?: string | null;
+  subject?: string;
+  content?: Content;
+  inactivityDays?: number;
+}
+
+export async function createIssue(db: D1Database, input: CreateIssueInput): Promise<StoredIssue> {
+  const template = input.templateId ? await requireTemplate(db, input.templateId) : null;
+  const content = input.content ? cleanContent(input.content) : template?.content ?? emptyContent;
+  const theme = template?.theme ?? defaultTheme;
+  const settings = await getSettings(db);
+  const audience = input.audienceId ?? settings.defaultAudienceId ?? await firstAudience(db);
+  await audienceExists(db, audience);
+  const now = await getNow(db);
+  const row = await db.prepare(`INSERT INTO issues
+    (id,subject,content,theme,audience_id,template_id,flow_id,inactivity_days,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *`).bind(crypto.randomUUID(), line(field(input.subject, 300)) || subjectFrom(content),
+      JSON.stringify(content), JSON.stringify(theme), audience, template?.id ?? null, input.flowId ?? null, input.inactivityDays ?? null, now, now).first<IssueRow>();
+  if (!row) throw new Error('Issue insert returned no row.');
+  return asIssue(row);
+}
+
+export async function duplicateIssue(db: D1Database, id: string): Promise<StoredIssue> {
+  await requireIssue(db, id);
+  const row = await db.prepare(`INSERT INTO issues
+    (id,subject,preheader,content,theme,mobile_theme,audience_id,template_id,created_at,updated_at)
+    SELECT ?,subject,preheader,content,theme,mobile_theme,audience_id,template_id,pilot_clock.now,pilot_clock.now
+    FROM issues CROSS JOIN pilot_clock WHERE issues.id = ? AND pilot_clock.id = 1 RETURNING *`)
+    .bind(crypto.randomUUID(), id).first<IssueRow>();
+  if (!row) throw new CoreError('This issue could not be found.', 404);
+  return asIssue(row);
+}
+
+export async function updateIssue(db: D1Database, current: StoredIssue, value: unknown): Promise<StoredIssue | null> {
+  const input = object(value);
+  const content = Object.hasOwn(input, 'content') ? cleanContent(input.content) : current.content;
+  const theme = Object.hasOwn(input, 'theme') ? cleanTheme(input.theme, current.theme) : current.theme;
+  const mobile = mobileTheme(Object.hasOwn(input, 'mobileTheme') ? input.mobileTheme : current.mobileTheme, theme);
+  const subject = Object.hasOwn(input, 'subject')
+    ? line(field(input.subject, 300)) || subjectFrom(content)
+    : (Object.hasOwn(input, 'content') && current.subject === subjectFrom(current.content) ? subjectFrom(content) : current.subject);
+  const preheader = Object.hasOwn(input, 'preheader') ? line(field(input.preheader, 150)) : current.preheader;
+  let audience = current.audienceId;
+  if (Object.hasOwn(input, 'audienceId') && !current.flowId) {
+    audience = field(input.audienceId, 128) || null;
+    if ((current.status === 'sending' || current.status === 'scheduled') && audience !== current.audienceId) throw new CoreError('The queued issue keeps its selected audience.', 409);
+    if (current.inactivityDays != null && audience !== current.audienceId) throw new CoreError('This inactivity review belongs to its original audience.');
+    if (audience) await audienceExists(db, audience);
+  }
+  const row = await db.prepare(`UPDATE issues SET subject = ?, preheader = ?, content = ?, theme = ?, mobile_theme = ?,
+      audience_id = ?, revision = revision + 1, updated_at = (SELECT now FROM pilot_clock WHERE id = 1)
+    WHERE id = ? AND revision = ? RETURNING *`)
+    .bind(subject, preheader, JSON.stringify(content), JSON.stringify(theme), mobile ? JSON.stringify(mobile) : null, audience,
+      current.id, current.revision).first<IssueRow>();
+  return row && asIssue(row);
+}
+
+export async function deleteIssue(db: D1Database, id: string): Promise<void> {
+  const result = await db.prepare("DELETE FROM issues WHERE id = ? AND status = 'draft' AND flow_id IS NULL").bind(id).run();
+  if (!result.meta.changes) {
+    await requireIssue(db, id);
+    throw new CoreError('Only ordinary draft issues can be deleted from Mail.', 409);
+  }
+}
+
+interface TemplateRow {
+  id: string;
+  name: string;
+  description: string;
+  built_in: number;
+  content: string;
+  theme: string;
+}
+
+function asTemplate(row: TemplateRow): Template {
+  return {
+    id: row.id, name: row.name, description: row.description, builtIn: !!row.built_in, content: JSON.parse(row.content),
+    theme: { ...defaultTheme, ...JSON.parse(row.theme) },
+  };
+}
+
+export async function listTemplates(db: D1Database): Promise<Template[]> {
+  const result = await db.prepare('SELECT * FROM templates ORDER BY built_in DESC, rowid').all<TemplateRow>();
+  return result.results.map(asTemplate);
+}
+
+export async function requireTemplate(db: D1Database, id: string): Promise<Template> {
+  const row = await db.prepare('SELECT * FROM templates WHERE id = ?').bind(id).first<TemplateRow>();
+  if (!row) throw new CoreError('This template could not be found.', 404);
+  return asTemplate(row);
+}
+
+export async function saveTemplate(db: D1Database, input: Record<string, unknown>): Promise<Template> {
+  const id = field(input.issueId, 128);
+  const name = line(field(input.name, 120));
+  if (!name) throw new CoreError('Enter a template name.');
+  const issue = await requireIssue(db, id);
+  if (input.revision != null && input.revision !== issue.revision) throw new CoreError('Save the latest issue revision before creating a template.', 409);
+  const row = await db.prepare(`INSERT INTO templates(id,name,description,content,theme,created_at)
+    VALUES(?,?,?,?,?,(SELECT now FROM pilot_clock WHERE id = 1)) RETURNING *`)
+    .bind(crypto.randomUUID(), name, field(input.description, 400), JSON.stringify(issue.content), JSON.stringify(issue.theme)).first<TemplateRow>();
+  if (!row) throw new Error('Template insert returned no row.');
+  return asTemplate(row);
+}
+
+export async function deleteTemplate(db: D1Database, id: string): Promise<void> {
+  const result = await db.prepare('DELETE FROM templates WHERE id = ? AND built_in = 0').bind(id).run();
+  if (!result.meta.changes) {
+    await requireTemplate(db, id);
+    throw new CoreError('Built-in templates are read-only.', 409);
+  }
+}
