@@ -125,7 +125,8 @@ export async function createMember(db: D1Database, audience: string, input: Reco
   const [created] = await db.batch<MemberRow>([
     db.prepare(`INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,evidence,
         unsubscribe_token,created_at,withdrawn_at,consent_at)
-      SELECT ?,?,?,?,?,CASE WHEN s.email IS NOT NULL OR o.reason = 'import-bounce' THEN 'bounced'
+      SELECT ?,?,?,?,?,CASE WHEN s.reason = 'complaint' THEN 'unsubscribed'
+        WHEN s.email IS NOT NULL OR o.reason = 'import-bounce' THEN 'bounced'
         WHEN o.email IS NOT NULL THEN 'unsubscribed' WHEN ? THEN 'subscribed' ELSE 'pending' END,
         'manual',?,?,pilot_clock.now,COALESCE(s.created_at,o.created_at),
         CASE WHEN ? AND s.email IS NULL AND o.email IS NULL THEN pilot_clock.now END

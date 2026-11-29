@@ -167,7 +167,7 @@ const data = `WITH incoming AS (
       json_extract(value,'$.contactId') AS contact_id, json_extract(value,'$.event') AS event
     FROM json_each(?)
   ), candidate AS (
-    SELECT i.*, m.id AS existing, CASE WHEN s.email IS NOT NULL THEN 'bounced'
+    SELECT i.*, m.id AS existing, CASE WHEN s.reason = 'complaint' THEN 'unsubscribed' WHEN s.email IS NOT NULL THEN 'bounced'
       WHEN i.status = 'bounced' OR m.status = 'bounced' OR o.reason = 'import-bounce' THEN 'bounced'
       WHEN o.email IS NOT NULL OR i.status = 'unsubscribed' OR m.status = 'unsubscribed' THEN 'unsubscribed'
       WHEN m.status = 'subscribed' THEN 'subscribed' ELSE i.status END AS resolved,
@@ -195,7 +195,8 @@ export async function applyContacts(db: D1Database, audience: string, items: Imp
   const update = db.prepare(`${data} UPDATE members AS m SET status = c.resolved,
     first_name = CASE WHEN m.first_name = '' THEN c.first_name ELSE m.first_name END,
     last_name = CASE WHEN m.last_name = '' THEN c.last_name ELSE m.last_name END,
-    evidence = CASE WHEN m.evidence = '' THEN c.evidence ELSE m.evidence END,
+    evidence = CASE WHEN m.status = 'pending' AND c.resolved = 'subscribed' AND m.consent_at IS NULL THEN c.evidence
+      WHEN m.evidence = '' THEN c.evidence ELSE m.evidence END,
     source = CASE WHEN m.consent_at IS NULL AND m.status != c.resolved THEN c.source ELSE m.source END,
     consent_at = COALESCE(m.consent_at, CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?)
       WHEN c.resolved IN ('bounced','unsubscribed') THEN c.consent_at END),

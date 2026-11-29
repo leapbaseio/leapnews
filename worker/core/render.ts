@@ -97,11 +97,12 @@ function cleanStyle(input: string, prefix: string): string {
 
 function sanitizeHtml(input: string, prefix: string, origin?: string): string {
   type Child = DefaultTreeAdapterMap['childNode'];
-  const walk = (node: Child): string => {
+  const walk = (node: Child, depth: number): string => {
+    if (depth > 100) return '';
     if ('value' in node) return escapeHtml(node.value);
     if (!('tagName' in node) || dropTree.has(node.tagName)) return '';
     const name = node.tagName;
-    const children = node.childNodes.map(walk).join('');
+    const children = node.childNodes.map(child => walk(child, depth + 1)).join('');
     if (!allowedTags.has(name) || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return children;
     const attrs = node.attrs.flatMap(({ name: key, value }) => {
       if ((name === 'a' && key === 'href') || (name === 'img' && key === 'src')) {
@@ -124,7 +125,7 @@ function sanitizeHtml(input: string, prefix: string, origin?: string): string {
     const start = `<${name}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     return voidTags.has(name) ? start : `${start}${children}</${name}>`;
   };
-  return parseFragment(input).childNodes.map(walk).join('');
+  return parseFragment(input).childNodes.map(node => walk(node, 0)).join('');
 }
 
 function authorHtml(input: string, recipient: Recipient | undefined, origin: string | undefined, markdown: boolean) {

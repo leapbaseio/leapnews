@@ -20,7 +20,7 @@ export function field(value: unknown, limit: number): string {
 }
 
 export function line(value: string): string {
-  return value.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  return value.replace(/\s*[\v\f\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
 }
 
 export function normalizeEmail(value: unknown): string {

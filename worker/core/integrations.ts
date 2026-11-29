@@ -268,8 +268,8 @@ export async function listCrm(db: D1Database, query: Record<string, string | und
   const page = Math.max(1, Number.parseInt(query.page ?? '1', 10) || 1);
   const limit = Math.min(100, Math.max(1, Number.parseInt(query.limit ?? query.pageSize ?? '10', 10) || 10));
   const local = await db.prepare(`SELECT email,status FROM members WHERE audience_id = ?
-    UNION SELECT email,'unsubscribed' AS status FROM list_optouts WHERE audience_id = ?
-    UNION SELECT email,'bounced' AS status FROM suppressions`).bind(query.audienceId ?? '', query.audienceId ?? '')
+    UNION SELECT email,CASE WHEN reason = 'import-bounce' THEN 'bounced' ELSE 'unsubscribed' END FROM list_optouts WHERE audience_id = ?
+    UNION SELECT email,CASE WHEN reason = 'complaint' THEN 'unsubscribed' ELSE 'bounced' END FROM suppressions`).bind(query.audienceId ?? '', query.audienceId ?? '')
     .all<{ email: string; status: string }>();
   const statuses = new Map<string, string>();
   for (const contact of local.results) {
