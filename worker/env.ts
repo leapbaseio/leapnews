@@ -1,6 +1,10 @@
 export interface Bindings {
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
+  GITHUB_SOURCES_REPO?: string;
+  GITHUB_SOURCES_APP_ID?: string;
+  GITHUB_SOURCES_INSTALLATION_ID?: string;
+  GITHUB_SOURCES_PRIVATE_KEY?: string;
   MAIL_MODE?: 'capture' | 'resend';
   RESEND_API_KEY?: string;
   RESEND_WEBHOOK_SECRET?: string;

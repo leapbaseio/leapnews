@@ -1,4 +1,5 @@
-import type { Issue } from '../../shared/model';
+import type { GitHubSource, Issue } from '../../shared/model';
+import { githubSourcesConfig, readGitHubCommits } from '../provider/github';
 import { openAIConfig, proposeWithOpenAI, type EditorialOperation } from '../provider/openai';
 import { liveMail } from '../provider/resend';
 import { applyContacts, type ImportedContact } from './csv';
@@ -6,7 +7,7 @@ import { getNow, getSettings, requireIssue } from './store';
 import { cleanContent, cleanTheme, CoreError, field, line, mobileTheme, object, subjectFrom } from './values';
 
 interface SourceRow { id: string; repo: string; branch: string; }
-type SourceState = 'connected' | 'disconnected' | 'private' | 'unavailable';
+type SourceState = GitHubSource['status'];
 
 function sourceState(source: SourceRow, connected: boolean): SourceState {
   if (!connected) return 'disconnected';
@@ -16,8 +17,15 @@ function sourceState(source: SourceRow, connected: boolean): SourceState {
   return 'connected';
 }
 
-export async function listSources(db: D1Database) {
+export async function listSources(db: D1Database): Promise<GitHubSource[]> {
   const settings = await getSettings(db);
+  const live = liveMail();
+  if (live) {
+    const github = githubSourcesConfig(live);
+    if (!github) return [];
+    const { results } = await db.prepare('SELECT id,repo,branch FROM sources WHERE repo = ?').bind(github.repo).all<SourceRow>();
+    return results.map(source => ({ ...source, status: settings.githubEnabled ? 'connected' : 'disconnected' }));
+  }
   const { results } = await db.prepare('SELECT id,repo,branch FROM sources ORDER BY rowid').all<SourceRow>();
   return results.map(source => ({ ...source, status: sourceState(source, settings.githubEnabled) }));
 }
@@ -41,6 +49,14 @@ export async function addSource(db: D1Database, input: Record<string, unknown>) 
   repo = repo.toLowerCase();
   const branch = field(input.branch, 100) || 'main';
   if (!/^[a-z\d][a-z\d/._-]*$/i.test(branch) || branch.includes('..') || branch.endsWith('/')) throw new CoreError('Enter a valid branch name.');
+  const live = liveMail();
+  const settings = await getSettings(db);
+  if (live) {
+    const github = githubSourcesConfig(live);
+    if (!github || github.repo !== repo) throw new CoreError('Choose the repository assigned to the GitHub App.');
+    if (!settings.githubEnabled) throw new CoreError('Enable GitHub Sources in Settings first.', 503);
+    await readGitHubCommits(github, branch, 1);
+  }
   const saved = await db.prepare(`INSERT INTO sources(id,repo,branch,created_at)
     SELECT ?,?,?,now FROM pilot_clock WHERE id = 1 AND (SELECT count(*) FROM sources) < 10
     ON CONFLICT(repo) DO NOTHING RETURNING id,repo,branch`).bind(crypto.randomUUID(), repo, branch).first<SourceRow>();
@@ -50,11 +66,14 @@ export async function addSource(db: D1Database, input: Record<string, unknown>) 
     }
     throw new CoreError('Connect up to ten repositories.', 409);
   }
-  return { ...saved, status: sourceState(saved, (await getSettings(db)).githubEnabled) };
+  return { ...saved, status: live ? 'connected' : sourceState(saved, settings.githubEnabled) };
 }
 
 export async function removeSource(db: D1Database, id: string) {
-  if (!(await db.prepare('DELETE FROM sources WHERE id = ?').bind(id).run()).meta.changes) {
+  const live = liveMail();
+  const repo = live ? githubSourcesConfig(live)?.repo : null;
+  if ((live && !repo) ||
+      !(await db.prepare('DELETE FROM sources WHERE id = ? AND (? IS NULL OR repo = ?)').bind(id, repo, repo).run()).meta.changes) {
     throw new CoreError('This repository is not configured.', 404);
   }
 }
@@ -76,16 +95,32 @@ function syntheticCommits(source: SourceRow) {
 export async function listCommits(db: D1Database, id: string, query = '') {
   const source = (await listSources(db)).find(item => item.id === id);
   if (!source) throw new CoreError('This repository is not configured.', 404);
+  const github = githubSourcesConfig(liveMail());
   if (source.status !== 'connected') {
     const explanation = {
-      disconnected: 'Connect the simulated GitHub integration in Settings.',
+      disconnected: github ? 'Enable GitHub Sources in Settings.' : 'Connect the simulated GitHub integration in Settings.',
       private: 'The simulated repository is private. Choose a readable repository.',
       unavailable: 'The simulated repository is unavailable. Choose another repository or retry.',
     };
     throw new CoreError(explanation[source.status], 503);
   }
   const term = query.trim().toLowerCase();
-  return syntheticCommits(source).filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
+  const commits = github ? await readGitHubCommits(github, source.branch) : syntheticCommits(source);
+  return commits.filter(commit => !term || `${commit.sha} ${commit.title}`.toLowerCase().includes(term));
+}
+
+async function liveRepositoryContext(db: D1Database, ids: unknown) {
+  if (ids == null || (Array.isArray(ids) && !ids.length)) return [];
+  if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') {
+    throw new CoreError('Choose the GitHub source configured in Settings.');
+  }
+  const github = githubSourcesConfig(liveMail());
+  const source = github && (await listSources(db)).find(item => item.id === ids[0]);
+  if (!github || !source) throw new CoreError('Choose the GitHub source configured in Settings.');
+  if (source.status !== 'connected') throw new CoreError('Enable GitHub Sources in Settings.', 503);
+  const commits = await readGitHubCommits(github, source.branch, 5);
+  if (!commits.length) throw new CoreError('The selected GitHub branch has no recent commit subjects.');
+  return commits.map(({ sha, title, date }) => ({ repo: source.repo, branch: source.branch, sha, title, date }));
 }
 
 type Operation = EditorialOperation;
@@ -286,19 +321,18 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
   if (targets.size && initialOperation && !['rewrite','design','image','answer'].includes(initialOperation)) {
     throw new CoreError('Choose rewrite, design or image placement for selected blocks.');
   }
-  if (live && input.sourceIds != null && (!Array.isArray(input.sourceIds) || input.sourceIds.length)) {
-    throw new CoreError('Provide repository notes in the prompt to use them in a live proposal.');
-  }
-
   let operation = initialOperation ?? 'draft';
   let proposed = issue;
   let reply = '';
   let sources: string[] = [];
   if (openai && operation !== 'image') {
+    const repositoryCommits = await liveRepositoryContext(db, input.sourceIds);
+    sources = repositoryCommits.map(commit => `${commit.repo}@${commit.branch} · ${commit.sha.slice(0, 8)} · ${commit.title}`);
     const { results } = await db.prepare(`SELECT prompt,reply FROM assistant_history
-      WHERE issue_id=? AND provider='openai' ORDER BY rowid DESC LIMIT 6`).bind(issue.id).all<{ prompt: string; reply: string }>();
+      WHERE issue_id=? AND provider='openai' AND (sources='[]' OR ?) ORDER BY rowid DESC LIMIT 6`)
+      .bind(issue.id, repositoryCommits.length ? 1 : 0).all<{ prompt: string; reply: string }>();
     const history = results.reverse().map(turn => ({ prompt: turn.prompt.slice(0, 1200), reply: turn.reply.slice(0, 1200) }));
-    ({ operation, proposed, reply } = await proposeWithOpenAI(openai, { prompt, mode: initialOperation, issue, targets, history }));
+    ({ operation, proposed, reply } = await proposeWithOpenAI(openai, { prompt, mode: initialOperation, issue, targets, history, repositoryCommits }));
   } else if (!live) {
     ({ proposed, reply, sources } = await simulateEdit(db, input, issue, prompt, targets, operation));
   }

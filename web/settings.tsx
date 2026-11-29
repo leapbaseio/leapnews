@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, FlaskConical, GitBranch, Mail, Plus, Save, Sparkles, Trash2, Users } from 'lucide-react';
-import type { Audience, Settings } from '../shared/model';
+import type { Audience, GitHubCommit, GitHubSource, Settings } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
 import { Button, Chip, Confirm, Empty, Feedback, Field, IconButton, Link, LoadError, PageHeading, Pending, useAction, useData } from './ui';
 
 interface PilotSettings extends Settings {
   transport?: 'connected' | 'disconnected' | 'unavailable';
-  githubEnabled?: boolean;
   crmAvailable?: boolean;
   trackingStartedAt?: string;
 }
-interface Source { id: string; repo: string; branch: string; status?: string }
-interface Commit { sha: string; title: string; date: string }
 
 export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   const data = useData(() => api<PilotSettings>('/api/settings'));
@@ -26,6 +23,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   if (!settings) return <Pending label="Loading publication settings…" />;
   const live = settings.mailMode === 'resend';
   const openAI = settings.assistantProvider === 'openai';
+  const showSources = !live || !!settings.githubSourceRepo;
   const update = (patch: Partial<PilotSettings>) => setSettings((latest) => latest ? { ...latest, ...patch } : latest);
   const updateSender = (index: number, patch: Partial<{ name: string; email: string }>) => update({ senders: settings.senders?.map((entry, position) => position === index ? { ...entry, ...patch } : entry) });
   const save = (values: Partial<PilotSettings>) => void action.run(async () => {
@@ -36,7 +34,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   return <>
     <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and integrations.' : 'Manage publication identity, senders, and local integrations.'} />
     <div className="toolbar"><nav aria-label="Settings sections" className="tabs">
-      {(['publication', 'integrations', 'sources'] as const).filter(item => !live || item !== 'sources').map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
+      {(['publication', 'integrations', 'sources'] as const).filter(item => showSources || item !== 'sources').map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
     </nav></div>
     <Feedback error={action.error || data.error} note={action.note} />
     {section === 'publication' && <form className="stack" onSubmit={(event) => {
@@ -111,7 +109,8 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
       </div>
       <div><Button variant="primary" type="submit" disabled={action.busy}><Save size={16} aria-hidden="true" />{action.busy ? 'Saving…' : 'Save integrations'}</Button></div>
     </form>}
-    {section === 'sources' && !live && <Sources enabled={settings.githubEnabled !== false} onToggle={(githubEnabled) => save({ githubEnabled })} updating={action.busy} />}
+    {section === 'sources' && showSources && <Sources enabled={settings.githubEnabled !== false} liveRepo={settings.githubSourceRepo}
+      onToggle={(githubEnabled) => save({ githubEnabled })} updating={action.busy} />}
   </>;
 }
 
@@ -173,37 +172,40 @@ function LiveTracking() {
   </div>;
 }
 
-function Sources({ enabled, onToggle, updating }: { enabled: boolean; onToggle: (enabled: boolean) => void; updating: boolean }) {
-  const sources = useData(() => api<Source[]>('/api/sources'));
+function Sources({ enabled, liveRepo, onToggle, updating }: { enabled: boolean; liveRepo?: string | null; onToggle: (enabled: boolean) => void; updating: boolean }) {
+  const sources = useData(() => api<GitHubSource[]>('/api/sources'), String(enabled));
   const action = useAction();
-  const [remove, setRemove] = useState<Source>();
+  const [remove, setRemove] = useState<GitHubSource>();
   const [repo, setRepo] = useState('');
   const [branch, setBranch] = useState('');
   const [scope, setScope] = useState('');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const repos = sources.data ?? [];
+  const canAdd = liveRepo ? !repos.length : repos.length < 10;
   return <div className="stack">
     <section className="panel stack">
       <div className="section-heading"><h2><GitBranch size={18} aria-hidden="true" /> GitHub sources</h2><Chip state={enabled ? 'connected' : 'disconnected'} /></div>
-      <p>Connect repository identifiers to include recent simulated commit activity in assistant drafts.</p>
-      <div><Button onClick={() => onToggle(!enabled)} disabled={updating}>{enabled ? 'Disconnect simulated GitHub' : 'Connect simulated GitHub'}</Button></div>
-      <form className="stack" onSubmit={(event) => {
+      <p>{liveRepo ? 'Read recent commit subjects and choose this source in the editor when drafting release notes or product updates.'
+        : 'Connect repository identifiers to include recent simulated commit activity in assistant drafts.'}</p>
+      <div><Button onClick={() => onToggle(!enabled)} disabled={updating}>{liveRepo ? (enabled ? 'Disable GitHub Sources' : 'Enable GitHub Sources')
+        : (enabled ? 'Disconnect simulated GitHub' : 'Connect simulated GitHub')}</Button></div>
+      {(!liveRepo || (sources.data && canAdd)) && <form className="stack" onSubmit={(event) => {
         event.preventDefault();
         void action.run(async () => {
-          await request('/api/sources', 'POST', { repo, branch: branch || undefined });
+          await request('/api/sources', 'POST', { repo: liveRepo || repo, branch: branch || undefined });
           setRepo('');
           setBranch('');
           sources.refresh();
         }, 'Repository added.');
       }}>
         <div className="form-grid">
-          <Field label="Repository" hint="An owner/repository identifier or a GitHub URL."><input value={repo} required onChange={(event) => setRepo(event.target.value)} placeholder="owner/repository" /></Field>
-          <Field label="Branch" hint="Leave blank for the default branch."><input value={branch} onChange={(event) => setBranch(event.target.value)} /></Field>
+          <Field label="Repository" hint={liveRepo ? 'Repository assigned to the read-only GitHub App.' : 'An owner/repository identifier or a GitHub URL.'}><input value={liveRepo || repo} readOnly={!!liveRepo} required onChange={(event) => setRepo(event.target.value)} placeholder="owner/repository" /></Field>
+          <Field label="Branch" hint={liveRepo ? 'Leave blank to read main.' : 'Leave blank for the default branch.'}><input value={branch} onChange={(event) => setBranch(event.target.value)} /></Field>
         </div>
-        <Feedback error={action.error} note={action.note} />
-        <div><Button variant="primary" type="submit" disabled={action.busy || !enabled || repos.length >= 10}><Plus size={16} aria-hidden="true" />Add repository</Button> <span className="muted">{repos.length} of 10 configured</span></div>
-      </form>
+        <div><Button variant="primary" type="submit" disabled={action.busy || !enabled || !canAdd}><Plus size={16} aria-hidden="true" />Add repository</Button>{!liveRepo && <> <span className="muted">{repos.length} of 10 configured</span></>}</div>
+      </form>}
+      <Feedback error={action.error} note={action.note} />
     </section>
     <section className="panel stack">
       <div className="section-heading"><h2>Recent activity</h2></div>
@@ -211,8 +213,8 @@ function Sources({ enabled, onToggle, updating }: { enabled: boolean; onToggle: 
       {sources.loading && !sources.data && <Pending label="Loading configured sources…" />}
       {sources.data?.length === 0 && <Empty title="No repositories configured" />}
       {!!repos.length && <form className="toolbar search-toolbar" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); }}>
-        <Field label="Repository scope"><select value={scope} onChange={(event) => setScope(event.target.value)}><option value="">All configured repositories</option>{repos.map((source) => <option key={source.id} value={source.id}>{source.repo}</option>)}</select></Field>
-        <Field label="Search commit subjects"><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></Field><Button type="submit">Search activity</Button>
+        {!liveRepo && <Field label="Repository scope"><select value={scope} onChange={(event) => setScope(event.target.value)}><option value="">All configured repositories</option>{repos.map((source) => <option key={source.id} value={source.id}>{source.repo}</option>)}</select></Field>}
+        <Field label="Search commit subjects" hint={liveRepo ? 'Search the 20 most recent commits.' : undefined}><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></Field><Button type="submit">Search activity</Button>
       </form>}
       {repos.filter((source) => !scope || scope === source.id).map((source) => <Repository key={source.id} source={source} query={search} enabled={enabled} onRemove={() => setRemove(source)} />)}
     </section>
@@ -224,13 +226,18 @@ function Sources({ enabled, onToggle, updating }: { enabled: boolean; onToggle: 
   </div>;
 }
 
-function Repository({ source, query, enabled, onRemove }: { source: Source; query: string; enabled: boolean; onRemove: () => void }) {
-  const commits = useData(() => enabled ? api<Commit[]>('/api/sources/' + localPath(source.id) + '/commits?' + new URLSearchParams({ q: query })) : Promise.resolve([]), source.id + ':' + query + ':' + enabled);
+function Repository({ source, query, enabled, onRemove }: { source: GitHubSource; query: string; enabled: boolean; onRemove: () => void }) {
+  const commits = useData(() => enabled ? api<GitHubCommit[]>('/api/sources/' + localPath(source.id) + '/commits?' + new URLSearchParams({ q: query })) : Promise.resolve([]), source.id + ':' + query + ':' + enabled);
   return <article className="repository stack">
-    <div className="section-heading"><div><h3>{source.repo}</h3><p>{source.branch}</p></div><div className="row-actions"><Chip state={!enabled ? 'disconnected' : commits.error ? 'unavailable' : source.status || 'connected'} /><IconButton label={'Remove ' + source.repo} onClick={onRemove}><Trash2 size={17} /></IconButton></div></div>
+    <div className="section-heading"><div><h3>{source.repo}</h3><p>{source.branch}</p></div><div className="row-actions">
+      <Chip state={!enabled ? 'disconnected' : commits.error ? 'unavailable' : source.status} />
+      {enabled && source.status === 'connected' && <Button variant="quiet" onClick={commits.refresh} disabled={commits.loading}>Refresh commits</Button>}
+      <IconButton label={'Remove ' + source.repo} onClick={onRemove}><Trash2 size={17} /></IconButton></div></div>
     {commits.error && <LoadError error={commits.error} retry={commits.refresh} />}
     {commits.loading && <Pending label="Loading commit subjects…" />}
     {enabled && commits.data?.length === 0 && !commits.loading && <p className="muted">{query ? 'No commit subjects match this search.' : 'No recent activity in this repository.'}</p>}
-    {enabled && !!commits.data?.length && <ul className="commit-list">{commits.data.map((commit) => <li key={commit.sha}><span>{commit.title}<small>{dateLabel(commit.date)}</small></span><code>{commit.sha.slice(0, 8)}</code></li>)}</ul>}
+    {enabled && !!commits.data?.length && <ul className="commit-list">{commits.data.map((commit) => <li key={commit.sha}><span>
+      {commit.url ? <a className="text-link" href={commit.url} target="_blank" rel="noreferrer">{commit.title}</a> : commit.title}
+      <small>{dateLabel(commit.date)}</small></span><code>{commit.sha.slice(0, 8)}</code></li>)}</ul>}
   </article>;
 }

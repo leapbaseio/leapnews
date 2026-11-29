@@ -23,14 +23,24 @@ Each request sends the prompt, the issue’s subject, preview text and design, i
 
 [OpenAI model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
+## GitHub Sources
+
+In **Settings → Sources**, choose the app’s assigned repository and branch. The studio reads the 20 most recent commit subjects and shows their dates, short SHAs and links to GitHub. Refresh the list to see newly pushed commits.
+
+In the editor’s **Assistant** tab, select **Include recent commits** to give OpenAI up to five commit subjects, dates and full SHAs from that source. The proposal records the input references for review. Use the history to draft release notes or product updates, then verify which changes actually shipped. GitHub credentials, commit bodies and file contents stay outside the OpenAI request.
+
+Production uses a private GitHub App installed only on the repository named in `GITHUB_SOURCES_REPO`. Give the app repository **Contents: read** and the GitHub-required **Metadata: read** permission. Set `GITHUB_SOURCES_APP_ID` and `GITHUB_SOURCES_INSTALLATION_ID` on the Worker and its PEM as the `GITHUB_SOURCES_PRIVATE_KEY` Worker secret. The Worker signs requests for short-lived installation tokens restricted to that repository, then reads its commit history over the GitHub REST API. Disabling Sources in Settings stops commit retrieval and assistant sourcing.
+
+[GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [GitHub commits API](https://docs.github.com/en/rest/commits/commits#list-commits)
+
 ## Capture simulations and live connections
 
 Capture mode uses a local mailbox, a clock controlled by the Delivery lab, synthetic signed events, example.test sender checks and injectable failures.
 
 | Capture feature | Live connection |
 | --- | --- |
-| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured. For now, paste factual release notes into the prompt. |
-| GitHub Sources generates sample commits for configured repository names and branches. The application's own repository is hosted on GitHub separately. | Sources is unavailable in live mode. A future read-only adapter can fetch actual commits for selected repositories and branches through the GitHub API. Use a GitHub App installation or a fine-grained token with repository **Contents: read** for private repositories. Keep credentials on the Worker. |
+| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured. |
+| GitHub Sources generates sample commits for configured repository names and branches. | A read-only GitHub App retrieves actual commit subjects for the assigned repository and branch. |
 | CRM exposes a fixed synthetic directory, with local import associations and activity rows. | Add an authenticated CRM directory and activity adapter. Preserve external contact IDs, check selected records again at import, and store consent in LeapNewsletter. Write activity to the real CRM through the adapter after an import or unsubscribe. |
 
 The studio runs standalone. An embedded Clawnify workspace would need its own authenticated navigation and issue-edit bridge. Campaign and welcome scheduling already run through Cloudflare in live mode.

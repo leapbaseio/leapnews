@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { readFile, readdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, verify } from 'node:crypto';
 import test from 'node:test';
 import { Webhook } from 'standardwebhooks';
 
@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { unstable_splitSqlQuery } = require('wrangler');
 const { Miniflare, convertV4MiniflareOptions, Response: WorkerResponse } = createRequire(require.resolve('wrangler'))('miniflare');
 
-async function fixture(t, { workerSecret = true, openAI = false } = {}) {
+async function fixture(t, { workerSecret = true, openAI = false, gitHub = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'opennewsletter-resend-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   execFileSync(process.execPath, [resolve('node_modules/wrangler/bin/wrangler.js'),'deploy','--env','production','--dry-run','--outdir',dir],{
@@ -27,7 +27,14 @@ async function fixture(t, { workerSecret = true, openAI = false } = {}) {
   const captured = new Map();
   const attempts = [];
   const controls = { domainStatus: 200, webhookStatus: 200, webhook: null, registrations: 0, recent: [],
-    emailFailure: () => null, openAIRequests: [], openAIResponse: null };
+    emailFailure: () => null, openAIRequests: [], openAIResponse: null, githubVisits: [], githubStatus: 200 };
+  const appKeys = gitHub ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : null;
+  const repo = 'leapbaseio/leapnewsletter';
+  const githubCommit = {
+    sha: 'a'.repeat(40),
+    commit: { message: 'Add the office hours signup\n\nPrivate commit explanation',
+      committer: { date: '2026-11-28T12:00:00Z', email: 'github-author@example.net' } },
+  };
   const secret = 'whsec_'+randomBytes(32).toString('base64');
   const origin = 'https://newsletter.example.org';
   const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,cf:false,workers:[{name:'app',modules:[
@@ -37,10 +44,32 @@ async function fixture(t, { workerSecret = true, openAI = false } = {}) {
     compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['IMAGES'],
     bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,OPERATOR_PASSWORD:'fixture-password',RESEND_API_KEY:'fixture-only',
       ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
-      ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {})},
+      ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {}),
+      ...(appKeys ? { GITHUB_SOURCES_REPO: repo, GITHUB_SOURCES_APP_ID: '123', GITHUB_SOURCES_INSTALLATION_ID: '456',
+        GITHUB_SOURCES_PRIVATE_KEY: appKeys.privateKey.export({ format: 'pem', type: 'pkcs1' }) } : {})},
     outboundService:async req => {
       const url = new URL(req.url);
       if(url.hostname === 'cloudflare-dns.com') return WorkerResponse.json({Status:0,Answer:[{type:16,data:'"v=DMARC1; p=reject"'}]});
+      if (url.origin === 'https://api.github.com') {
+        assert.ok(appKeys);
+        const bearer = req.headers.get('Authorization');
+        controls.githubVisits.push([req.method, url.pathname]);
+        if (url.pathname === '/app/installations/456/access_tokens') {
+          assert.equal(req.method, 'POST');
+          const [header, claims, signature] = bearer.slice('Bearer '.length).split('.');
+          assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).iss, '123');
+          assert.ok(verify('RSA-SHA256', Buffer.from(header + '.' + claims), appKeys.publicKey, Buffer.from(signature, 'base64url')));
+          assert.deepEqual(await req.json(), { repositories: ['leapnewsletter'], permissions: { contents: 'read' } });
+          return WorkerResponse.json({ token: 'github-installation-fixture', expires_at: new Date(Date.now() + 3600000).toISOString(),
+            permissions: { contents: 'read', metadata: 'read' } });
+        }
+        assert.equal(req.method, 'GET');
+        assert.equal(url.pathname, '/repos/' + repo + '/commits');
+        assert.equal(bearer, 'Bearer github-installation-fixture');
+        assert.equal(url.searchParams.get('sha'), 'refs/heads/main');
+        assert.ok(['1','5','20'].includes(url.searchParams.get('per_page')));
+        return WorkerResponse.json(controls.githubStatus === 200 ? [githubCommit] : {}, { status: controls.githubStatus });
+      }
       if (url.origin === 'https://api.openai.com') {
         assert.equal(openAI, true);
         assert.equal(url.pathname, '/v1/responses');
@@ -284,6 +313,53 @@ test('the live editorial assistant scopes OpenAI requests and stages changes for
   assert.equal((await read('/api/settings', { assistantEnabled: false }, 'PATCH')).assistantEnabled, false);
   assert.equal((await post('/api/assistant', { issue, prompt })).status, 503);
   assert.equal(controls.openAIRequests.length, 4);
+});
+
+test('the live GitHub source reads only the assigned branch and shares metadata on request', async t => {
+  const { controls, mf, origin, read, post, db } = await fixture(t, { openAI: true, gitHub: true });
+  const repo = 'leapbaseio/leapnewsletter';
+  const settings = await read('/api/settings');
+  assert.equal(settings.githubEnabled, true);
+  assert.equal(settings.githubSourceRepo, repo);
+  assert.doesNotMatch(JSON.stringify(settings), /PRIVATE KEY|github-installation-fixture/);
+  assert.equal((await mf.dispatchFetch(origin + '/api/sources')).status, 401);
+  await db.prepare("INSERT INTO sources (id,repo,branch,created_at) VALUES ('old','capture/fixture','main','2026-11-28')").run();
+  assert.deepEqual(await read('/api/sources'), []);
+  assert.equal((await post('/api/sources', { repo: 'other/project' })).status, 400);
+  assert.equal((await post('/api/sources/old', undefined, 'DELETE')).status, 404);
+  assert.equal(controls.githubVisits.length, 0);
+  const source = await read('/api/sources', { repo, branch: 'main' });
+  const sha = 'a'.repeat(40);
+  const title = 'Add the office hours signup';
+  const date = '2026-11-28T12:00:00Z';
+  const commits = '/api/sources/' + source.id + '/commits';
+  assert.deepEqual(await read(commits + '?q=OFFICE'), [{ sha, title, date, url: 'https://github.com/' + repo + '/commit/' + sha }]);
+  assert.deepEqual(await read(commits + '?q=missing'), []);
+  const issue = await read('/api/issues', { subject: 'Next update' });
+  controls.openAIResponse = () => WorkerResponse.json({ status: 'completed',
+    output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({
+      reply: 'Reviewed ' + title, edit: { operation: 'subject', text: 'What’s new this week' },
+    }) }] }],
+  });
+  const response = await read('/api/assistant', { issue, prompt: 'Suggest a subject', mode: 'subject', sourceIds: [source.id] });
+  assert.deepEqual(response.sources, [repo + '@main · aaaaaaaa · ' + title]);
+  const input = controls.openAIRequests[0].input;
+  assert.deepEqual(JSON.parse(input).repositoryCommits, [{ repo, branch: 'main', sha, title, date }]);
+  assert.doesNotMatch(input, /Private commit explanation|github-author@example\.net|github-installation-fixture/);
+  const visits = controls.githubVisits.length;
+  const unsourced = await read('/api/assistant', { issue, prompt: 'Suggest another subject', mode: 'subject' });
+  const unsourcedInput = JSON.parse(controls.openAIRequests[1].input);
+  assert.deepEqual(unsourced.sources, []);
+  assert.equal(unsourcedInput.repositoryCommits, undefined);
+  assert.deepEqual(unsourcedInput.previousExchanges, []);
+  assert.equal(controls.githubVisits.length, visits);
+  assert.equal(controls.githubVisits.filter(([method]) => method === 'POST').length, 1);
+  controls.githubStatus = 429;
+  const limited = await post(commits, undefined, 'GET');
+  assert.equal(limited.status, 503);
+  assert.match((await limited.json()).error, /request limit/);
+  await read('/api/settings', { githubEnabled: false }, 'PATCH');
+  assert.equal((await post(commits, undefined, 'GET')).status, 503);
 });
 
 test('live setup provisions signed events, installs layouts, and excludes simulations', async t => {

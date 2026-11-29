@@ -1,3 +1,4 @@
+import { githubSourcesConfig } from '../provider/github';
 import { openAIConfig } from '../provider/openai';
 import { liveMail, publicationOrigin, verifiedSenderDomains } from '../provider/resend';
 import { configureTracking, trackingSetup } from '../provider/tracking';
@@ -102,10 +103,12 @@ function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
   const senders = [senderReadiness(settings), ...(settings.senders ?? []).map(sender => senderReadiness(settings, sender.email))];
   const live = liveMail();
   const assistant = openAIConfig(live);
+  const github = githubSourcesConfig(live);
   return { ...settings, mailMode: live ? 'resend' : 'capture', senderReadiness: senders,
     assistantProvider: live ? (assistant ? 'openai' : null) : 'capture', assistantModel: assistant?.model ?? null,
+    githubSourceRepo: github?.repo ?? null,
     ...(live ? { assistantEnabled: !!assistant && settings.assistantEnabled, assistantAvailable: !!assistant,
-      githubEnabled: false, crmEnabled: false, crmAvailable: false } : {}) };
+      githubEnabled: !!github && settings.githubEnabled, crmEnabled: false, crmAvailable: false } : {}) };
 }
 core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
 core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
@@ -147,13 +150,14 @@ core.post('/api/audiences/:id/remind', async c => {
 });
 core.get('/api/crm/contacts', async c => c.json(await listCrm(c.env.DB, c.req.query())));
 core.post('/api/audiences/:id/import-crm', async c => c.json(await importCrm(c.env.DB, c.req.param('id'), object(await c.req.json()))));
-core.get('/api/sources', async c => c.json(await listSources(c.env.DB)));
+core.get('/api/sources', async c => c.json(await listSources(c.env.DB), 200, { 'Cache-Control': 'private, no-store' }));
 core.post('/api/sources', async c => c.json(await addSource(c.env.DB, object(await c.req.json())), 201));
 core.delete('/api/sources/:id', async c => {
   await removeSource(c.env.DB, c.req.param('id'));
   return c.json({ ok: true });
 });
-core.get('/api/sources/:id/commits', async c => c.json(await listCommits(c.env.DB, c.req.param('id'), c.req.query('q'))));
+core.get('/api/sources/:id/commits', async c => c.json(await listCommits(c.env.DB, c.req.param('id'), c.req.query('q')), 200,
+  { 'Cache-Control': 'private, no-store' }));
 core.get('/api/issues/:id/assistant', async c => c.json(await assistantHistory(c.env.DB, c.req.param('id'))));
 core.post('/api/assistant', async c => c.json(await proposeEdit(c.env.DB, object(await c.req.json()), c.env.IMAGES)));
 

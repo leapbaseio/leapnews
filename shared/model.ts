@@ -61,7 +61,10 @@ export interface Settings { mailMode?: 'capture' | 'resend'; publication: string
   logo?: string; defaultAudienceId?: string | null; senders?: {name: string; email: string}[];
   assistantProvider?: 'capture' | 'openai' | null; assistantModel?: string | null;
   assistantEnabled?: boolean; assistantAvailable?: boolean;
+  githubEnabled?: boolean; githubSourceRepo?: string | null;
 }
+export interface GitHubSource { id: string; repo: string; branch: string; status: 'connected' | 'disconnected' | 'private' | 'unavailable' }
+export interface GitHubCommit { sha: string; title: string; date: string; url?: string }
 export interface FlowStep { id: string; kind: 'email' | 'delay' | 'end'; issueId?: string; minutes?: number; ready?: boolean }
 export interface Flow {
   id: string; name: string; audienceId: string; status: 'draft' | 'live' | 'paused' | 'archived';

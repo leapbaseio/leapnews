@@ -5,6 +5,7 @@ import delivery, { runDueWork } from './delivery/routes';
 import { basicAuth } from 'hono/basic-auth';
 import { prepareRuntime } from './provider/runtime';
 import { openAIConfig } from './provider/openai';
+import { githubSourcesConfig } from './provider/github';
 import { liveMail } from './provider/resend';
 import { processNotices } from './provider/confirmations';
 import { resendWebhook } from './provider/webhook';
@@ -17,9 +18,10 @@ app.use('*', async (c,next) => {
   const path = c.req.path;
   const config = liveMail();
   if (config) {
-    const localOnly = /^\/api\/(?:lab|sources|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$/;
+    const localOnly = /^\/api\/(?:lab|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$/;
     const assistant = /^\/api\/assistant(?:\/|$)|^\/api\/issues\/[^/]+\/assistant\/?$/;
     if (path === '/api/provider/events' || localOnly.test(path) || path.startsWith('/studio/lab') ||
+        (/^\/api\/sources(?:\/|$)/.test(path) && !githubSourcesConfig(config)) ||
         (assistant.test(path) && !openAIConfig(config))) return c.notFound();
     const isPublic = publicPaths.has(path) || /^\/(confirm|unsubscribe|keep|media|brand|images|assets)\//.test(path);
     if (!isPublic) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { Issue, Settings } from '../shared/model';
+import type { GitHubSource, Issue, Settings } from '../shared/model';
 import { api, localPath, request } from './api';
 import { Button, Feedback, Field, LoadError, Pending, useAction, useData } from './ui';
 
@@ -12,9 +12,12 @@ export function Assistant({ issue, settings, prepareIssue, blockId, readOnly, on
   onClearTarget: () => void; onApply: (starting: Issue, proposal: Issue) => void; onUndo: () => void; undoable: boolean;
 }) {
   const history = useData(() => api<Reply[]>('/api/issues/' + localPath(issue.id) + '/assistant'), issue.id);
+  const canUseGitHub = settings.assistantProvider === 'openai' && !!settings.githubSourceRepo && settings.githubEnabled === true;
+  const githubSources = useData(() => canUseGitHub ? api<GitHubSource[]>('/api/sources') : Promise.resolve([]), String(canUseGitHub));
   const action = useAction();
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState('');
+  const [includeGitHub, setIncludeGitHub] = useState(false);
   const [selection, setSelection] = useState<string[] | undefined>(() => blockId ? [blockId] : undefined);
   const [file, setFile] = useState<File>();
   const [uploaded, setUploaded] = useState<{ file: File; url: string }>();
@@ -28,6 +31,7 @@ export function Assistant({ issue, settings, prepareIssue, blockId, readOnly, on
   const selected = selection?.filter(id => issue.content.blocks.some(block => block.id === id));
   const chosen = new Set(selected);
   const openAI = settings.assistantProvider === 'openai';
+  const githubSource = canUseGitHub ? githubSources.data?.find(source => source.status === 'connected') : undefined;
   const unavailable = settings.assistantEnabled === false || settings.assistantAvailable === false;
   const disabled = action.busy || readOnly || unavailable;
   const answerOnly = candidate?.proposal.operation === 'answer';
@@ -53,7 +57,8 @@ export function Assistant({ issue, settings, prepareIssue, blockId, readOnly, on
           }
           const starting = openAI ? await prepareIssue() : issue;
           const proposal = await request<Proposal>('/api/assistant', 'POST',
-            { issue: starting, prompt, mode: mode || undefined, blockIds: selected, attachment, insertImage: Boolean(attachment && insertImage) });
+            { issue: starting, prompt, mode: mode || undefined, blockIds: selected,
+              sourceIds: githubSource && includeGitHub ? [githubSource.id] : undefined, attachment, insertImage: Boolean(attachment && insertImage) });
           setCandidate({ starting, proposal });
           setApplied(false);
           setPrompt('');
@@ -73,6 +78,12 @@ export function Assistant({ issue, settings, prepareIssue, blockId, readOnly, on
           {chosen.size > 0 && <div><Button variant="quiet" onClick={() => { setSelection([]); onClearTarget(); }}>Clear block targets</Button></div>}
         </fieldset>}
         <Field label="Prompt" hint={openAI ? 'Include any release notes or facts you want the assistant to use.' : 'For a source-grounded draft, ask for an issue about activity in your configured repositories.'}><textarea required rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What would you like to change?" /></Field>
+        {canUseGitHub && githubSources.error && <LoadError error={githubSources.error} retry={githubSources.refresh} />}
+        {githubSource && <div className="stack">
+          <label className="check"><input type="checkbox" checked={includeGitHub} disabled={disabled} onChange={event => setIncludeGitHub(event.target.checked)} />
+            Include recent commits from {githubSource.repo} ({githubSource.branch})</label>
+          <p className="muted">Share up to five commit subjects, dates and SHAs with OpenAI for this proposal.</p>
+        </div>}
         <Field label="Attach an image" hint="Place the image in a proposal with your own alternative text.">
           <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" disabled={disabled}
             onChange={event => { setFile(event.target.files?.[0]); setUploaded(undefined); }} />
