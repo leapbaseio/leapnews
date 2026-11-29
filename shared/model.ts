@@ -113,7 +113,11 @@ export type IssueSummary = Pick<
   | 'deliveryDetail'
   | 'deliveryPartial'
 >;
-export type StudioOperator = { email: string; role: 'owner' | 'editor' };
+export type StudioOperator = {
+  email: string;
+  role: 'owner' | 'editor';
+  name?: string;
+};
 export interface Settings {
   mailMode?: 'capture' | 'resend';
   publication: string;

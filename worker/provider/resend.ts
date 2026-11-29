@@ -1,14 +1,6 @@
-import { env } from 'cloudflare:workers';
-import type { Bindings } from '../env';
+import { liveMail } from '#mail-bindings';
+export { liveMail };
 import { HTTPException } from 'hono/http-exception';
-
-export function liveMail(): Bindings | undefined {
-  const bindings = env as unknown as Bindings;
-  if (!bindings.MAIL_MODE || bindings.MAIL_MODE === 'capture') return;
-  if (bindings.MAIL_MODE !== 'resend')
-    throw new HTTPException(503, { message: 'Invalid MAIL_MODE.' });
-  return bindings;
-}
 
 export function publicationOrigin(requestOrigin: string) {
   const config = liveMail();

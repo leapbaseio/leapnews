@@ -32,9 +32,7 @@ import { importLegacyLinks, originalContactId } from './legacy-links';
 import {
   addSource,
   assistantHistory,
-  importCrm,
   listCommits,
-  listCrm,
   listSources,
   proposeEdit,
   removeSource,
@@ -261,6 +259,7 @@ function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
     githubSourceRepo: github?.repo ?? null,
     ...(live
       ? {
+          transport: live.RESEND_API_KEY ? 'connected' : 'disconnected',
           assistantEnabled: !!assistant && settings.assistantEnabled,
           assistantAvailable: !!assistant,
           githubEnabled: !!github && settings.githubEnabled,
@@ -361,14 +360,6 @@ core.post('/api/audiences/:id/remind', async (c) => {
     ),
   );
 });
-core.get('/api/crm/contacts', async (c) =>
-  c.json(await listCrm(c.env.DB, c.req.query())),
-);
-core.post('/api/audiences/:id/import-crm', async (c) =>
-  c.json(
-    await importCrm(c.env.DB, c.req.param('id'), object(await c.req.json())),
-  ),
-);
 core.get('/api/sources', async (c) =>
   c.json(await listSources(c.env.DB), 200, {
     'Cache-Control': 'private, no-store',

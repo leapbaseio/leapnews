@@ -23,7 +23,6 @@ Use your own resource names. If Wrangler offers to bind a new resource automatic
 | `r2_buckets`            | The bucket name for the `IMAGES` binding                                    |
 | `routes[0].pattern`     | Your Cloudflare custom hostname, with `custom_domain` set to `true`         |
 | `vars.PUBLIC_ORIGIN`    | The same hostname as an HTTPS origin without a path                         |
-| `vars.MAIL_MODE`        | `resend`, which enables hosted sign-in and live delivery                    |
 | `vars.STUDIO_AUTH_FROM` | An address on your Resend-verified domain for sign-in codes and invitations |
 
 ## Initialize the database and first owner
@@ -32,7 +31,7 @@ Use your own resource names. If Wrangler offers to bind a new resource automatic
 npx wrangler d1 migrations apply DB --remote --config wrangler.production.local.jsonc --env production
 ```
 
-The migrations install built-in layouts and initial publication settings. Use `npm run db:seed` only for the local sample publication.
+The migrations install built-in layouts and initial publication settings.
 
 Save the following SQL in a private file outside the repository, such as `~/leapnews-owner.sql`. Replace `owner@example.org` with the mailbox the owner will use to sign in. The statement only creates an owner when the database has none.
 
@@ -77,7 +76,7 @@ The **Retry eligible failures** action lets the operator apply a corrected sende
 
 The live assistant calls the OpenAI Responses API directly. Apply the D1 migrations, including `0011_assistant_provider.sql`, before deploying the assistant. Use `npx wrangler secret put OPENAI_API_KEY --config wrangler.production.local.jsonc --env production` to set the OpenAI project key as a Worker secret. The default model is `gpt-6.1-terra`. To use a different Responses API model that supports Structured Outputs, set the optional `OPENAI_MODEL` Worker variable. In the studio, **Settings → Integrations → OpenAI assistant** shows the model and lets the operator enable or disable the assistant. The editor offers the assistant when the key is configured and the setting is enabled.
 
-Each request sends the prompt, the issue’s subject, preview text and design, its full content or selected blocks, and up to six recent live exchanges for that issue. Audience records and image files stay in LeapNews. Image attachments use local placement and the alternative text supplied by the operator. Requests use `store: false`. The Worker saves conversation history in D1 and keeps live conversations separate from capture mode. OpenAI returns a proposal for the operator to review, apply and undo in the editor.
+Each request sends the prompt, the issue’s subject, preview text and design, its full content or selected blocks, and up to six recent live exchanges for that issue. Audience records and image files stay in LeapNews. Image attachments use local placement and the alternative text supplied by the operator. Requests use `store: false`. The Worker saves conversation history in D1. OpenAI returns a proposal for the operator to review, apply and undo in the editor.
 
 [OpenAI model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
@@ -91,16 +90,6 @@ Production uses a private GitHub App installed only on the repository named in `
 
 [GitHub App installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [GitHub commits API](https://docs.github.com/en/rest/commits/commits#list-commits)
 
-## Capture simulations and live connections
-
-Capture mode uses a local mailbox, a clock controlled by the Delivery lab, synthetic signed events, example.test sender checks and injectable failures.
-
-| Capture feature                                                                                   | Live connection                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The assistant generates deterministic proposals from the prompt, issue and sample source context. | OpenAI powers the live assistant when configured.                                                                                                                  |
-| GitHub Sources generates sample commits for configured repository names and branches.             | A read-only GitHub App retrieves actual commit subjects for the assigned repository and branch.                                                                    |
-| CRM exposes a fixed synthetic directory, with local import associations and activity rows.        | A live CRM connection requires a directory and activity adapter. Preserve external contact IDs, recheck selected records at import, and store consent in LeapNews. |
-
 ## Carry forward issued subscription links
 
 Import the original audience CSV into the matching LeapNews audience first. It carries status and consent provenance. For issued links, prepare a private manifest from the original database and submit it under operator authentication to `POST /api/audiences/{id}/legacy-links` in groups of at most 500. Keep the manifest out of logs and version control.
@@ -113,7 +102,7 @@ Verify the original link host still forwards requests to the canonical applicati
 
 ## Verify delivery
 
-Run `npm run build` and `npm test` to verify the capture studio and the production Worker. The production suite runs the actual scheduled handler with disposable D1 and R2, signed test callbacks, and an intercepted provider. Verify real inbox arrival and live callback delivery separately on a publication where sending a test has been authorized.
+Run `npm run build` and `npm test` to verify the studio and its Worker. The production suite runs the actual scheduled handler with disposable D1 and R2, signed test callbacks, and an intercepted provider. Verify real inbox arrival and live callback delivery separately on a publication where sending a test has been authorized.
 
 ## Upgrade and back up
 

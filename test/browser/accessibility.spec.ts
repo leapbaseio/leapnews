@@ -32,6 +32,193 @@ async function noPageOverflow(page: Page) {
     .toBeLessThanOrEqual(390);
 }
 
+async function expectAlignedHeader(page: Page) {
+  const [brand, sidebar, toggle] = await Promise.all(
+    ['.sidebar .studio-wordmark', '.sidebar', '.sidebar-toggle'].map(
+      (selector) => page.locator(selector).boundingBox(),
+    ),
+  );
+  if (!brand || !sidebar || !toggle) throw new Error('Studio header is hidden');
+  expect(
+    Math.abs(brand.y + brand.height / 2 - (toggle.y + toggle.height / 2)),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(brand.x + brand.width / 2 - (sidebar.x + sidebar.width / 2)),
+  ).toBeLessThanOrEqual(1);
+}
+
+test('keeps sidebar and appearance preferences and edits the signed-in profile', async ({
+  page,
+}, testInfo) => {
+  const operator = { email: 'editor@example.test', role: 'editor', name: '' };
+  await page.route('**/api/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), operator },
+    });
+  });
+  await page.route('**/api/studio/profile', async (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    operator.name = route.request().postDataJSON().name;
+    await route.fulfill({ json: operator });
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/studio/overview');
+  await page.getByRole('button', { name: /account menu/i }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expectAlignedHeader(page);
+  await expect(page.locator('.topbar')).not.toContainText(/local simulation/i);
+  const header = await page.locator('.topbar').boundingBox();
+  await page.screenshot({
+    path: testInfo.outputPath('studio-header.png'),
+    clip: { x: 0, y: 0, width: 1280, height: Math.ceil(header!.height) },
+  });
+  const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
+  await collapse.click();
+  await expect(page.locator('.sidebar')).toHaveCSS('width', '62px');
+  await expectAlignedHeader(page);
+  await navigation(page).getByRole('link', { name: 'Templates' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Templates', exact: true }),
+  ).toBeVisible();
+
+  const account = page.getByRole('button', { name: /account menu/i });
+  await account.click();
+  const appearance = page.getByRole('group', { name: 'Appearance' });
+  await expect(appearance.getByRole('button', { name: 'Dark' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.locator('.account-menu').getByRole('button')).toHaveCount(
+    3,
+  );
+  await expect(page.locator('.account-menu')).not.toContainText(/profile|@/i);
+  await audit(page, 'dark account dropdown');
+  await page.getByRole('button', { name: 'Light', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(
+    page.getByRole('button', { name: 'Light', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(account).toBeFocused();
+  await expect(account).toHaveAttribute('aria-expanded', 'false');
+  await audit(page, 'light Templates with the sidebar collapsed');
+
+  await page.evaluate(() => window.scrollTo(0, 240));
+  const scrollPosition = await page.evaluate(() => window.scrollY);
+  expect(scrollPosition).toBeGreaterThan(150);
+  for (const choice of ['Dark', 'Light']) {
+    await account.click();
+    await appearance.getByRole('button', { name: choice }).click();
+    await page.keyboard.press('Escape');
+    await expect(account).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollPosition);
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  await account.click();
+  await expect(appearance.getByRole('button', { name: 'Light' })).toBeFocused();
+  await page.locator('.account-menu').screenshot({
+    path: testInfo.outputPath('light-account-menu.png'),
+  });
+  await page.getByRole('heading', { name: 'Templates', exact: true }).click();
+  await expect(account).toHaveAttribute('aria-expanded', 'false');
+  await openSection(page, 'Settings');
+  const profileLink = page.getByRole('link', { name: 'Profile', exact: true });
+  await profileLink.click();
+  await expect(page).toHaveURL(/\/studio\/settings\/profile$/);
+  await expect(profileLink).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const profile = page.getByRole('form', { name: 'Profile' });
+  await expect(profile.getByText(operator.email)).toBeVisible();
+  const submit = profile.getByRole('button', { name: 'Save profile' });
+  await expect(submit).toBeDisabled();
+  await profile.getByLabel('Display name').fill('Preview Editor');
+  await submit.click();
+  await expect(profile.getByRole('status')).toHaveText('Profile saved.');
+  await expect(submit).toBeDisabled();
+  await expect(account).toContainText('Preview Editor');
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(profile.getByLabel('Display name')).toHaveValue(
+    'Preview Editor',
+  );
+  await expect(account).toContainText('Preview Editor');
+  await audit(page, 'light profile settings');
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { name: 'Templates', exact: true }),
+  ).toBeVisible();
+  await page.goForward();
+  await expect(profile).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noPageOverflow(page);
+  await account.click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const expand = page.getByRole('button', { name: 'Expand sidebar' });
+  await expand.click();
+  await expect(page.locator('.sidebar')).toHaveCSS('width', '198px');
+  await account.click();
+  const card = await profile.boundingBox();
+  await page.screenshot({
+    path: testInfo.outputPath('settings-profile.png'),
+    clip: {
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: Math.ceil(card!.y + card!.height + 20),
+    },
+  });
+});
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`keeps ${theme} glass navigation visible when scrolling and respects display preferences`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (value) => localStorage.setItem('leapnews.theme', value),
+      theme,
+    );
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/studio/templates');
+    await expect(
+      page.getByRole('heading', { name: 'Letterpress' }),
+    ).toBeVisible();
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    const sidebar = page.locator('.sidebar');
+    const header = page.locator('.topbar');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(sidebar).toHaveCSS(
+        'backdrop-filter',
+        'grayscale(1) blur(16px)',
+      );
+      await expect(header).toHaveCSS(
+        'backdrop-filter',
+        'grayscale(1) blur(16px)',
+      );
+      await page.evaluate(() => window.scrollTo(0, 260));
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY))
+        .toBeGreaterThan(150);
+      await expect.poll(async () => (await header.boundingBox())?.y).toBe(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+    const session = await page.context().newCDPSession(page);
+    for (const feature of [
+      { name: 'prefers-reduced-transparency', value: 'reduce' },
+      { name: 'forced-colors', value: 'active' },
+    ]) {
+      await session.send('Emulation.setEmulatedMedia', { features: [feature] });
+      await expect(header).toHaveCSS('backdrop-filter', 'none');
+      await expect(sidebar).toHaveCSS('backdrop-filter', 'none');
+    }
+    await session.detach();
+  });
+}
+
 test('keeps studio navigation and native dialogs accessible by keyboard at 390 pixels', async ({
   page,
 }, testInfo) => {
@@ -42,10 +229,9 @@ test('keeps studio navigation and native dialogs accessible by keyboard at 390 p
   await expect(
     page.getByRole('link', { name: 'The printmaker’s table', exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Menu' })).toHaveAttribute(
-    'aria-expanded',
-    'false',
-  );
+  await expect(
+    page.getByRole('button', { name: 'Menu', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'false');
   await noPageOverflow(page);
 
   await page.keyboard.press('Tab');
@@ -108,7 +294,7 @@ test('keeps studio navigation and native dialogs accessible by keyboard at 390 p
     contentType: 'image/png',
   });
 
-  const menu = page.getByRole('button', { name: 'Menu' });
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
   await menu.focus();
   await page.keyboard.press('Enter');
   await expect(navigation(page).getByRole('link')).toHaveText([

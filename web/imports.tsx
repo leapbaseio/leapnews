@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Upload, Users } from 'lucide-react';
-import type { Audience, Member } from '../shared/model';
+import { Upload } from 'lucide-react';
+import type { Member } from '../shared/model';
 import {
   csvChunkSize,
   csvRequestLimit,
@@ -10,20 +10,16 @@ import {
   parseCsv,
   statusFromFileName,
 } from '../shared/csv';
-import { api, memberNames, message, request } from './api';
+import { memberNames, message, request } from './api';
 import {
   Button,
   Chip,
-  Empty,
   Feedback,
   Field,
-  LoadError,
   Modal,
-  Pager,
   Pending,
   Stats,
   useAction,
-  useData,
 } from './ui';
 
 const columns = [
@@ -582,217 +578,5 @@ function Outcome({ result }: { result: Omit<ImportStats, 'rejected'> }) {
         { label: 'Invalid', value: result.invalid },
       ]}
     />
-  );
-}
-
-interface CrmContact {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  status?: Member['status'];
-  reason?: string;
-}
-interface CrmPage {
-  contacts: CrmContact[];
-  total: number;
-}
-type CrmOutcome = Omit<ImportStats, 'rejected'> & {
-  rejected?: { id: string; email?: string; reason: string }[];
-};
-
-export function CrmImport({
-  list,
-  route,
-  onClose,
-  onImported,
-}: {
-  list: Audience;
-  route: string;
-  onClose: () => void;
-  onImported: () => void;
-}) {
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [evidence, setEvidence] = useState('');
-  const [outcome, setOutcome] = useState<CrmOutcome>();
-  const action = useAction();
-  const size = 10;
-  const data = useData(
-    () =>
-      api<CrmPage>(
-        '/api/crm/contacts?' +
-          new URLSearchParams({
-            q: query,
-            audienceId: list.id,
-            page: String(page),
-            limit: String(size),
-          }),
-      ),
-    query + ':' + page,
-  );
-  return (
-    <Modal title="Import from the simulated CRM" onClose={onClose} wide>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void action.run(async () => {
-            const result = await request<CrmOutcome>(
-              route + '/import-crm',
-              'POST',
-              { ids: selected, evidence },
-            );
-            setOutcome(result);
-            setSelected([]);
-            onImported();
-            data.refresh();
-          }, 'CRM import finished.');
-        }}
-      >
-        <p>
-          Import selected contacts to <strong>{list.name}</strong>.
-        </p>
-        <div className="toolbar search-toolbar">
-          <input
-            type="search"
-            aria-label="Search CRM contacts"
-            placeholder="Search CRM contacts"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(1);
-            }}
-          />
-          <span>{selected.length} selected</span>
-          {selected.length > 0 && (
-            <Button variant="quiet" onClick={() => setSelected([])}>
-              Clear selection
-            </Button>
-          )}
-        </div>
-        {data.error && <LoadError error={data.error} retry={data.refresh} />}
-        {data.loading && <Pending label="Looking up CRM contacts…" />}
-        {data.data?.contacts.length ? (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Contact</th>
-                  <th>Local membership</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.data.contacts.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(item.id)}
-                          disabled={
-                            selected.length >= 200 &&
-                            !selected.includes(item.id)
-                          }
-                          onChange={(event) =>
-                            setSelected((current) =>
-                              event.target.checked
-                                ? [...current, item.id]
-                                : current.filter((id) => id !== item.id),
-                            )
-                          }
-                        />
-                        <span>
-                          {item.email}
-                          <small className="block-text">
-                            {[item.firstName, item.lastName]
-                              .filter(Boolean)
-                              .join(' ')}
-                          </small>
-                        </span>
-                      </label>
-                    </td>
-                    <td>
-                      {item.status && memberNames[item.status] ? (
-                        <Chip state={item.status}>
-                          {memberNames[item.status]}
-                        </Chip>
-                      ) : (
-                        item.status || 'New'
-                      )}
-                      {item.reason && (
-                        <small className="block-text">{item.reason}</small>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          data.data && <Empty title="No CRM contacts found" />
-        )}
-        <Pager
-          page={page}
-          total={data.data?.total ?? 0}
-          size={size}
-          onPage={setPage}
-        />
-        <Field
-          label="Consent evidence"
-          hint="At least 12 characters describing how the selected people consented."
-        >
-          <textarea
-            required
-            minLength={12}
-            rows={3}
-            value={evidence}
-            onChange={(event) => setEvidence(event.target.value)}
-          />
-        </Field>
-        <Feedback error={action.error} note={action.note} />
-        {outcome && (
-          <>
-            <Outcome result={outcome} />
-            {outcome.rejected?.length ? (
-              <ul>
-                {outcome.rejected.map((item) => (
-                  <li key={item.id}>
-                    {item.email ?? item.id} · {item.reason}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {outcome.reasons && (
-              <ul>
-                {Object.entries(outcome.reasons).map(([reason, count]) => (
-                  <li key={reason}>
-                    {reason} · {count}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-        <div className="actions">
-          <Button onClick={onClose}>Close</Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={
-              action.busy ||
-              data.loading ||
-              !!data.error ||
-              selected.length < 1 ||
-              evidence.trim().length < 12
-            }
-          >
-            <Users size={16} aria-hidden="true" />
-            Import selected contacts
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }

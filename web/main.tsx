@@ -1,24 +1,36 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowUpRight,
   LayoutDashboard,
   AudioLines,
   BookOpen,
-  FlaskConical,
   Menu,
   Mail as MailIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings2,
   Users,
 } from 'lucide-react';
 
 import { Mail, Overview, Templates, usePageTitle } from './publication';
 import { AudiencePage } from './audience';
-import { Automations, FlowEditor, Lab, Report } from './delivery';
+import { Automations, FlowEditor, Report } from './delivery';
 import { SettingsPage } from './settings';
 import { StudioAccount, StudioSignIn } from './studio-accounts';
 import { useStudioData } from './studio-data';
-import { Empty, Link, Pending, StudioWordmark, useRoute } from './ui';
+import {
+  readStudioPreference,
+  writeStudioPreference,
+  type StudioTheme,
+} from './studio-preferences';
+import {
+  Empty,
+  IconButton,
+  Link,
+  Pending,
+  StudioWordmark,
+  useRoute,
+} from './ui';
 import './studio.css';
 
 const Editor = lazy(() =>
@@ -37,6 +49,12 @@ const nav = [
 function App() {
   const route = useRoute();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(
+    () => readStudioPreference('sidebar') === 'collapsed',
+  );
+  const [theme, setTheme] = useState<StudioTheme>(() =>
+    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  );
   const url = new URL(route, window.location.origin);
   const path =
     url.pathname === '/' ? '/studio/overview' : url.pathname.replace(/\/$/, '');
@@ -46,20 +64,9 @@ function App() {
       path === candidate || path.startsWith(candidate + '/'),
   );
   const active =
-    current?.title ||
-    (path === '/studio'
-      ? 'Campaigns'
-      : path === '/studio/lab'
-        ? 'Delivery lab'
-        : 'Page unavailable');
+    current?.title || (path === '/studio' ? 'Campaigns' : 'Page unavailable');
   const settings = useStudioData('settings', path);
-  const live = settings.data?.mailMode === 'resend';
   const operator = settings.data?.operator;
-  const deliveryMode = settings.data
-    ? live
-      ? 'Live · Resend'
-      : 'Local simulation'
-    : undefined;
   const publication = settings.data?.publication?.trim() || 'LeapNews';
   usePageTitle(active);
   useEffect(() => {
@@ -95,9 +102,7 @@ function App() {
     content = <AudiencePage search={url.search} />;
   else if (parts[1] === 'automations')
     content = id ? <FlowEditor key={id} id={id} /> : <Automations />;
-  else if (parts[1] === 'settings')
-    content = <SettingsPage owner={operator?.role === 'owner'} />;
-  else if (parts[1] === 'lab') content = <Lab search={url.search} />;
+  else if (parts[1] === 'settings') content = <SettingsPage tab={id} />;
   else
     content = (
       <Empty title="Page unavailable">
@@ -111,14 +116,11 @@ function App() {
       <a className="skip" href="#main">
         Skip to main content
       </a>
-      <div className="app">
+      <div className={collapsed ? 'app app--compact' : 'app'}>
         <aside className={menuOpen ? 'sidebar mobile-open' : 'sidebar'}>
-          <Link
-            href="/studio/mail"
-            className="brand"
-            aria-label="LeapNews campaigns"
-          >
+          <Link href="/studio/mail" className="brand">
             <StudioWordmark />
+            <span className="sr-only">Studio home</span>
           </Link>
           <button
             className="mobile-menu"
@@ -137,49 +139,63 @@ function App() {
                 href={itemPath}
                 onClick={() => setMenuOpen(false)}
                 aria-current={title === active ? 'page' : undefined}
+                aria-label={title}
+                title={collapsed ? title : undefined}
               >
                 <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                {title}
+                <span>{title}</span>
               </Link>
             ))}
           </nav>
-          <div className="sidebar-footer">
-            {settings.data && !live && (
-              <Link
-                href="/studio/lab"
-                aria-current={active === 'Delivery lab' ? 'page' : undefined}
-              >
-                <FlaskConical size={17} strokeWidth={1.75} aria-hidden="true" />
-                Delivery lab <ArrowUpRight size={14} aria-hidden="true" />
-              </Link>
-            )}
-            {deliveryMode && (
-              <span>
-                <i aria-hidden="true" />
-                {deliveryMode}
-              </span>
-            )}
-          </div>
         </aside>
         <div className="app-content">
           <header className="topbar">
-            <div>
+            <div className="topbar-path">
+              <IconButton
+                className="sidebar-toggle"
+                label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-controls="workspace-nav"
+                aria-expanded={!collapsed}
+                onClick={() => {
+                  const next = !collapsed;
+                  setCollapsed(next);
+                  writeStudioPreference(
+                    'sidebar',
+                    next ? 'collapsed' : 'expanded',
+                  );
+                }}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen size={17} />
+                ) : (
+                  <PanelLeftClose size={17} />
+                )}
+              </IconButton>
               <span>{publication}</span>
               <span className="breadcrumb-slash" aria-hidden="true">
                 /
               </span>
               <strong>{active}</strong>
             </div>
-            {operator ? (
-              <StudioAccount operator={operator} />
-            ) : (
-              deliveryMode && (
-                <span className="topbar-local">
-                  <i aria-hidden="true" />
-                  {deliveryMode}
-                </span>
-              )
-            )}
+            <div className="topbar-actions">
+              {operator && (
+                <StudioAccount
+                  operator={operator}
+                  theme={theme}
+                  onTheme={(next) => {
+                    document.documentElement.dataset.theme = next;
+                    document
+                      .querySelector('meta[name="theme-color"]')
+                      ?.setAttribute(
+                        'content',
+                        next === 'light' ? '#ffffff' : '#0d0d10',
+                      );
+                    writeStudioPreference('theme', next);
+                    setTheme(next);
+                  }}
+                />
+              )}
+            </div>
           </header>
           <main
             id="main"

@@ -1,11 +1,5 @@
 import { useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Clock3,
-  FlaskConical,
-  Send,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Clock3, Send } from 'lucide-react';
 import type { Issue } from '../shared/model';
 import {
   api,
@@ -60,7 +54,6 @@ export function SendDialog({
 }) {
   const settings = useStudioData('settings');
   const audiences = useStudioData('audiences');
-  const live = settings.data?.mailMode === 'resend';
   const clock = useData(() =>
     api<{ now: string }>('/api/clock').catch(() => ({ now: '' })),
   );
@@ -134,11 +127,7 @@ export function SendDialog({
         });
         onUpdated(await getIssue(issue.id));
         setChanged(true);
-        action.setNote(
-          live
-            ? 'Broadcast queued for Resend.'
-            : 'Broadcast queued. Run due work in the delivery lab to hand it off.',
-        );
+        action.setNote('Broadcast queued for Resend.');
       } else {
         const instant = new Date(sendAt);
         if (!sendAt || !Number.isFinite(instant.getTime()))
@@ -297,9 +286,7 @@ export function SendDialog({
         {deliveryMode === 'broadcast' && (
           <p className="muted">
             Sending now queues this revision and the currently eligible readers.{' '}
-            {live
-              ? 'The scheduler processes the queue automatically.'
-              : 'Run due work in the delivery lab to process the queue.'}
+            The scheduler processes the queue automatically.
           </p>
         )}
         {deliveryMode === 'schedule' && (
@@ -320,21 +307,11 @@ export function SendDialog({
           </Field>
         )}
         <Feedback error={action.error} note={action.note} />
-        {changed || (deliveryMode === 'test' && action.note) ? (
-          <div className="row-actions">
-            {!live && (
-              <Link className="text-link" href="/studio/lab">
-                <FlaskConical size={16} aria-hidden="true" />
-                Open delivery lab
-              </Link>
-            )}
-            {changed && issue.status === 'sending' && (
-              <Link className="text-link" href={report}>
-                Delivery results <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            )}
-          </div>
-        ) : null}
+        {changed && issue.status === 'sending' && (
+          <Link className="text-link" href={report}>
+            Delivery results <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        )}
         <div className="actions">
           {isScheduled && (
             <Button
@@ -439,7 +416,6 @@ export function Report({ id }: { id: string }) {
     report.refresh();
     issue.refresh();
   };
-  const live = settings.data?.mailMode === 'resend';
   const senders = settings.data
     ? [
         { name: settings.data.senderName, email: settings.data.senderEmail },
@@ -476,12 +452,6 @@ export function Report({ id }: { id: string }) {
                 className="button button--secondary"
               >
                 Send test
-              </Link>
-            )}
-            {settings.data && !live && (
-              <Link href="/studio/lab" className="button button--secondary">
-                <FlaskConical size={16} aria-hidden="true" />
-                Delivery lab
               </Link>
             )}
           </div>
@@ -522,7 +492,7 @@ export function Report({ id }: { id: string }) {
             />
             {!!counts?.failed && (
               <div className="row-actions">
-                {live && senders.length > 1 && (
+                {senders.length > 1 && (
                   <Field label="Retry sender">
                     <select
                       value={retryFrom || defaultRetrySender?.email || ''}

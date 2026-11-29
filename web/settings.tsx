@@ -1,14 +1,12 @@
 import { useState } from 'react';
 import {
   ArrowUpRight,
-  FlaskConical,
   GitBranch,
   Mail,
   Plus,
   Save,
   Sparkles,
   Trash2,
-  Users,
 } from 'lucide-react';
 import type { GitHubCommit, GitHubSource } from '../shared/model';
 import { api, dateLabel, localPath, request } from './api';
@@ -29,26 +27,31 @@ import {
   useAction,
   useData,
 } from './ui';
-import { StudioTeam } from './studio-accounts';
+import { StudioProfile, StudioTeam } from './studio-accounts';
 
-export function SettingsPage({ owner }: { owner: boolean }) {
+export function SettingsPage({ tab }: { tab: string }) {
   const data = useStudioData('settings');
-  const audiences = useStudioData('audiences');
   const action = useAction();
   const [edits, setEdits] = useState<Partial<StudioSettings>>({});
   const settings = data.data && { ...data.data, ...edits };
-  const [section, setSection] = useState<
-    'publication' | 'integrations' | 'sources' | 'team'
-  >('publication');
-  const needsDomains =
-    data.data?.mailMode === 'resend' && section === 'publication';
+  const sections = (
+    ['publication', 'profile', 'integrations', 'sources', 'team'] as const
+  ).filter(
+    (item) =>
+      (item !== 'profile' || !!settings?.operator) &&
+      (item !== 'sources' || !!settings?.githubSourceRepo) &&
+      (item !== 'team' || settings?.operator?.role === 'owner'),
+  );
+  const section = sections.find((item) => item === tab) ?? 'publication';
+  const audiences = useStudioData(
+    (data.data ? section === 'publication' : !tab) ? 'audiences' : null,
+  );
+  const needsDomains = !!data.data && section === 'publication';
   const domains = useStudioData(needsDomains ? 'senderDomains' : null);
   if (data.error && !settings)
     return <LoadError error={data.error} retry={data.refresh} />;
   if (!settings) return <Pending label="Loading publication settings…" />;
-  const live = settings.mailMode === 'resend';
   const openAI = settings.assistantProvider === 'openai';
-  const showSources = !live || !!settings.githubSourceRepo;
   const update = (patch: Partial<StudioSettings>) =>
     setEdits((latest) => ({ ...latest, ...patch }));
   const updateSender = (
@@ -76,26 +79,24 @@ export function SettingsPage({ owner }: { owner: boolean }) {
       <PageHeading title="Settings" />
       <div className="toolbar">
         <nav aria-label="Settings sections" className="tabs">
-          {(['publication', 'integrations', 'sources', 'team'] as const)
-            .filter(
-              (item) =>
-                (item !== 'sources' || showSources) &&
-                (item !== 'team' || owner),
-            )
-            .map((item) => (
-              <button
-                type="button"
-                aria-pressed={section === item}
-                key={item}
-                onClick={() => {
-                  setSection(item);
-                  action.setError('');
-                  action.setNote('');
-                }}
-              >
-                {item.charAt(0).toUpperCase() + item.slice(1)}
-              </button>
-            ))}
+          {sections.map((item) => (
+            <Link
+              key={item}
+              replace
+              href={
+                item === 'publication'
+                  ? '/studio/settings'
+                  : '/studio/settings/' + item
+              }
+              aria-current={section === item ? 'page' : undefined}
+              onClick={() => {
+                action.setError('');
+                action.setNote('');
+              }}
+            >
+              {item.charAt(0).toUpperCase() + item.slice(1)}
+            </Link>
+          ))}
         </nav>
       </div>
       <Feedback error={action.error || data.error} note={action.note} />
@@ -169,10 +170,10 @@ export function SettingsPage({ owner }: { owner: boolean }) {
               <h2>Senders</h2>
               <Chip state={settings.transport ?? 'connected'} />
             </div>
-            {live && domains.error && (
+            {domains.error && (
               <LoadError error={domains.error} retry={domains.refresh} />
             )}
-            {live && domains.data?.domains.length === 0 && (
+            {domains.data?.domains.length === 0 && (
               <p>
                 No verified Resend domains are available. Verify a sender domain
                 in Resend.
@@ -196,7 +197,6 @@ export function SettingsPage({ owner }: { owner: boolean }) {
               />
             </div>
             <SenderStatus
-              live={live}
               email={settings.senderEmail}
               domains={domains.data?.domains}
             />
@@ -231,7 +231,6 @@ export function SettingsPage({ owner }: { owner: boolean }) {
                   <Trash2 size={17} />
                 </IconButton>
                 <SenderStatus
-                  live={live}
                   email={entry.email}
                   domains={domains.data?.domains}
                 />
@@ -266,24 +265,12 @@ export function SettingsPage({ owner }: { owner: boolean }) {
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
-            save(
-              live
-                ? {
-                    tracking: settings.tracking,
-                    ...(openAI
-                      ? { assistantEnabled: settings.assistantEnabled }
-                      : {}),
-                  }
-                : {
-                    transport: settings.transport,
-                    tracking: settings.tracking,
-                    assistantEnabled: settings.assistantEnabled,
-                    assistantAvailable: settings.assistantAvailable,
-                    githubEnabled: settings.githubEnabled,
-                    crmEnabled: settings.crmEnabled,
-                    crmAvailable: settings.crmAvailable,
-                  },
-            );
+            save({
+              tracking: settings.tracking,
+              ...(openAI
+                ? { assistantEnabled: settings.assistantEnabled }
+                : {}),
+            });
           }}
         >
           <div className="two-up">
@@ -294,41 +281,10 @@ export function SettingsPage({ owner }: { owner: boolean }) {
                 </h2>
                 <Chip state={settings.transport ?? 'connected'} />
               </div>
-              {live ? (
-                <p>
-                  Resend sends mail from your verified domain. Scheduled
-                  campaigns and welcome flows run automatically.
-                </p>
-              ) : (
-                <>
-                  <Field label="Simulated connection">
-                    <select
-                      value={settings.transport ?? 'connected'}
-                      onChange={(event) =>
-                        update({
-                          transport: event.target
-                            .value as StudioSettings['transport'],
-                        })
-                      }
-                    >
-                      <option value="connected">Connected</option>
-                      <option value="disconnected">Disconnected</option>
-                      <option value="unavailable">Unavailable</option>
-                    </select>
-                  </Field>
-                  <p>
-                    {settings.transport === 'disconnected'
-                      ? 'Set the connection to Connected to enable mail handoff.'
-                      : settings.transport === 'unavailable'
-                        ? 'Restore the simulated connection, then retry outstanding work.'
-                        : 'Messages are captured locally. Sender and domain checks run before each send.'}
-                  </p>
-                  <Link className="text-link" href="/studio/lab">
-                    <FlaskConical size={16} aria-hidden="true" />
-                    Delivery lab <ArrowUpRight size={15} aria-hidden="true" />
-                  </Link>
-                </>
-              )}
+              <p>
+                Resend sends mail from your verified domain. Scheduled campaigns
+                and welcome flows run automatically.
+              </p>
             </section>
             <section className="panel stack">
               <div className="section-heading">
@@ -345,154 +301,48 @@ export function SettingsPage({ owner }: { owner: boolean }) {
                     update({ tracking: event.target.checked })
                   }
                 />
-                {live
-                  ? 'Record engagement from Resend'
-                  : 'Enable simulated engagement tracking'}
+                Record engagement from Resend
               </label>
-              {!live && (
-                <>
-                  <p>
-                    Record unique opens and clicks from simulated provider
-                    events.
-                    {settings.trackingStartedAt
-                      ? ' Enabled since ' +
-                        dateLabel(settings.trackingStartedAt) +
-                        '.'
-                      : ''}
-                  </p>
-                  <Link href="/studio/lab?tab=events" className="text-link">
-                    Tracking events{' '}
-                    <ArrowUpRight size={15} aria-hidden="true" />
-                  </Link>
-                </>
-              )}
-              {live && <LiveTracking />}
+              <LiveTracking />
             </section>
-            {live && (
-              <section className="panel stack">
-                <div className="section-heading">
-                  <h2>
-                    <Sparkles size={18} aria-hidden="true" /> OpenAI assistant
-                  </h2>
-                  <Chip
-                    state={
-                      openAI && settings.assistantEnabled ? 'ready' : 'off'
-                    }
-                  >
-                    {!openAI
-                      ? 'Setup required'
-                      : settings.assistantEnabled
-                        ? 'Configured'
-                        : 'Off'}
-                  </Chip>
-                </div>
-                {openAI ? (
-                  <>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={settings.assistantEnabled === true}
-                        onChange={(event) =>
-                          update({ assistantEnabled: event.target.checked })
-                        }
-                      />
-                      Enable the editorial assistant
-                    </label>
-                    <p>
-                      Model <code>{settings.assistantModel}</code>
-                    </p>
-                  </>
-                ) : (
-                  <p>
-                    Set <code>OPENAI_API_KEY</code> on the Worker to enable the
-                    assistant.
-                  </p>
-                )}
-              </section>
-            )}
-            {!live && (
-              <>
-                <section className="panel stack">
-                  <div className="section-heading">
-                    <h2>
-                      <Sparkles size={18} aria-hidden="true" /> Assistant
-                    </h2>
-                    <Chip
-                      state={
-                        settings.assistantEnabled === false
-                          ? 'off'
-                          : settings.assistantAvailable === false
-                            ? 'unavailable'
-                            : 'connected'
-                      }
-                    />
-                  </div>
+            <section className="panel stack">
+              <div className="section-heading">
+                <h2>
+                  <Sparkles size={18} aria-hidden="true" /> OpenAI assistant
+                </h2>
+                <Chip
+                  state={openAI && settings.assistantEnabled ? 'ready' : 'off'}
+                >
+                  {!openAI
+                    ? 'Setup required'
+                    : settings.assistantEnabled
+                      ? 'Configured'
+                      : 'Off'}
+                </Chip>
+              </div>
+              {openAI ? (
+                <>
                   <label className="check">
                     <input
                       type="checkbox"
-                      checked={settings.assistantEnabled !== false}
+                      checked={settings.assistantEnabled === true}
                       onChange={(event) =>
                         update({ assistantEnabled: event.target.checked })
                       }
                     />
-                    Enable the simulated assistant
-                  </label>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={settings.assistantAvailable !== false}
-                      onChange={(event) =>
-                        update({ assistantAvailable: event.target.checked })
-                      }
-                    />
-                    Simulate an available assistant
+                    Enable the editorial assistant
                   </label>
                   <p>
-                    Suggest draft, rewrite, subject, preview text, or design
-                    changes in the issue editor.
+                    Model <code>{settings.assistantModel}</code>
                   </p>
-                </section>
-                <section className="panel stack">
-                  <div className="section-heading">
-                    <h2>
-                      <Users size={18} aria-hidden="true" /> CRM
-                    </h2>
-                    <Chip
-                      state={
-                        !settings.crmEnabled
-                          ? 'off'
-                          : settings.crmAvailable === false
-                            ? 'unavailable'
-                            : 'connected'
-                      }
-                    />
-                  </div>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={settings.crmEnabled}
-                      onChange={(event) =>
-                        update({ crmEnabled: event.target.checked })
-                      }
-                    />
-                    Connect the synthetic CRM directory
-                  </label>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={settings.crmAvailable !== false}
-                      onChange={(event) =>
-                        update({ crmAvailable: event.target.checked })
-                      }
-                    />
-                    Simulate an available CRM
-                  </label>
-                  <Link href="/studio/audience" className="text-link">
-                    Open audiences <ArrowUpRight size={15} aria-hidden="true" />
-                  </Link>
-                </section>
-              </>
-            )}
+                </>
+              ) : (
+                <p>
+                  Set <code>OPENAI_API_KEY</code> on the Worker to enable the
+                  assistant.
+                </p>
+              )}
+            </section>
           </div>
           <div>
             <Button variant="primary" type="submit" disabled={action.busy}>
@@ -502,7 +352,7 @@ export function SettingsPage({ owner }: { owner: boolean }) {
           </div>
         </form>
       )}
-      {section === 'sources' && showSources && (
+      {section === 'sources' && settings.githubSourceRepo && (
         <Sources
           enabled={settings.githubEnabled !== false}
           liveRepo={settings.githubSourceRepo}
@@ -510,7 +360,10 @@ export function SettingsPage({ owner }: { owner: boolean }) {
           updating={action.busy}
         />
       )}
-      {section === 'team' && owner && <StudioTeam />}
+      {section === 'profile' && settings.operator && (
+        <StudioProfile operator={settings.operator} />
+      )}
+      {section === 'team' && <StudioTeam />}
     </>
   );
 }
@@ -580,49 +433,23 @@ function SenderEmail({
 
 function SenderStatus({
   email,
-  live,
   domains,
 }: {
   email: string;
-  live: boolean;
   domains?: string[];
 }) {
   const domain = email.trim().toLowerCase().split('@')[1];
-  if (live) {
-    if (!domains || !domain)
-      return (
-        <p className="sender-status">
-          Review &amp; send checks the configured sender.
-        </p>
-      );
+  if (!domains || !domain)
     return (
       <p className="sender-status">
-        <Chip state={domains.includes(domain) ? 'verified' : 'warning'}>
-          {domains.includes(domain) ? 'Resend verified' : 'Domain unverified'}
-        </Chip>
+        Review &amp; send checks the configured sender.
       </p>
     );
-  }
   return (
     <p className="sender-status">
-      <Chip
-        state={
-          domain === 'example.test' ? 'verified' : domain ? 'warning' : 'off'
-        }
-      >
-        {domain === 'example.test'
-          ? 'Simulated DNS verified'
-          : domain
-            ? 'Domain unverified'
-            : 'Sender missing'}
+      <Chip state={domains.includes(domain) ? 'verified' : 'warning'}>
+        {domains.includes(domain) ? 'Resend verified' : 'Domain unverified'}
       </Chip>
-      {domain !== 'example.test' && (
-        <small>
-          {domain
-            ? 'Choose an address on example.test for a verified local sender.'
-            : 'Add a sender address to use email delivery.'}
-        </small>
-      )}
     </p>
   );
 }
@@ -714,7 +541,7 @@ function Sources({
   updating,
 }: {
   enabled: boolean;
-  liveRepo?: string | null;
+  liveRepo: string;
   onToggle: (enabled: boolean) => void;
   updating: boolean;
 }) {
@@ -724,13 +551,11 @@ function Sources({
   );
   const action = useAction();
   const [remove, setRemove] = useState<GitHubSource>();
-  const [repo, setRepo] = useState('');
   const [branch, setBranch] = useState('');
-  const [scope, setScope] = useState('');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const repos = sources.data ?? [];
-  const canAdd = liveRepo ? !repos.length : repos.length < 10;
+  const canAdd = !repos.length;
   return (
     <div className="stack">
       <section className="panel stack">
@@ -741,32 +566,24 @@ function Sources({
           <Chip state={enabled ? 'connected' : 'disconnected'} />
         </div>
         <p>
-          {liveRepo
-            ? 'Read recent commit subjects and choose this source in the editor when drafting release notes or product updates.'
-            : 'Connect repository identifiers to include recent simulated commit activity in assistant drafts.'}
+          Read recent commit subjects and choose this source in the editor when
+          drafting release notes or product updates.
         </p>
         <div>
           <Button onClick={() => onToggle(!enabled)} disabled={updating}>
-            {liveRepo
-              ? enabled
-                ? 'Disable GitHub Sources'
-                : 'Enable GitHub Sources'
-              : enabled
-                ? 'Disconnect simulated GitHub'
-                : 'Connect simulated GitHub'}
+            {enabled ? 'Disable GitHub Sources' : 'Enable GitHub Sources'}
           </Button>
         </div>
-        {(!liveRepo || (sources.data && canAdd)) && (
+        {sources.data && canAdd && (
           <form
             className="stack"
             onSubmit={(event) => {
               event.preventDefault();
               void action.run(async () => {
                 await request('/api/sources', 'POST', {
-                  repo: liveRepo || repo,
+                  repo: liveRepo,
                   branch: branch || undefined,
                 });
-                setRepo('');
                 setBranch('');
                 sources.refresh();
               }, 'Repository added.');
@@ -775,28 +592,16 @@ function Sources({
             <div className="form-grid">
               <Field
                 label="Repository"
-                hint={
-                  liveRepo
-                    ? 'Repository assigned to the read-only GitHub App.'
-                    : 'An owner/repository identifier or a GitHub URL.'
-                }
+                hint="Repository assigned to the read-only GitHub App."
               >
                 <input
-                  value={liveRepo || repo}
-                  readOnly={!!liveRepo}
+                  value={liveRepo}
+                  readOnly
                   required
-                  onChange={(event) => setRepo(event.target.value)}
                   placeholder="owner/repository"
                 />
               </Field>
-              <Field
-                label="Branch"
-                hint={
-                  liveRepo
-                    ? 'Leave blank to read main.'
-                    : 'Leave blank for the default branch.'
-                }
-              >
+              <Field label="Branch" hint="Leave blank to read main.">
                 <input
                   value={branch}
                   onChange={(event) => setBranch(event.target.value)}
@@ -812,12 +617,6 @@ function Sources({
                 <Plus size={16} aria-hidden="true" />
                 Add repository
               </Button>
-              {!liveRepo && (
-                <>
-                  {' '}
-                  <span className="muted">{repos.length} of 10 configured</span>
-                </>
-              )}
             </div>
           </form>
         )}
@@ -844,24 +643,9 @@ function Sources({
               setSearch(query.trim());
             }}
           >
-            {!liveRepo && (
-              <Field label="Repository scope">
-                <select
-                  value={scope}
-                  onChange={(event) => setScope(event.target.value)}
-                >
-                  <option value="">All configured repositories</option>
-                  {repos.map((source) => (
-                    <option key={source.id} value={source.id}>
-                      {source.repo}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
             <Field
               label="Search commit subjects"
-              hint={liveRepo ? 'Search the 20 most recent commits.' : undefined}
+              hint="Search the 20 most recent commits."
             >
               <input
                 type="search"
@@ -872,17 +656,15 @@ function Sources({
             <Button type="submit">Search activity</Button>
           </form>
         )}
-        {repos
-          .filter((source) => !scope || scope === source.id)
-          .map((source) => (
-            <Repository
-              key={source.id}
-              source={source}
-              query={search}
-              enabled={enabled}
-              onRemove={() => setRemove(source)}
-            />
-          ))}
+        {repos.map((source) => (
+          <Repository
+            key={source.id}
+            source={source}
+            query={search}
+            enabled={enabled}
+            onRemove={() => setRemove(source)}
+          />
+        ))}
       </section>
       {remove && (
         <Confirm
@@ -891,7 +673,6 @@ function Sources({
           onClose={() => setRemove(undefined)}
           onConfirm={async () => {
             await request('/api/sources/' + localPath(remove.id), 'DELETE');
-            if (scope === remove.id) setScope('');
             sources.refresh();
           }}
         >

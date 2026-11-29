@@ -138,11 +138,15 @@ export async function updateSettings(
   }
   const booleans = {
     tracking: 'tracking',
-    crmEnabled: 'crm_enabled',
     assistantEnabled: 'assistant_enabled',
-    assistantAvailable: 'assistant_available',
     githubEnabled: 'github_enabled',
-    crmAvailable: 'crm_available',
+    ...(liveMail()
+      ? {}
+      : {
+          crmEnabled: 'crm_enabled',
+          assistantAvailable: 'assistant_available',
+          crmAvailable: 'crm_available',
+        }),
   };
   for (const [key, column] of Object.entries(booleans)) {
     if (!Object.hasOwn(input, key)) continue;
@@ -150,7 +154,7 @@ export async function updateSettings(
       throw new CoreError(`Invalid setting: ${key}.`);
     changes[column] = input[key] ? 1 : 0;
   }
-  if (Object.hasOwn(input, 'transport')) {
+  if (!liveMail() && Object.hasOwn(input, 'transport')) {
     const transport = input.transport;
     if (
       transport !== 'connected' &&

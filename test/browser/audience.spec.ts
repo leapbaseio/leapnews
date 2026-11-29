@@ -12,7 +12,7 @@ import {
   widgetHost,
 } from './support';
 
-test('maps two CSV files, retains consent evidence, exports and imports a CRM contact', async ({
+test('maps two CSV files, retains consent evidence, exports confirmed and withdrawn readers', async ({
   page,
   request,
 }) => {
@@ -115,39 +115,9 @@ test('maps two CSV files, retains consent evidence, exports and imports a CRM co
   expect(exported).toContain(withdrawn);
   expect(exported).not.toContain('mira@example.test');
 
-  const current = page.url();
-  await openSection(page, 'Settings');
-  await page.getByRole('button', { name: 'Integrations', exact: true }).click();
-  await page.getByLabel('Connect the synthetic CRM directory').check();
-  await page.getByRole('button', { name: 'Save integrations' }).click();
-  await expect(page.getByText('Settings saved.')).toBeVisible();
-  await page.goBack();
-  await expect(page).toHaveURL(current);
-  await page.getByRole('button', { name: 'Import from CRM' }).click();
-  const crm = modal(page, 'Import from the simulated CRM');
-  await crm
-    .getByRole('searchbox', { name: 'Search CRM contacts' })
-    .fill('arden@example.test');
-  await crm.getByRole('checkbox', { name: /arden@example.test/ }).check();
   await expect(
-    crm.getByRole('button', { name: 'Import selected contacts' }),
-  ).toBeDisabled();
-  await crm
-    .getByRole('searchbox', { name: 'Search CRM contacts' })
-    .fill('withdrawn@example.test');
-  await crm.getByRole('checkbox', { name: /withdrawn@example.test/ }).check();
-  await crm
-    .getByLabel('Consent evidence', { exact: true })
-    .fill('Digitized an opt-in card from the print show.');
-  await crm.getByRole('button', { name: 'Import selected contacts' }).click();
-  await expect(crm.getByText('CRM import finished.')).toBeVisible();
-  await expect(
-    crm.getByText(/The CRM marks this contact withdrawn or ineligible/),
-  ).toBeVisible();
-  await closeModal(crm);
-  await expect(row('arden@example.test')).toContainText('Confirmed');
-  await expect(row('arden@example.test')).toContainText('crm');
-
+    page.getByRole('button', { name: 'Import from CRM' }),
+  ).toHaveCount(0);
   const stored = await readApi<Member[]>(request, membersPath);
   expect(stored.find((record) => record.email === addr)).toMatchObject({
     status: 'subscribed',
@@ -156,9 +126,6 @@ test('maps two CSV files, retains consent evidence, exports and imports a CRM co
   expect(stored.find((record) => record.email === withdrawn)?.status).toBe(
     'unsubscribed',
   );
-  expect(
-    stored.find((record) => record.email === 'arden@example.test')?.evidence,
-  ).toBe('Digitized an opt-in card from the print show.');
 });
 
 test('browses and filters members past the first 200 results', async ({

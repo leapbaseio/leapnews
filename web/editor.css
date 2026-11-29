@@ -165,9 +165,9 @@ textarea.canvas-masthead::placeholder {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #f1f0f4;
-  background: #24242a;
-  border: 1px solid #64626e;
+  color: var(--ink);
+  background: var(--control);
+  border: 1px solid var(--rule-strong);
   border-radius: 5px;
   min-height: 25px;
   padding: 3px 6px;
@@ -190,7 +190,7 @@ textarea.canvas-masthead::placeholder {
 }
 .canvas-block-tools button:hover,
 .canvas-insert .button:hover {
-  background: #393840;
+  background: var(--hover);
 }
 .canvas-insert {
   display: grid;
@@ -259,8 +259,8 @@ textarea.canvas-masthead::placeholder {
 @media (min-width: 761px) {
   .author-sidebar {
     position: sticky;
-    top: 12px;
-    max-height: calc(100dvh - 24px);
+    top: calc(12px + var(--studio-header-height));
+    max-height: calc(100dvh - 24px - var(--studio-header-height));
     overflow: auto;
     scrollbar-gutter: stable;
   }

@@ -4,36 +4,26 @@
 
 ![The LeapNews issue editor showing a sample newsletter and its formatting controls](docs/images/editor.png)
 
-[Try locally](#try-locally) · [Deploy your publication](docs/production-mail.md) · [Run the checks](#development)
-
-## Try locally
-
-Use Node.js 22.13 or newer. The local studio uses a sample publication called **The Fieldnotes** and a mailbox that captures sends. You can explore the full publishing workflow without provider accounts or API keys.
-
-```sh
-git clone https://github.com/leapbaseio/leapnews.git
-cd leapnews
-npm ci
-npm start
-```
-
-Open [the local studio](http://127.0.0.1:8846/studio). The start command builds the app, applies the local database migrations, and loads the sample publication. Open **Campaigns → The printmaker’s table**, edit a block, then use **Review & send → Send test**. Read the captured message under **Delivery lab → Mailbox**.
-
-You can also try the [signup page](http://127.0.0.1:8846/signup) with an `example.test` address. Use the mailbox to follow its confirmation link. The delivery lab lets you advance the simulated clock and run scheduled campaigns and welcome emails.
-
-Local D1 data and R2 uploads live in `.wrangler/state`. Press Ctrl+C to stop the studio. Run `npm run dev` to reopen the existing build and saved state. Run `npm run build` after changing the app before restarting the local Worker.
+[Deploy your publication](docs/production-mail.md) · [Run the checks](#development)
 
 ## Self-host
 
-The [deployment guide](docs/production-mail.md) covers a Cloudflare Worker with D1 and R2, a custom HTTPS domain, and mail delivery through Resend. It shows how to create the first owner, invite teammates, verify a sender, and see a real delivery receipt.
+LeapNews uses Resend for sign-in codes, invitations, confirmations, test emails and newsletter delivery. Each teammate has a Better Auth account. The optional OpenAI assistant uses your API key. GitHub Sources uses a read-only GitHub App to retrieve real commits. Audience imports support CSV.
 
-| Feature             | Local studio                           | Hosted publication                                              |
-| ------------------- | -------------------------------------- | --------------------------------------------------------------- |
-| Email and schedules | Captured email and a clock you control | Resend delivery and Cloudflare scheduling                       |
-| Studio access       | Localhost workspace                    | Individual email sign-in codes and team invitations             |
-| Writing assistant   | Sample proposals                       | Optional OpenAI connection                                      |
-| GitHub Sources      | Sample commit feed                     | Optional read-only GitHub App for drafting from commit subjects |
-| CRM                 | Sample records                         | A live CRM adapter would need to be added                       |
+Follow the [deployment guide](docs/production-mail.md) to create the Cloudflare resources, apply migrations, register the first owner and connect a verified sender. Use Node.js 22.13 or newer.
+
+## Run locally
+
+The local server uses the same sign-in and delivery as the hosted studio. Use a development Resend sender and an inbox you control. Put `RESEND_API_KEY`, `STUDIO_AUTH_FROM` and a random `BETTER_AUTH_SECRET` of at least 32 characters in a git-ignored `.dev.vars` file. The local origin defaults to `https://127.0.0.1:8846`.
+
+```sh
+npm ci
+npm run db:migrate
+npx wrangler d1 execute DB --local --file "$HOME/leapnews-owner.sql"
+npm start
+```
+
+Create the private owner SQL file using the [first-owner instructions](docs/production-mail.md#initialize-the-database-and-first-owner). Open [studio sign-in](https://127.0.0.1:8846/sign-in) and enter the code sent to that address. Wrangler uses a local development certificate. The local D1 database and uploads are separate from the hosted publication. Cloudflare runs the scheduler automatically on hosted installations. A public HTTPS endpoint is required for Resend delivery events.
 
 ## Development
 

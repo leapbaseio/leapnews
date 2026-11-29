@@ -5,6 +5,8 @@
   "compatibility_date": "2026-06-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "vars": { "PUBLIC_ORIGIN": "https://127.0.0.1:8846" },
+  "triggers": { "crons": ["* * * * *"] },
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist/client",
@@ -14,12 +16,12 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "newsletter-pilot",
-      "database_id": "9a85ee46-4b28-43e8-8772-b21737c48813",
+      "database_name": "leapnews-local",
+      "database_id": "2cd4e5f7-6ee0-4685-8f1d-9276b2a77780",
     },
   ],
   "r2_buckets": [
-    { "binding": "IMAGES", "bucket_name": "newsletter-pilot-images" },
+    { "binding": "IMAGES", "bucket_name": "leapnews-local-images" },
   ],
   "env": {
     "production": {
@@ -27,7 +29,6 @@
       "workers_dev": false,
       "preview_urls": false,
       "vars": {
-        "MAIL_MODE": "resend",
         "PUBLIC_ORIGIN": "https://newsletter.example.org",
         "STUDIO_AUTH_FROM": "newsletter@example.org",
       },

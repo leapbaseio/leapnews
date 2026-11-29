@@ -70,10 +70,8 @@ function IssueEditor({ seed }: { seed: Issue }) {
   const audiences = useStudioData('audiences');
   const settings = useStudioData('settings');
   const showAssistant =
-    !!settings.data &&
-    (settings.data.mailMode !== 'resend' ||
-      (settings.data.assistantProvider === 'openai' &&
-        settings.data.assistantEnabled !== false));
+    settings.data?.assistantProvider === 'openai' &&
+    settings.data.assistantEnabled !== false;
   const activeScreen =
     screen === 'assistant' && !showAssistant ? 'edit' : screen;
   const audienceId = issue.audienceId || settings.data?.defaultAudienceId || '';

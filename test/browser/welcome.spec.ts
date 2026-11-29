@@ -2,14 +2,13 @@ import { expect, test } from '@playwright/test';
 import type { Member } from '../../shared/model';
 import {
   addBlock,
-  advanceClock,
-  closeModal,
+  fixtureAction,
   createAudience,
   createIssue,
   identifier,
   modal,
-  openLab,
-  openMailbox,
+  mailbox,
+  messageFor,
   openSection,
   origin,
   readApi,
@@ -128,21 +127,17 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     .getByRole('row')
     .filter({ has: page.getByRole('button', { name: email, exact: true }) });
   await expect(memberRow).toContainText('Pending');
-  await openLab(page);
-  const confirmation = await openMailbox(
-    page,
+  const confirmation = await messageFor(
+    request,
     email,
     'Confirm your email for The Fieldnotes',
   );
-  const confirmLink = confirmation.getByRole('link', {
-    name: 'Confirm subscription',
-    exact: true,
-  });
-  await expect(confirmLink).toHaveAttribute('href', /\/confirm\//);
-  const arrival = context.waitForEvent('page');
-  await confirmLink.click();
-  const readerConfirmation = await arrival;
-  const confirmUrl = await confirmLink.getAttribute('href');
+  const confirmUrl = confirmation.html.match(
+    /href="([^"]*\/confirm\/[^"]+)"/,
+  )?.[1];
+  expect(confirmUrl).toBeTruthy();
+  const readerConfirmation = await context.newPage();
+  await readerConfirmation.goto(confirmUrl!);
   await expect(
     readerConfirmation.getByRole('heading', {
       name: 'Confirm your subscription',
@@ -166,36 +161,21 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     readerConfirmation.getByRole('heading', { name: 'Link expired or used' }),
   ).toBeVisible();
   await readerConfirmation.close();
-  await closeModal(confirmation);
-
-  await advanceClock(page, 'Run due work');
-  const firstMail = await openMailbox(page, email, welcome);
-  const unsubscribeUrl = await firstMail
-    .getByRole('link', { name: 'Unsubscribe', exact: true })
-    .getAttribute('href');
+  await fixtureAction(request, 'tick');
+  const first = await messageFor(request, email, welcome);
+  const unsubscribeUrl =
+    first.headers['List-Unsubscribe'].match(/^<([^>]+)>$/)?.[1];
   expect(unsubscribeUrl).toContain('/unsubscribe/');
-  await closeModal(firstMail);
-  const inbox = rowsFor(page, email);
-  await expect(inbox).toHaveCount(2);
-  await expect(
-    inbox.getByRole('button', { name: second, exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole('button', { name: 'Clock & jobs' }).click();
-  await advanceClock(page, '+3 days');
-  await page.getByRole('button', { name: 'Mailbox', exact: true }).click();
-  await expect(
-    inbox.getByRole('button', { name: second, exact: true }),
-  ).toBeVisible();
-  await expect(
-    inbox.getByRole('button', { name: third, exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole('button', { name: 'Clock & jobs' }).click();
-  await advanceClock(page, '+4 days');
-  await page.getByRole('button', { name: 'Mailbox', exact: true }).click();
-  await expect(
-    inbox.getByRole('button', { name: third, exact: true }),
-  ).toBeVisible();
-  await expect(inbox).toHaveCount(4);
+  const subjects = async () =>
+    (await mailbox(request, email)).map((message) => message.subject);
+  expect(await subjects()).toHaveLength(2);
+  expect(await subjects()).not.toContain(second);
+  await fixtureAction(request, 'tick', { minutes: 3 * 24 * 60 });
+  expect(await subjects()).toContain(second);
+  expect(await subjects()).not.toContain(third);
+  await fixtureAction(request, 'tick', { minutes: 4 * 24 * 60 });
+  expect(await subjects()).toContain(third);
+  expect(await subjects()).toHaveLength(4);
   await page.goto(flowUrl);
   await expect(
     rowsFor(page, email).filter({ hasText: /complete/i }),
@@ -248,13 +228,9 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   ).toBeVisible();
   await withdrawal.close();
 
-  await openLab(page);
-  await advanceClock(page, 'Run due work');
-  await page.getByRole('searchbox', { name: 'Search mailbox' }).fill(email);
-  await expect(rowsFor(page, email)).toHaveCount(4);
-  await expect(
-    page.getByRole('button', { name: title, exact: true }),
-  ).toHaveCount(0);
+  await fixtureAction(request, 'tick');
+  expect(await subjects()).toHaveLength(4);
+  expect(await subjects()).not.toContain(title);
   await page.goto(resultsUrl);
   await expect(rowsFor(page, email)).toContainText('Skipped');
   const results = await readApi<{ counts: Record<string, number> }>(
