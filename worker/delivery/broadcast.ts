@@ -1,7 +1,7 @@
 import { getIssue, getSettings, senderReadiness } from '../core/store';
 import { renderEmail } from '../core/render';
 import type { Issue } from '../../shared/model';
-import { inactivityEligible, inactivityHealth } from './inactivity';
+import { inactivityEligible, inactivityHealth, reengagementStillNeeded } from './inactivity';
 import { addTime, audienceExists, clock, conflict, DAY, eligibility, intentEligible, invalid, maySend, MINUTE, missing, uid,
   unavailable, type Job, type Snapshot, type Sender } from './store';
 
@@ -145,7 +145,7 @@ export async function startBroadcast(db: D1Database, issue: Issue, audienceId: s
     SELECT 1 FROM issue_schedules s JOIN delivery_jobs j ON j.id=s.job_id
     WHERE s.issue_id=i.id AND j.id=? AND j.status='queued' AND s.at<=?
   )` : '';
-  const result = await db.batch([
+  const result = await db.batch<{ total: number }>([
     db.prepare(`INSERT OR IGNORE INTO broadcasts (issue_id,start_token,audience_id,snapshot,began_at)
       SELECT i.id,?,?,?,? FROM issues i WHERE i.id=? AND i.revision=? AND i.status IN ('draft','scheduled') AND i.flow_id IS NULL
       ${generation} AND EXISTS (SELECT 1 ${selected})`)
@@ -165,7 +165,8 @@ export async function startBroadcast(db: D1Database, issue: Issue, audienceId: s
       WHERE id=? AND EXISTS (SELECT 1 FROM broadcasts WHERE issue_id=? AND start_token=?)`)
       .bind(audienceId, now, issue.id, issue.id, token),
     db.prepare(`DELETE FROM issue_schedules WHERE issue_id=?
-      AND EXISTS (SELECT 1 FROM broadcasts WHERE issue_id=? AND start_token=?)`).bind(issue.id, issue.id, token)
+      AND EXISTS (SELECT 1 FROM broadcasts WHERE issue_id=? AND start_token=?)`).bind(issue.id, issue.id, token),
+    db.prepare('SELECT count(*) AS total FROM deliveries WHERE issue_id=?').bind(issue.id)
   ]);
   if (!result[0].meta.changes) {
     const current = await getIssue(db, issue.id);
@@ -178,7 +179,7 @@ export async function startBroadcast(db: D1Database, issue: Issue, audienceId: s
     throw conflict('This booking is no longer current.');
   }
   const current = await getIssue(db, issue.id);
-  return { ...current, issue: current, queued: result[1].meta.changes, duplicate: false };
+  return { ...current, issue: current, queued: result[5].results[0].total, duplicate: false };
 }
 
 export async function runSchedule(db: D1Database, job: Job, now: string) {
@@ -232,11 +233,13 @@ export async function retryBroadcast(db: D1Database, issue: Issue) {
   const token = uid();
   const out = await db.batch([
     db.prepare(`UPDATE deliveries SET status='queued',detail='Explicit retry requested.',write_token=?,cycle_attempts=0,first_attempt_at=NULL
-      WHERE issue_id=? AND status='failed' AND ${intentEligible('deliveries')}`).bind(token, issue.id),
+      WHERE issue_id=? AND status='failed' AND ${intentEligible('deliveries')} AND ${reengagementStillNeeded('deliveries')}`).bind(token, issue.id),
     db.prepare(`UPDATE delivery_jobs SET status='queued',due_at=?,detail=NULL WHERE kind='delivery'
       AND ref IN (SELECT id FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(now, issue.id, token),
     db.prepare(`UPDATE issues SET status='sending',updated_at=?,revision=revision+1,delivery_detail=NULL WHERE id=? AND status!='sending'
-      AND EXISTS (SELECT 1 FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(now, issue.id, issue.id, token)
+      AND EXISTS (SELECT 1 FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(now, issue.id, issue.id, token),
+    db.prepare(`UPDATE inactivity_asks SET status='waiting' WHERE status='excluded'
+      AND delivery_id IN (SELECT id FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(issue.id, token)
   ]);
   return { issue: await getIssue(db, issue.id), queued: out[0].meta.changes };
 }

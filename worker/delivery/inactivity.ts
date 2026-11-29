@@ -10,10 +10,18 @@ export function inactivityDays(value: unknown) {
 
 export const engagementSince = (email: string, since: string) => `(
   EXISTS (
-    SELECT 1 FROM provider_events p JOIN deliveries d ON d.id=p.delivery_id
-    WHERE d.email=${email} AND p.type IN ('open','click') AND p.occurred_at>=${since}
+    SELECT 1 FROM provider_events engagement_event JOIN deliveries tracked_mail ON tracked_mail.id=engagement_event.delivery_id
+    WHERE tracked_mail.email=${email} AND engagement_event.type IN ('open','click') AND engagement_event.occurred_at>=${since}
   ) OR EXISTS (
     SELECT 1 FROM inactivity_asks k WHERE k.email=${email} AND k.kept_at>=${since}
+  )
+)`;
+
+export const reengagementStillNeeded = (delivery: string) => `(
+  ${delivery}.keep_token IS NULL OR (
+    NOT ${engagementSince(`${delivery}.email`, `${delivery}.created_at`)}
+    AND NOT EXISTS (SELECT 1 FROM members m WHERE m.id=${delivery}.member_id AND m.consent_at>=${delivery}.created_at)
+    AND EXISTS (SELECT 1 FROM settings WHERE tracking=1 AND tracking_started_at<=${delivery}.created_at)
   )
 )`;
 
@@ -56,8 +64,8 @@ export async function inactivityReview(db: D1Database, audienceId: string, days:
   const summary = await db.prepare(`SELECT
     count(CASE WHEN a.status='waiting' THEN 1 END) AS waiting,
     count(CASE WHEN a.status='removed' THEN 1 END) AS removed,
-    min(CASE WHEN a.status='waiting' THEN b.completed_at END) AS earliest
-    FROM inactivity_asks a JOIN broadcasts b ON b.issue_id=a.issue_id WHERE a.audience_id=?`)
+    min(CASE WHEN a.status='waiting' THEN max(b.completed_at,coalesce(d.accepted_at,b.completed_at)) END) AS earliest
+    FROM inactivity_asks a JOIN broadcasts b ON b.issue_id=a.issue_id JOIN deliveries d ON d.id=a.delivery_id WHERE a.audience_id=?`)
     .bind(audienceId).first<{ waiting: number; removed: number; earliest: string | null }>();
   return { eligible: qualified ?? 0, waiting: summary?.waiting ?? 0, removed: summary?.removed ?? 0,
     ready: health.ready, reason: health.reason, earliest: summary?.earliest ? addTime(summary.earliest, GRACE_DAYS * DAY) : null };
@@ -82,8 +90,11 @@ export async function sweepInactivity(db: D1Database, job: Job, now: string) {
   if (!completed || addTime(completed, GRACE_DAYS * DAY) > now) return;
   const current = `EXISTS (
     SELECT 1 FROM members m WHERE m.id=inactivity_asks.member_id AND m.audience_id=inactivity_asks.audience_id
-      AND m.email=inactivity_asks.email AND ${eligibility('m')} AND coalesce(m.consent_at,'')<=inactivity_asks.began_at
+      AND m.email=inactivity_asks.email AND ${eligibility('m')} AND coalesce(m.consent_at,'')<inactivity_asks.began_at
   )`;
+  const completedForReader = `(SELECT max(b.completed_at,coalesce(d.accepted_at,b.completed_at))
+    FROM deliveries d JOIN broadcasts b ON b.issue_id=d.issue_id WHERE d.id=inactivity_asks.delivery_id)`;
+  const cutoff = addTime(now, -GRACE_DAYS * DAY);
   await db.batch([
     db.prepare(`UPDATE inactivity_asks SET status='excluded' WHERE issue_id=? AND status='waiting'
       AND (
@@ -92,12 +103,19 @@ export async function sweepInactivity(db: D1Database, job: Job, now: string) {
         OR EXISTS (SELECT 1 FROM provider_events e WHERE e.delivery_id=inactivity_asks.delivery_id AND e.type IN ('soft-bounce','hard-bounce','complaint'))
       )`).bind(job.ref),
     db.prepare(`UPDATE inactivity_asks SET status='removed',removed_at=? WHERE issue_id=? AND status='waiting'
-      AND ${current} AND EXISTS (SELECT 1 FROM provider_events e WHERE e.delivery_id=inactivity_asks.delivery_id AND e.type='delivered')`).bind(now, job.ref),
+      AND ${current} AND ${completedForReader}<=?
+      AND EXISTS (SELECT 1 FROM provider_events e WHERE e.delivery_id=inactivity_asks.delivery_id AND e.type='delivered')`).bind(now, job.ref, cutoff),
     db.prepare(`UPDATE members SET status='unsubscribed' WHERE status='subscribed' AND EXISTS (
       SELECT 1 FROM inactivity_asks a WHERE a.issue_id=? AND a.member_id=members.id
         AND a.audience_id=members.audience_id AND a.email=members.email AND a.status='removed' AND a.removed_at=?
     )`).bind(job.ref, now),
-    db.prepare("UPDATE delivery_jobs SET status='done' WHERE id=? AND status='queued'").bind(job.id)
+    db.prepare(`UPDATE delivery_jobs SET status='done' WHERE id=? AND status='queued'`).bind(job.id),
+    db.prepare(`UPDATE delivery_jobs SET status='queued',due_at=(
+        SELECT strftime('%Y-%m-%dT%H:%M:%fZ',min(${completedForReader}),'+10 days')
+        FROM inactivity_asks WHERE issue_id=? AND status='waiting' AND ${completedForReader}>?
+      ) WHERE id=? AND status='done' AND EXISTS (
+        SELECT 1 FROM inactivity_asks WHERE issue_id=? AND status='waiting' AND ${completedForReader}>?
+      )`).bind(job.ref, cutoff, job.id, job.ref, cutoff)
   ]);
 }
 

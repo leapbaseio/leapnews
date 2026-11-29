@@ -1,5 +1,6 @@
 import { renderEmail, renderSubject } from '../core/render';
 import { finalizeBroadcast, sendingSnapshot } from './broadcast';
+import { reengagementStillNeeded } from './inactivity';
 import { addTime, clock, conflict, DEDUP_WINDOW, intentActive, intentEligible, MINUTE, RETRY_LIMIT, uid, unavailable,
   type DeliveryStatus, type Intent, type Job, type Snapshot } from './store';
 import type { Issue } from '../../shared/model';
@@ -58,7 +59,8 @@ export async function sendTest(db: D1Database, issue: Issue, email: string, orig
 }
 
 export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
-  const intent = await db.prepare(`SELECT d.*, ${intentEligible('d')} AS eligible, ${intentActive('d')} AS active,
+  const intent = await db.prepare(`SELECT d.*, (${intentEligible('d')} AND ${reengagementStillNeeded('d')}) AS eligible,
+    ${intentActive('d')} AS active,
     coalesce((SELECT mode FROM delivery_faults WHERE email=d.email),'none') AS mode,
     EXISTS (SELECT 1 FROM delivery_faults WHERE mode='account') AS blocked
     FROM deliveries d WHERE d.id=?`).bind(job.ref).first<Intent & { eligible: number; active: number; mode: FaultMode; blocked: number }>();
@@ -83,7 +85,7 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
   if (!intent.eligible) {
     attempted = false;
     status = intent.status === 'uncertain' ? 'uncertain' : 'skipped';
-    detail = status === 'uncertain' ? 'Acceptance is uncertain. Consent changed before reconciliation.' : 'Consent or address eligibility changed before handoff.';
+    detail = status === 'uncertain' ? 'Acceptance is uncertain. Reader eligibility changed before reconciliation.' : 'Reader eligibility changed before handoff.';
   } else if (intent.status === 'uncertain' && (dedupExpired || attempts > RETRY_LIMIT)) {
     attempted = false;
     detail = 'Acceptance could not be confirmed within the simulated deduplication window.';
@@ -115,7 +117,7 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
       provider_id=coalesce(provider_id,?),accepted_at=coalesce(accepted_at,?),
       subject=coalesce(subject,?),html=coalesce(html,?),headers=coalesce(headers,?),write_token=?
       WHERE id=? AND status=? AND attempts=? AND ${intentActive('deliveries')}
-        AND (${intentEligible('deliveries')})=?
+        AND (${intentEligible('deliveries')} AND ${reengagementStillNeeded('deliveries')})=?
         AND coalesce((SELECT mode FROM delivery_faults WHERE email=deliveries.email),'none')=?
         AND (EXISTS (SELECT 1 FROM delivery_faults WHERE mode='account'))=?
         AND coalesce((SELECT transport FROM settings LIMIT 1),'connected')=?
@@ -132,6 +134,10 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
       SELECT 'mail-'||id,kind,email,subject,html,headers,?,id FROM deliveries
       WHERE id=? AND write_token=? AND ${intentEligible('deliveries')} AND ${intentActive('deliveries')}`)
       .bind(now, intent.id, token));
+  }
+  if (status === 'failed' || status === 'skipped') {
+    statements.push(db.prepare(`UPDATE inactivity_asks SET status='excluded' WHERE delivery_id=? AND status='waiting'
+      AND EXISTS (SELECT 1 FROM deliveries d WHERE d.id=? AND d.write_token=?)`).bind(intent.id, intent.id, token));
   }
   if (attempted && !temporaryAccount && intent.status !== 'uncertain' && ['reject-once','throttle-once'].includes(intent.mode)) {
     statements.push(db.prepare(`DELETE FROM delivery_faults WHERE email=? AND mode=?
