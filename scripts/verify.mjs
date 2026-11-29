@@ -30,24 +30,22 @@ function run(args, options = {}) {
 
 let worker;
 try {
-  if (!process.env.PILOT_URL) {
-    await run([wrangler, 'd1', 'migrations', 'apply', 'DB', ...extra]);
-    await run([wrangler, 'd1', 'execute', 'DB', '--file', 'fixtures/pilot.sql', ...extra]);
-    const port = await unusedPort();
-    env.PILOT_URL = 'http://127.0.0.1:' + port;
-    worker = spawn(process.execPath, [wrangler, 'dev', ...extra, '--ip', '127.0.0.1', '--port', port,
-      '--inspector-port', await unusedPort(), '--show-interactive-dev-session=false'], { env, stdio: 'inherit', detached: true });
-    let ready = false;
-    for (let attempt = 0; attempt < 150 && worker.exitCode === null; attempt++) {
-      try {
-        const response = await fetch(env.PILOT_URL + '/api/health');
-        ready = response.ok && (await response.json()).ok === true;
-      } catch {}
-      if (ready) break;
-      await delay(200);
-    }
-    if (!ready) throw new Error('The local Worker did not become ready');
+  await run([wrangler, 'd1', 'migrations', 'apply', 'DB', ...extra]);
+  await run([wrangler, 'd1', 'execute', 'DB', '--file', 'fixtures/pilot.sql', ...extra]);
+  const port = await unusedPort();
+  env.PILOT_URL = 'http://127.0.0.1:' + port;
+  worker = spawn(process.execPath, [wrangler, 'dev', ...extra, '--ip', '127.0.0.1', '--port', port,
+    '--inspector-port', await unusedPort(), '--show-interactive-dev-session=false'], { env, stdio: 'inherit', detached: true });
+  let ready = false;
+  for (let attempt = 0; attempt < 150 && worker.exitCode === null; attempt++) {
+    try {
+      const response = await fetch(env.PILOT_URL + '/api/health');
+      ready = response.ok && (await response.json()).ok === true;
+    } catch {}
+    if (ready) break;
+    await delay(200);
   }
+  if (!ready) throw new Error('The local Worker did not become ready');
   if (group !== 'browser') {
     const files = (await readdir('test/' + group)).filter(file => file.endsWith('.test.mjs')).sort();
     if (files.length === 0) throw new Error('No tests found for ' + group);
