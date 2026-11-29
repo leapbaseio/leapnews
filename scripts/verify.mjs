@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const group = process.argv[2] ?? 'all';
-if (!['api', 'browser', 'all'].includes(group)) throw new Error('Choose api, browser or all');
+const group = process.argv[2] ?? 'api';
+if (!['core', 'delivery', 'api', 'browser'].includes(group)) throw new Error('Choose core, delivery, api or browser');
 const state = await mkdtemp(join(tmpdir(), 'newsletter-verify-'));
 const wrangler = resolve('node_modules/wrangler/bin/wrangler.js');
 const extra = ['--local', '--persist-to', state];
@@ -49,11 +49,11 @@ try {
     if (!ready) throw new Error('The local Worker did not become ready');
   }
   if (group !== 'browser') {
-    const files = (await readdir('test/api')).filter(file => file.endsWith('.test.mjs')).sort();
-    if (files.length === 0) throw new Error('No API tests found');
-    await run(['--test', '--test-concurrency=1', ...files.map(file => 'test/api/' + file)]);
+    const files = (await readdir('test/' + group)).filter(file => file.endsWith('.test.mjs')).sort();
+    if (files.length === 0) throw new Error('No tests found for ' + group);
+    await run(['--test', '--test-concurrency=1', ...files.map(file => join('test', group, file))]);
   }
-  if (group !== 'api') {
+  if (group === 'browser') {
     await run([resolve('node_modules/@playwright/test/cli.js'), 'test']);
   }
 } finally {

@@ -13,8 +13,8 @@
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8846 --show-interactive-dev-session=false",
     "start": "npm run build && npm run db:migrate && npm run db:seed && npm run dev",
     "db:seed": "wrangler d1 execute DB --local --file fixtures/pilot.sql",
-    "test": "node scripts/verify.mjs",
-    "test:api": "node scripts/verify.mjs api",
+    "test": "npm run test:api && npm run test:browser",
+    "test:api": "node scripts/verify.mjs core && node scripts/verify.mjs delivery && node scripts/verify.mjs api",
     "test:browser": "node scripts/verify.mjs browser"
   },
   "dependencies": {
