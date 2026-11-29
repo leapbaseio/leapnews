@@ -47,17 +47,19 @@ function studioAuth(env: Bindings) {
       generateToken: async () => [...crypto.getRandomValues(new Uint8Array(12))].map(byte => codeAlphabet[byte & 31]).join(''),
       sendMagicLink: async ({ email, token, metadata }) => {
         if (!await permitted(env.DB, email)) throw new Error('Studio access is unavailable.');
+        const sender = env.STUDIO_AUTH_FROM;
+        if (!sender || !validEmail(sender)) throw new Error('Studio email sender is unavailable.');
         const invite = metadata?.invitation === true;
         const verify = new URL('/sign-in/confirm', origin);
-        const settings = await getSettings(env.DB);
         const subject = invite ? 'You’re invited to the LeapNewsletter studio' : 'Your LeapNewsletter sign-in code';
         const action = invite ? 'Join the studio' : 'Open sign-in';
-        const html = '<p>' + (invite ? 'You’ve been invited to manage ' + escapeHtml(settings.publication) + '.' : 'Use this code to sign in to the newsletter studio.') +
+        const publication = invite ? (await getSettings(env.DB)).publication : '';
+        const html = '<p>' + (invite ? 'You’ve been invited to manage ' + escapeHtml(publication) + '.' : 'Use this code to sign in to the newsletter studio.') +
           '</p><p>Your sign-in code is <strong>' + escapeHtml(token) + '</strong>.</p><p><a href="' + escapeHtml(verify.href) +
           '">' + action + '</a></p><p>The code expires in ' + linkMinutes + ' minutes. You can request a new code from the studio sign-in page while your invitation is active.</p>';
         if (await reserveResendSlot(env.DB)) throw new Error('Studio email is temporarily busy.');
         const result = await sendViaResend(env.DB, { subject, html,
-          headers: JSON.stringify({ From: settings.senderEmail, To: email }) }, crypto.randomUUID());
+          headers: JSON.stringify({ From: sender, To: email }) }, crypto.randomUUID());
         if (result.state !== 'accepted') throw new Error('Studio email is temporarily unavailable.');
       },
     })],

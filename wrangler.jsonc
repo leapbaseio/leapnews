@@ -13,7 +13,7 @@
       "name": "opennewsletter-production",
       "workers_dev": false,
       "preview_urls": false,
-      "vars": { "MAIL_MODE": "resend", "PUBLIC_ORIGIN": "https://newsletter.leapbase.io", "GITHUB_SOURCES_REPO": "leapbaseio/leapnewsletter" },
+      "vars": { "MAIL_MODE": "resend", "PUBLIC_ORIGIN": "https://newsletter.leapbase.io", "GITHUB_SOURCES_REPO": "leapbaseio/leapnewsletter", "STUDIO_AUTH_FROM": "newsletter@leapbase.io" },
       "routes": [{ "pattern": "newsletter.leapbase.io", "custom_domain": true, "zone_id": "0a06580ed75c6a0b33eeb7d353586ea8" }],
       "triggers": { "crons": ["* * * * *"] },
       "d1_databases": [{ "binding": "DB", "database_name": "opennewsletter-production", "database_id": "25040166-0da9-4abd-a134-601cc865fd9e" }],

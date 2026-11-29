@@ -46,6 +46,7 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
       headers: { 'Content-Type': 'text/html', 'Cache-Control': 'public, max-age=0, must-revalidate' },
     }) },
     bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,BETTER_AUTH_SECRET:randomBytes(32).toString('hex'),RESEND_API_KEY:'fixture-only',
+      STUDIO_AUTH_FROM: 'studio@example.org',
       ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
       ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {}),
       ...(appKeys ? { GITHUB_SOURCES_REPO: repo, GITHUB_SOURCES_APP_ID: '123', GITHUB_SOURCES_INSTALLATION_ID: '456',
@@ -185,7 +186,9 @@ test('the owner invites and revokes an individual editor on the shared publicati
   assert.equal((await account('/api/studio/sign-in', { email: editor }, undefined, 'https://other.example.org')).status, 403);
   assert.equal((await account('/api/studio/sign-in', { email: editor })).status, 200);
   assert.equal(controls.authMail.length, 1);
+  await read('/api/settings', { senderEmail: 'campaign@example.org' }, 'PATCH');
   assert.equal((await account('/api/studio/team', { email: editor }, auth)).status, 201);
+  assert.equal(controls.authMail.at(-1).from, 'studio@example.org');
   assert.equal((await read('/api/studio/team')).find(user => user.email === editor).status, 'invited');
   const invitation = link(editor);
   assert.equal(invitation.url.href, origin + '/sign-in/confirm');

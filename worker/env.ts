@@ -10,6 +10,7 @@ export interface Bindings {
   RESEND_WEBHOOK_SECRET?: string;
   PUBLIC_ORIGIN?: string;
   BETTER_AUTH_SECRET?: string;
+  STUDIO_AUTH_FROM?: string;
   DB: D1Database;
   IMAGES: R2Bucket;
   ASSETS: Fetcher;
