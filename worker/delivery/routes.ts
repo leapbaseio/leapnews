@@ -90,14 +90,15 @@ app.get('/keep/:token', async c => {
 app.get('/api/lab', async c => {
   const db = c.env.DB;
   const [messages, work] = await db.batch<Record<string, string | null>>([
-    db.prepare(`SELECT id,kind,recipient,subject,html,headers,created_at AS createdAt,delivery_id AS deliveryId
-      FROM mailbox ORDER BY created_at DESC,rowid DESC`),
+    db.prepare(`SELECT id,kind,recipient,subject,html,headers,created_at AS createdAt,delivery_id AS deliveryId,
+      sender, receipt AS providerId, message_key AS key, result AS status FROM mailbox ORDER BY created_at DESC,rowid DESC`),
     db.prepare(`SELECT id,kind,status,due_at AS dueAt,detail,ref FROM delivery_jobs ORDER BY due_at DESC,rowid DESC`)
   ]);
   const mailbox = messages.results.map(item => {
     const headers = JSON.parse(String(item.headers)) as Record<string, string>;
-    return { ...item, headers, status: 'accepted', sender: headers.From ?? null,
-      providerId: headers['X-Pilot-Provider-Receipt'] ?? null, key: headers['X-Pilot-Idempotency-Key'] ?? null };
+    return { ...item, headers, sender: item.sender || headers.From || null,
+      providerId: item.providerId ?? headers['X-Pilot-Provider-Receipt'] ?? null,
+      key: item.key ?? headers['X-Pilot-Idempotency-Key'] ?? null };
   });
   return c.json({ now: await clock(db), mailbox, jobs: work.results });
 });

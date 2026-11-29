@@ -52,8 +52,9 @@ export async function sendTest(db: D1Database, issue: Issue, email: string, orig
     if (mode === 'throttle-once') throw unavailable('The simulated transport throttled this test. Try again.');
     throw conflict('The simulated transport refused this test address.');
   }
-  await db.prepare(`INSERT INTO mailbox (id,kind,recipient,subject,html,headers,created_at,delivery_id)
-    VALUES (?,'test',?,?,?,?,?,NULL)`).bind(id, email, payload.subject, payload.html, payload.headers, now).run();
+  await db.prepare(`INSERT INTO mailbox (id,kind,recipient,subject,html,headers,created_at,sender,receipt,message_key)
+    VALUES (?,'test',?,?,?,?,?,?,?,?)`).bind(id, email, payload.subject, payload.html, payload.headers, now,
+      snapshot.sender.email, receiptId(id), id).run();
   if (mode === 'timeout-after-accept') throw unavailable('The test response timed out. Check the local mailbox for an accepted copy.');
   return { id, providerId: receiptId(id), recipient: email, status: 'accepted' };
 }
@@ -130,8 +131,8 @@ export async function dispatchDelivery(db: D1Database, job: Job, now: string) {
       .bind(again ? addTime(now, MINUTE) : job.due_at, again ? 'queued' : 'done', detail, job.id, intent.id, token)
   ];
   if (accepts) {
-    statements.push(db.prepare(`INSERT OR IGNORE INTO mailbox (id,kind,recipient,subject,html,headers,created_at,delivery_id)
-      SELECT 'mail-'||id,kind,email,subject,html,headers,?,id FROM deliveries
+    statements.push(db.prepare(`INSERT OR IGNORE INTO mailbox (id,kind,recipient,subject,html,headers,created_at,delivery_id,sender,receipt,message_key)
+      SELECT 'mail-'||id,kind,email,subject,html,headers,?,id,json_extract(snapshot,'$.sender.email'),provider_id,id FROM deliveries
       WHERE id=? AND write_token=? AND ${intentEligible('deliveries')} AND ${intentActive('deliveries')}`)
       .bind(now, intent.id, token));
   }
