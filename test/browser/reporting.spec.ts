@@ -1,6 +1,94 @@
 import { expect, test } from '@playwright/test';
 import type { Audience, Issue } from '../../shared/model';
-import { modal, openSection, readApi, runId } from './support';
+import {
+  chooseOption,
+  selectControl,
+  modal,
+  openSection,
+  readApi,
+  runId,
+} from './support';
+
+test('distinguishes loading, failure and a genuinely empty campaign list', async ({
+  page,
+}) => {
+  let releaseRequest!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    releaseRequest = resolve;
+  });
+  let fail = true;
+  await page.route('**/api/issues?view=summary', async (route) => {
+    await hold;
+    if (fail) {
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Campaigns could not be loaded.' },
+      });
+    } else {
+      await route.fulfill({ json: [] });
+    }
+  });
+  await page.goto('/studio/mail?status=sent');
+  const empty = page.getByRole('heading', { name: 'No campaigns yet' });
+  await expect(page.getByText('Loading campaigns…')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  releaseRequest();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Campaigns could not be loaded.',
+  );
+  await expect(empty).toHaveCount(0);
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(empty).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'New campaign', exact: true }),
+  ).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(
+    0,
+  );
+});
+
+test('keeps the delivery filters available while loading and offers retry on failure', async ({
+  page,
+}) => {
+  const endpoint = '**/api/issues/issue-print-table/report';
+  let failRequest!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    failRequest = resolve;
+  });
+  await page.route(
+    endpoint,
+    async (route) => {
+      await waiting;
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Delivery results could not be loaded.' },
+      });
+    },
+    { times: 1 },
+  );
+  await page.goto('/studio/mail/issue-print-table/report');
+  const empty = page.getByRole('heading', { name: 'No recipients recorded' });
+  const noMatches = page.getByRole('heading', {
+    name: 'No matching recipients',
+  });
+  const recipients = page
+    .locator('.stats div')
+    .filter({ hasText: 'Recipients' })
+    .locator('dd');
+  await expect(page.getByText('Loading delivery results…')).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Search recipients' }).fill('abc');
+  await expect(recipients).toHaveText('—');
+  await expect(empty.or(noMatches)).toHaveCount(0);
+  failRequest();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Delivery results could not be loaded.',
+  );
+  await expect(empty.or(noMatches)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(recipients).toHaveText(/^\d+$/);
+  await expect(empty.or(noMatches)).toBeVisible();
+});
 
 test('reuses publication data during navigation and refreshes summaries after deleting a campaign', async ({
   page,
@@ -30,6 +118,22 @@ test('reuses publication data during navigation and refreshes summaries after de
   ).toBeVisible();
   await openSection(page, 'Campaigns');
   const row = page.getByRole('row').filter({ hasText: title });
+  await expect(row).toBeVisible();
+  const campaignSearch = page.getByRole('searchbox', {
+    name: 'Search campaigns',
+  });
+  await campaignSearch.fill('absent-' + runId);
+  await page
+    .getByRole('navigation', { name: 'Filter campaigns' })
+    .getByRole('link', { name: 'Sent', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'No matching campaigns' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page).toHaveURL(/\/studio\/mail$/);
+  await expect(campaignSearch).toBeFocused();
+  await expect(campaignSearch).toHaveValue('');
   await expect(row).toBeVisible();
   await openSection(page, 'Settings');
   await expect(
@@ -69,6 +173,17 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
     await accepted('/api/issues', { subject: title, audienceId: list.id })
   ).json();
   const route = '/api/issues/' + issue.id;
+  await page.goto('/studio/mail/' + issue.id + '/report');
+  const recipientSearch = page.getByRole('searchbox', {
+    name: 'Search recipients',
+  });
+  await recipientSearch.fill('absent-' + runId);
+  await expect(
+    page.getByRole('heading', { name: 'No recipients recorded' }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(
+    0,
+  );
   const edited = await request.patch(route, {
     data: {
       revision: issue.revision,
@@ -120,6 +235,17 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await expect(page.getByRole('row').filter({ hasText: reader })).toContainText(
     'Soft bounce',
   );
+  const outcome = selectControl(page, 'Filter recipient status');
+  await chooseOption(page, 'Filter recipient status', 'accepted');
+  await recipientSearch.fill('absent-' + runId);
+  await expect(
+    page.getByRole('heading', { name: 'No matching recipients' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(outcome).toHaveText('All outcomes');
+  await expect(recipientSearch).toHaveValue('');
+  await expect(recipientSearch).toBeFocused();
+  await expect(page.getByRole('row').filter({ hasText: reader })).toBeVisible();
   await page.getByRole('link', { name: 'Back to issue' }).click();
   await expect(
     page.getByRole('button', { name: 'Save as template' }),

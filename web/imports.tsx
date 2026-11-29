@@ -1,3 +1,4 @@
+import { Select, Option } from './select';
 import { useState } from 'react';
 import { Upload } from 'lucide-react';
 import type { Member } from '../shared/model';
@@ -304,18 +305,17 @@ export function CsvImport({
           <Feedback key={failure} error={failure} />
         ))}
         {!!files.length && (
-          <Field label="File to review">
-            <select
-              value={chosen?.id}
-              onChange={(event) => setActive(event.target.value)}
-            >
-              {files.map((file) => (
-                <option value={file.id} key={file.id}>
-                  {file.name} · {file.processed}/{file.records.length} imported
-                </option>
-              ))}
-            </select>
-          </Field>
+          <Select
+            label="File to review"
+            value={chosen?.id}
+            onChange={setActive}
+          >
+            {files.map((file) => (
+              <Option value={file.id} key={file.id}>
+                {file.name} · {file.processed}/{file.records.length} imported
+              </Option>
+            ))}
+          </Select>
         )}
         {chosen && (
           <fieldset
@@ -326,62 +326,58 @@ export function CsvImport({
             <h3>Map columns</h3>
             <div className="form-grid form-grid--three">
               {columns.map(([key, label]) => (
-                <Field key={key} label={label + ' column'}>
-                  <select
-                    value={chosen.mapping[key] ?? ''}
-                    onChange={(event) => {
-                      update(chosen.id, {
-                        mapping: {
-                          ...chosen.mapping,
-                          [key]: event.target.value,
-                        },
-                        preview: undefined,
-                      });
-                    }}
-                  >
-                    <option value="">
-                      {key === 'email' ? 'Select a column' : 'Skip this field'}
-                    </option>
-                    {chosen.headers.map((header) => (
-                      <option key={header} value={header}>
-                        {header}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <Select
+                  disabled={action.busy || reading}
+                  key={key}
+                  label={label + ' column'}
+                  value={chosen.mapping[key] ?? ''}
+                  onChange={(choice) => {
+                    update(chosen.id, {
+                      mapping: {
+                        ...chosen.mapping,
+                        [key]: choice,
+                      },
+                      preview: undefined,
+                    });
+                  }}
+                >
+                  <Option value="">
+                    {key === 'email' ? 'Select a column' : 'Skip this field'}
+                  </Option>
+                  {chosen.headers.map((header) => (
+                    <Option key={header} value={header}>
+                      {header}
+                    </Option>
+                  ))}
+                </Select>
               ))}
             </div>
-            <Field label="Status for this file">
-              <select
-                value={chosen.status ?? 'infer'}
-                onChange={(event) =>
-                  update(chosen.id, {
-                    status:
-                      event.target.value === 'infer'
-                        ? undefined
-                        : event.target.value,
-                    preview: undefined,
-                  })
-                }
-              >
-                <option value="infer">
-                  {inferredStatus
-                    ? 'From filename · ' + statusLabel(inferredStatus)
-                    : 'Use status column and consent evidence'}
-                </option>
-                {inferredStatus && (
-                  <option value="">
-                    Use status column and consent evidence
-                  </option>
-                )}
-                <option value="skip">Skip all rows</option>
-                {schema.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <Select
+              disabled={action.busy || reading}
+              label="Status for this file"
+              value={chosen.status ?? 'infer'}
+              onChange={(choice) =>
+                update(chosen.id, {
+                  status: choice === 'infer' ? undefined : choice,
+                  preview: undefined,
+                })
+              }
+            >
+              <Option value="infer">
+                {inferredStatus
+                  ? 'From filename · ' + statusLabel(inferredStatus)
+                  : 'Use status column and consent evidence'}
+              </Option>
+              {inferredStatus && (
+                <Option value="">Use status column and consent evidence</Option>
+              )}
+              <Option value="skip">Skip all rows</Option>
+              {schema.map(([value, label]) => (
+                <Option key={value} value={value}>
+                  {label}
+                </Option>
+              ))}
+            </Select>
             {ambiguousRows > 0 && (
               <p className="muted">
                 {ambiguousRows === 1
@@ -396,44 +392,42 @@ export function CsvImport({
                 <summary>Map status values</summary>
                 <div className="form-grid">
                   {observedStatuses.map((status) => (
-                    <Field
+                    <Select
+                      disabled={action.busy || reading}
                       key={status}
                       label={
                         status
                           ? 'When status is “' + status + '”'
                           : 'When status is blank'
                       }
+                      value={
+                        Object.hasOwn(chosen.statusMapping, status)
+                          ? chosen.statusMapping[status]
+                          : ''
+                      }
+                      onChange={(choice) =>
+                        update(chosen.id, {
+                          statusMapping: {
+                            ...chosen.statusMapping,
+                            [status]: choice,
+                          },
+                          preview: undefined,
+                        })
+                      }
                     >
-                      <select
-                        value={
-                          Object.hasOwn(chosen.statusMapping, status)
-                            ? chosen.statusMapping[status]
-                            : ''
-                        }
-                        onChange={(event) =>
-                          update(chosen.id, {
-                            statusMapping: {
-                              ...chosen.statusMapping,
-                              [status]: event.target.value,
-                            },
-                            preview: undefined,
-                          })
-                        }
-                      >
-                        <option value="">
-                          {status
-                            ? 'Suggested · ' +
-                              statusLabel(mappedStatus(status) ?? 'pending')
-                            : 'Suggested · Subscribed if consent is documented'}
-                        </option>
-                        <option value="skip">Skip row</option>
-                        {schema.map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
+                      <Option value="">
+                        {status
+                          ? 'Suggested · ' +
+                            statusLabel(mappedStatus(status) ?? 'pending')
+                          : 'Suggested · Subscribed if consent is documented'}
+                      </Option>
+                      <Option value="skip">Skip row</Option>
+                      {schema.map(([value, label]) => (
+                        <Option key={value} value={value}>
+                          {label}
+                        </Option>
+                      ))}
+                    </Select>
                   ))}
                 </div>
               </details>

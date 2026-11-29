@@ -1,4 +1,5 @@
-import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
+import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   LayoutDashboard,
@@ -32,6 +33,7 @@ import {
   useRoute,
 } from './ui';
 import './studio.css';
+import './controls.css';
 
 const Editor = lazy(() =>
   import('./editor').then((module) => ({ default: module.Editor })),
@@ -47,6 +49,7 @@ const nav = [
 ];
 
 function App() {
+  const main = useRef<HTMLElement>(null);
   const route = useRoute();
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(
@@ -198,6 +201,7 @@ function App() {
             </div>
           </header>
           <main
+            ref={main}
             id="main"
             tabIndex={-1}
             className={
@@ -207,7 +211,11 @@ function App() {
                 : '')
             }
           >
-            {content}
+            <UNSAFE_PortalProvider getContainer={() => main.current}>
+              <Suspense fallback={<Pending label="Opening studio view…" />}>
+                {content}
+              </Suspense>
+            </UNSAFE_PortalProvider>
           </main>
         </div>
       </div>

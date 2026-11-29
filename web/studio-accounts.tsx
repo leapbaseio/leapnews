@@ -1,5 +1,11 @@
+import {
+  SettingsSection,
+  SettingRow,
+  SettingsForm,
+  useEditTrigger,
+} from './settings-ui';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, LogOut, Moon, Sun } from 'lucide-react';
+import { ChevronDown, LogOut, Moon, Plus, Sun } from 'lucide-react';
 import type { StudioOperator } from '../shared/model';
 import { request } from './api';
 import type { StudioTheme } from './studio-preferences';
@@ -224,143 +230,201 @@ export function StudioAccount({
 
 export function StudioProfile({ operator }: { operator: StudioOperator }) {
   const [draft, setDraft] = useState<string>();
-  const save = useAction();
-  const savedName = operator.name ?? '';
-  const name = draft ?? savedName;
+  const trigger = useEditTrigger(draft !== undefined);
+  const saved = operator.name ?? '';
   return (
-    <form
-      className="panel profile-settings"
-      aria-label="Profile"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (name.trim() === savedName) return;
-        void save.run(async () => {
-          await request('/api/studio/profile', 'PATCH', { name: name.trim() });
-          setDraft(undefined);
-        }, 'Profile saved.');
-      }}
-    >
-      <div className="profile-identity">
-        <AccountAvatar operator={operator} />
-        <dl>
-          <dt>Sign-in email</dt>
-          <dd>{operator.email}</dd>
-        </dl>
+    <SettingsSection title="Personal profile">
+      <div className="settings-list-row">
+        <div className="settings-person">
+          <AccountAvatar operator={operator} />
+          <div className="settings-list-copy">
+            <span>Sign-in email</span>
+            <strong>{operator.email}</strong>
+          </div>
+        </div>
       </div>
-      <Field label="Display name">
-        <input
-          autoComplete="nickname"
-          maxLength={80}
-          value={name}
-          readOnly={save.busy}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            save.setNote('');
-            save.setError('');
-          }}
+      {draft === undefined ? (
+        <SettingRow
+          label="Display name"
+          value={saved || 'No display name set'}
+          action={
+            <Button
+              variant="quiet"
+              aria-label="Edit display name"
+              ref={trigger}
+              onClick={() => setDraft(saved)}
+            >
+              Edit
+            </Button>
+          }
         />
-      </Field>
-      <div className="profile-save">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={save.busy || name.trim() === savedName}
+      ) : (
+        <SettingsForm
+          label="Edit display name"
+          close={() => setDraft(undefined)}
+          dirty={draft.trim() !== saved}
+          save={() =>
+            request('/api/studio/profile', 'PATCH', { name: draft.trim() })
+          }
         >
-          {save.busy ? 'Saving…' : 'Save profile'}
-        </Button>
-        <Feedback error={save.error} note={save.note} />
-      </div>
-    </form>
+          <Field label="Display name">
+            <input
+              autoFocus
+              autoComplete="nickname"
+              maxLength={80}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </Field>
+        </SettingsForm>
+      )}
+    </SettingsSection>
   );
 }
 
 export function StudioTeam() {
   const team = useData(() => request<Teammate[]>('/api/studio/team', 'GET'));
   const action = useAction();
+  const [inviting, setInviting] = useState(false);
+  const inviteTrigger = useEditTrigger(inviting);
   const [email, setEmail] = useState('');
   const [remove, setRemove] = useState<Teammate>();
-  const invite = (address: string) =>
+  const invite = (address: string, fromForm = false) =>
     void action.run(async () => {
       try {
         await request('/api/studio/team', 'POST', { email: address });
-        setEmail('');
+        if (fromForm) {
+          setInviting(false);
+          setEmail('');
+        }
       } finally {
         team.refresh();
       }
     }, 'Invitation sent.');
-  return (
-    <section className="panel stack">
-      <h2>Publication team</h2>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          invite(email);
-        }}
-      >
-        <Field
-          label="Teammate email"
-          hint="Editors can manage this publication and send newsletters. Invitations expire after 24 hours."
-        >
-          <input
-            type="email"
-            maxLength={254}
-            required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </Field>
-        <div>
-          <Button type="submit" variant="primary" disabled={action.busy}>
-            Send invitation
-          </Button>
-        </div>
-      </form>
-      <Feedback error={action.error} note={action.note} />
-      {team.error && <LoadError error={team.error} retry={team.refresh} />}
-      {team.loading && !team.data && <Pending label="Loading team…" />}
-      <ul className="studio-teammates">
-        {team.data?.map((teammate) => (
-          <li key={teammate.email}>
-            <div>
-              <strong>{teammate.email}</strong>{' '}
-              <Chip state={teammate.status}>
-                {teammate.role === 'owner'
-                  ? 'Owner'
-                  : teammate.status === 'active'
-                    ? 'Editor'
-                    : teammate.status === 'expired'
-                      ? 'Expired'
-                      : 'Invited'}
-              </Chip>
-            </div>
-            {teammate.role === 'editor' && (
-              <div className="row-actions">
-                {teammate.status !== 'active' && (
-                  <Button
-                    variant="quiet"
-                    disabled={action.busy}
-                    onClick={() => invite(teammate.email)}
-                  >
-                    Resend invitation
-                  </Button>
-                )}
-                <Button
-                  variant="quiet"
-                  disabled={action.busy}
-                  onClick={() => setRemove(teammate)}
-                >
-                  Remove access
-                </Button>
-              </div>
+  const invitations =
+    team.data?.filter((member) => member.status !== 'active') ?? [];
+  const memberRow = (member: Teammate) => (
+    <li key={member.email} className="settings-list-row">
+      <strong>{member.email}</strong>
+      <div className="row-actions">
+        <Chip state={member.status}>
+          {member.status === 'active'
+            ? member.role === 'owner'
+              ? 'Owner'
+              : 'Editor'
+            : member.status === 'expired'
+              ? 'Expired'
+              : 'Pending'}
+        </Chip>
+        {member.role === 'editor' && (
+          <>
+            {member.status !== 'active' && (
+              <Button
+                variant="quiet"
+                disabled={action.busy}
+                onClick={() => invite(member.email)}
+              >
+                Resend invitation
+              </Button>
             )}
-          </li>
-        ))}
-      </ul>
+            <Button
+              variant="quiet"
+              disabled={action.busy}
+              onClick={() => setRemove(member)}
+            >
+              {member.status === 'active'
+                ? 'Remove access'
+                : 'Revoke invitation'}
+            </Button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+  return (
+    <>
+      <SettingsSection
+        title="Members"
+        action={
+          !inviting && (
+            <Button
+              ref={inviteTrigger}
+              onClick={() => {
+                action.setError('');
+                action.setNote('');
+                setInviting(true);
+              }}
+            >
+              <Plus size={15} />
+              Invite teammate
+            </Button>
+          )
+        }
+      >
+        {inviting && (
+          <form
+            className="settings-edit stack"
+            aria-label="Invite teammate"
+            onSubmit={(event) => {
+              event.preventDefault();
+              invite(email, true);
+            }}
+          >
+            <Field
+              label="Teammate email"
+              hint="Editors can manage this publication and send newsletters. Invitations expire after 24 hours."
+            >
+              <input
+                autoFocus
+                type="email"
+                required
+                maxLength={254}
+                value={email}
+                disabled={action.busy}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </Field>
+            <div className="row-actions">
+              <Button type="submit" variant="primary" disabled={action.busy}>
+                Send invitation
+              </Button>
+              <Button
+                disabled={action.busy}
+                onClick={() => {
+                  setInviting(false);
+                  setEmail('');
+                  action.setError('');
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+        <Feedback error={action.error} note={action.note} />
+        {team.error && <LoadError error={team.error} retry={team.refresh} />}
+        {team.loading && !team.data && <Pending label="Loading team…" />}
+        <ul className="settings-members">
+          {team.data
+            ?.filter((member) => member.status === 'active')
+            .map(memberRow)}
+        </ul>
+      </SettingsSection>
+      {!!invitations.length && (
+        <SettingsSection title="Invitations">
+          <ul className="settings-members">{invitations.map(memberRow)}</ul>
+        </SettingsSection>
+      )}
       {remove && (
         <Confirm
-          title="Remove studio access?"
-          action="Remove access"
+          title={
+            remove.status === 'active'
+              ? 'Remove studio access?'
+              : 'Revoke invitation?'
+          }
+          action={
+            remove.status === 'active' ? 'Remove access' : 'Revoke invitation'
+          }
           onClose={() => setRemove(undefined)}
           onConfirm={async () => {
             await request(
@@ -370,9 +434,14 @@ export function StudioTeam() {
             team.refresh();
           }}
         >
-          <p>{remove.email} will be signed out of this publication.</p>
+          <p>
+            {remove.email}{' '}
+            {remove.status === 'active'
+              ? 'will be signed out of this publication.'
+              : 'will no longer be able to use this invitation.'}
+          </p>
         </Confirm>
       )}
-    </section>
+    </>
   );
 }

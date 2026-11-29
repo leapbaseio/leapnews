@@ -193,10 +193,25 @@ export async function updateSettings(
         'tracking_started_at = CASE WHEN tracking = 0 THEN (SELECT now FROM pilot_clock WHERE id = 1) ELSE tracking_started_at END',
       );
     }
-    await db
-      .prepare(`UPDATE settings SET ${assignments.join(', ')} WHERE id = 1`)
-      .bind(...entries.map(([, value]) => value))
+    // A row edit submits the alternate sender list it started from. Reject a
+    // stale replacement if another teammate has since edited that list.
+    const compareSenders =
+      Object.hasOwn(changes, 'senders') &&
+      Object.hasOwn(input, 'expectedSenders');
+    const condition = compareSenders ? ' AND json(senders) = json(?)' : '';
+    const values = entries.map(([, value]) => value);
+    if (compareSenders) values.push(JSON.stringify(input.expectedSenders));
+    const result = await db
+      .prepare(
+        `UPDATE settings SET ${assignments.join(', ')} WHERE id = 1${condition}`,
+      )
+      .bind(...values)
       .run();
+    if (compareSenders && !result.meta.changes)
+      throw new CoreError(
+        'The sender list changed. Cancel and reopen the sender to use the latest list.',
+        409,
+      );
   }
   return getSettings(db);
 }

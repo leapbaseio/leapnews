@@ -1,3 +1,4 @@
+import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -266,35 +267,34 @@ function IssueEditor({ seed }: { seed: Issue }) {
               <aside className="editor-aside" aria-label="Inbox details">
                 <section className="panel stack audience-card">
                   <h2>Recipients</h2>
-                  <Field label="Audience">
-                    <select
-                      value={audienceId}
-                      disabled={
-                        hasReport ||
-                        !!issue.flowId ||
-                        !!issue.inactivityDays ||
-                        !audiences.data
-                      }
-                      onChange={(event) =>
-                        draft.change(
-                          (current) => ({
-                            ...current,
-                            audienceId: event.target.value,
-                          }),
-                          'audience',
-                        )
-                      }
-                    >
-                      <option value="" disabled>
-                        Choose an audience
-                      </option>
-                      {audiences.data?.map((list) => (
-                        <option key={list.id} value={list.id}>
-                          {list.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
+                  <Select
+                    label="Audience"
+                    value={audienceId}
+                    disabled={
+                      hasReport ||
+                      !!issue.flowId ||
+                      !!issue.inactivityDays ||
+                      !audiences.data
+                    }
+                    onChange={(choice) =>
+                      draft.change(
+                        (current) => ({
+                          ...current,
+                          audienceId: choice,
+                        }),
+                        'audience',
+                      )
+                    }
+                  >
+                    <Option value="" disabled>
+                      Choose an audience
+                    </Option>
+                    {audiences.data?.map((list) => (
+                      <Option key={list.id} value={list.id}>
+                        {list.name}
+                      </Option>
+                    ))}
+                  </Select>
                   {audiences.error && (
                     <LoadError
                       error={audiences.error}

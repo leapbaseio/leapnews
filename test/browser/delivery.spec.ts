@@ -73,8 +73,13 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
     .getByRole('button', { name: 'Review & send', exact: true })
     .click();
   await delivery.getByRole('button', { name: 'Schedule', exact: true }).click();
-  const when = delivery.getByLabel('Local send time');
-  await expect(when).toHaveValue(/^2030-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  const year = delivery.getByRole('spinbutton', { name: /year/i });
+  await expect(year).toHaveAttribute('aria-valuenow', '2030');
+  await delivery.getByRole('button', { name: 'Choose send date' }).click();
+  const calendar = page.getByRole('dialog', { name: 'Choose send date' });
+  await expect(calendar.getByRole('grid')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(calendar).toHaveCount(0);
   await delivery
     .getByRole('button', { name: 'Schedule issue', exact: true })
     .click();
@@ -87,7 +92,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   expect(scheduled.scheduledAt).toBeTruthy();
   await openSection(page, 'Campaigns');
   await page
-    .getByRole('navigation', { name: 'Filter issues' })
+    .getByRole('navigation', { name: 'Filter campaigns' })
     .getByRole('link', { name: 'Scheduled', exact: true })
     .click();
   await expect(

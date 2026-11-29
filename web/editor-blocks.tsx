@@ -1,3 +1,5 @@
+import { NumberInput } from './input-controls';
+import { Select, Option } from './select';
 import {
   useEffect,
   useId,
@@ -675,18 +677,15 @@ function BlockInspector({
               onChange={(padding) => onChange({ padding }, 'padding')}
             />
           )}
-          <Field label="Alignment">
-            <select
-              value={block.align ?? 'left'}
-              onChange={(event) =>
-                onChange({ align: event.target.value as Block['align'] })
-              }
-            >
-              <option value="left">Left</option>
-              <option value="center">Center</option>
-              <option value="right">Right</option>
-            </select>
-          </Field>
+          <Select
+            label="Alignment"
+            value={block.align ?? 'left'}
+            onChange={(choice) => onChange({ align: choice as Block['align'] })}
+          >
+            <Option value="left">Left</Option>
+            <Option value="center">Center</Option>
+            <Option value="right">Right</Option>
+          </Select>
         </div>
       </details>
     </div>
@@ -749,8 +748,9 @@ export function NumberField({
           : undefined
       }
     >
-      <input
-        type="number"
+      <NumberInput
+        label={label}
+
         value={editing ?? value ?? ''}
         readOnly={readOnly}
         min={min}
@@ -760,8 +760,7 @@ export function NumberField({
           if (editing === '') onChange(undefined);
           reset();
         }}
-        onChange={(event) => {
-          const input = event.target.value;
+        onValueChange={(input) => {
           setEditing(input);
           if (valid(input)) onChange(Number(input));
         }}
@@ -903,24 +902,21 @@ function BlockFields({
   if (block.kind === 'heading' || block.kind === 'text')
     return (
       <div className="stack">
-        <Field label="Text preset">
-          <select
-            value={
-              block.preset || (block.kind === 'heading' ? 'heading' : 'body')
-            }
-            disabled={readOnly}
-            onChange={(event) =>
-              onChange({ preset: event.target.value as Block['preset'] })
-            }
-          >
-            <option value="display">Display</option>
-            <option value="heading">Heading</option>
-            <option value="subheading">Subheading</option>
-            <option value="body">Body</option>
-            <option value="eyebrow">Eyebrow</option>
-            <option value="deck">Deck</option>
-          </select>
-        </Field>
+        <Select
+          label="Text preset"
+          value={
+            block.preset || (block.kind === 'heading' ? 'heading' : 'body')
+          }
+          disabled={readOnly}
+          onChange={(choice) => onChange({ preset: choice as Block['preset'] })}
+        >
+          <Option value="display">Display</Option>
+          <Option value="heading">Heading</Option>
+          <Option value="subheading">Subheading</Option>
+          <Option value="body">Body</Option>
+          <Option value="eyebrow">Eyebrow</Option>
+          <Option value="deck">Deck</Option>
+        </Select>
       </div>
     );
   if (block.kind === 'html') return null;
@@ -964,6 +960,7 @@ function BlockFields({
           <label className="check">
             <input
               type="checkbox"
+              role="switch"
               checked={!!block.outline}
               disabled={readOnly}
               onChange={(event) => onChange({ outline: event.target.checked })}
@@ -973,6 +970,7 @@ function BlockFields({
           <label className="check">
             <input
               type="checkbox"
+              role="switch"
               checked={!!block.fullWidth}
               disabled={readOnly}
               onChange={(event) =>
@@ -1044,6 +1042,7 @@ function BlockFields({
         <label className="check">
           <input
             type="checkbox"
+            role="switch"
             checked={!!block.ordered}
             disabled={readOnly}
             onChange={(event) => onChange({ ordered: event.target.checked })}

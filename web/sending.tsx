@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { SearchInput } from './input-controls';
+import { Select, Option } from './select';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Clock3, Send } from 'lucide-react';
 import type { Issue } from '../shared/model';
 import {
@@ -20,12 +22,19 @@ import {
   Link,
   LoadError,
   Modal,
+  NoMatches,
   PageHeading,
   Pending,
   Stats,
   useAction,
   useData,
 } from './ui';
+
+const ScheduleTime = lazy(() =>
+  import('./schedule-time').then((module) => ({
+    default: module.ScheduleTime,
+  })),
+);
 
 interface Preflight {
   checks: { label: string; status: string; detail: string }[];
@@ -186,41 +195,39 @@ export function SendDialog({
           <LoadError error={audiences.error} retry={audiences.refresh} />
         )}
         <div className="form-grid">
-          <Field label="Sender">
-            <select
-              value={from}
-              onChange={(event) => setSender(event.target.value)}
-              disabled={busy || !possibleSenders.length}
-            >
-              {!possibleSenders.length && (
-                <option value="">No sender configured</option>
-              )}
-              {possibleSenders.map((person) => (
-                <option value={person.email} key={person.email}>
-                  {person.name
-                    ? person.name + ' <' + person.email + '>'
-                    : person.email}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <Select
+            label="Sender"
+            value={from}
+            onChange={setSender}
+            disabled={busy || !possibleSenders.length}
+          >
+            {!possibleSenders.length && (
+              <Option value="">No sender configured</Option>
+            )}
+            {possibleSenders.map((person) => (
+              <Option value={person.email} key={person.email}>
+                {person.name
+                  ? person.name + ' <' + person.email + '>'
+                  : person.email}
+              </Option>
+            ))}
+          </Select>
           {(!testOnly || counts) && (
-            <Field label="Audience">
-              <select
-                value={selectedAudience}
-                disabled={testOnly || locked || busy || !audiences.data?.length}
-                onChange={(event) => setAudience(event.target.value)}
-              >
-                {!audiences.data?.length && (
-                  <option value="">No audience available</option>
-                )}
-                {audiences.data?.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            <Select
+              label="Audience"
+              value={selectedAudience}
+              disabled={testOnly || locked || busy || !audiences.data?.length}
+              onChange={setAudience}
+            >
+              {!audiences.data?.length && (
+                <Option value="">No audience available</Option>
+              )}
+              {audiences.data?.map((item) => (
+                <Option value={item.id} key={item.id}>
+                  {item.name}
+                </Option>
+              ))}
+            </Select>
           )}
         </div>
         {!testOnly && (
@@ -290,21 +297,9 @@ export function SendDialog({
           </p>
         )}
         {deliveryMode === 'schedule' && (
-          <Field
-            label="Local send time"
-            hint={
-              'Time zone: ' +
-              Intl.DateTimeFormat().resolvedOptions().timeZone +
-              '. Readers are selected when the issue starts.'
-            }
-          >
-            <input
-              type="datetime-local"
-              required
-              value={sendAt}
-              onChange={(event) => setAt(event.target.value)}
-            />
-          </Field>
+          <Suspense fallback={<Pending label="Loading schedule…" />}>
+            <ScheduleTime value={sendAt} onChange={setAt} />
+          </Suspense>
         )}
         <Feedback error={action.error} note={action.note} />
         {changed && issue.status === 'sending' && (
@@ -396,6 +391,7 @@ export function Report({ id }: { id: string }) {
   const action = useAction();
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
+  const searchField = useRef<HTMLInputElement>(null);
   const [retryFrom, setRetryFrom] = useState('');
   usePageTitle('Delivery results');
   const counts = report.data?.counts;
@@ -434,6 +430,10 @@ export function Report({ id }: { id: string }) {
       (filter === 'all' || entry.status === filter) &&
       entry.email.toLowerCase().includes(query.toLowerCase()),
   );
+  const outcomes = new Set(
+    report.data?.recipients.map((entry) => entry.status),
+  );
+  if (filter !== 'all') outcomes.add(filter);
   return (
     <>
       <Link className="text-link back-link" href={issuePath(id)}>
@@ -441,7 +441,7 @@ export function Report({ id }: { id: string }) {
         Back to issue
       </Link>
       <PageHeading
-        title={issue.data?.subject || 'Issue results'}
+        title={issue.data?.subject || 'Delivery results'}
         actions={
           <div className="row-actions">
             {issue.data && <CampaignStatus issue={issue.data} />}
@@ -458,160 +458,174 @@ export function Report({ id }: { id: string }) {
         }
       />
       {issue.error && <LoadError error={issue.error} retry={issue.refresh} />}
+      <Stats
+        values={values.map(([key, label]) => ({
+          label,
+          value:
+            counts?.[key] ??
+            (key === 'queued' ? counts?.pending : undefined) ??
+            '—',
+        }))}
+      />
+      {report.data && (
+        <section className="panel stack">
+          <p>
+            {report.data.tracking === false ||
+            (report.data.tracking === undefined &&
+              settings.data?.tracking === false)
+              ? 'Tracking is off for this issue. Open and click counts may be incomplete.'
+              : 'Opens are approximate. Mail clients may block tracking or load images before a person reads the message.'}
+          </p>
+          <Feedback
+            error={
+              action.error ||
+              issue.data?.deliveryDetail ||
+              report.data.failureReason ||
+              report.data.detail
+            }
+            note={action.note}
+          />
+          {!!counts?.failed && (
+            <div className="row-actions">
+              {senders.length > 1 && (
+                <Select
+                  label="Retry sender"
+                  value={retryFrom || defaultRetrySender?.email || ''}
+                  onChange={setRetryFrom}
+                >
+                  {senders.map((sender) => (
+                    <Option key={sender.email} value={sender.email}>
+                      {sender.name ? sender.name + ' · ' : ''}
+                      {sender.email}
+                    </Option>
+                  ))}
+                </Select>
+              )}
+              <Button
+                onClick={() =>
+                  void action.run(async () => {
+                    const result = await request<{ queued: number }>(
+                      '/api/issues/' + localPath(id) + '/retry',
+                      'POST',
+                      retryFrom ? { from: retryFrom } : undefined,
+                    );
+                    refresh();
+                    action.setNote(
+                      result.queued
+                        ? 'Eligible failed recipients were queued for retry.'
+                        : 'There are no eligible failed recipients to retry.',
+                    );
+                  })
+                }
+                disabled={action.busy}
+              >
+                Retry eligible failures
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+      <div className="toolbar">
+        <h2>Recipients</h2>
+        <div className="row-actions">
+          <Select
+            aria-label="Filter recipient status"
+            value={filter}
+            onChange={setFilter}
+          >
+            <Option value="all">All outcomes</Option>
+            {Array.from(outcomes).map((state) => (
+              <Option key={state} value={state}>
+                {state}
+              </Option>
+            ))}
+          </Select>
+          <SearchInput
+            aria-label="Search recipients"
+            inputRef={searchField}
+            placeholder="Search recipients"
+            value={query}
+            onValueChange={setQuery}
+          />
+        </div>
+      </div>
       {report.error && (
         <LoadError error={report.error} retry={report.refresh} />
       )}
-      {report.loading && !report.data && (
+      {report.loading && !recipients.length && (
         <Pending label="Loading delivery results…" />
       )}
-      {report.data && (
-        <>
-          <Stats
-            values={values.map(([key, label]) => ({
-              label,
-              value:
-                counts?.[key] ?? (key === 'queued' ? counts?.pending : 0) ?? 0,
-            }))}
-          />
-          <section className="panel stack">
-            <p>
-              {report.data.tracking === false ||
-              (report.data.tracking === undefined &&
-                settings.data?.tracking === false)
-                ? 'Tracking is off for this issue. Open and click counts may be incomplete.'
-                : 'Opens are approximate. Mail clients may block tracking or load images before a person reads the message.'}
-            </p>
-            <Feedback
-              error={
-                action.error ||
-                issue.data?.deliveryDetail ||
-                report.data.failureReason ||
-                report.data.detail
-              }
-              note={action.note}
-            />
-            {!!counts?.failed && (
-              <div className="row-actions">
-                {senders.length > 1 && (
-                  <Field label="Retry sender">
-                    <select
-                      value={retryFrom || defaultRetrySender?.email || ''}
-                      onChange={(event) => setRetryFrom(event.target.value)}
-                    >
-                      {senders.map((sender) => (
-                        <option key={sender.email} value={sender.email}>
-                          {sender.name ? sender.name + ' · ' : ''}
-                          {sender.email}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                )}
-                <Button
-                  onClick={() =>
-                    void action.run(async () => {
-                      const result = await request<{ queued: number }>(
-                        '/api/issues/' + localPath(id) + '/retry',
-                        'POST',
-                        retryFrom ? { from: retryFrom } : undefined,
-                      );
-                      refresh();
-                      action.setNote(
-                        result.queued
-                          ? 'Eligible failed recipients were queued for retry.'
-                          : 'There are no eligible failed recipients to retry.',
-                      );
-                    })
-                  }
-                  disabled={action.busy}
-                >
-                  Retry eligible failures
-                </Button>
-              </div>
-            )}
-          </section>
-          <div className="toolbar">
-            <h2>Recipients</h2>
-            <div className="row-actions">
-              <select
-                aria-label="Filter recipient status"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              >
-                <option value="all">All outcomes</option>
-                {Array.from(
-                  new Set(report.data.recipients.map((entry) => entry.status)),
-                ).map((state) => (
-                  <option key={state} value={state}>
-                    {state}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="search"
-                aria-label="Search recipients"
-                placeholder="Search recipients"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-          </div>
-          {recipients.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Recipient</th>
-                    <th>Outcome</th>
-                    <th>Attempts</th>
-                    <th>Tracking and details</th>
-                    <th>Provider receipt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recipients.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.email}</td>
-                      <td>
-                        <Chip state={item.status} />
-                      </td>
-                      <td>{item.attempts}</td>
-                      <td>
-                        {item.detail || '—'}
-                        {(
-                          [
-                            'delivered',
-                            'opened',
-                            'clicked',
-                            'softBounced',
-                            'hardBounced',
-                            'complained',
-                          ] as const
-                        ).map(
-                          (event) =>
-                            item[`${event}At` as const] && (
-                              <small className="block-text" key={event}>
-                                {event === 'softBounced'
-                                  ? 'Soft bounce'
-                                  : event === 'hardBounced'
-                                    ? 'Hard bounce'
-                                    : event}{' '}
-                                {dateLabel(item[`${event}At` as const], true)}
-                              </small>
-                            ),
-                        )}
-                      </td>
-                      <td>{item.providerId || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="No recipients to show" />
-          )}
-        </>
+      {!!recipients.length && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Recipient</th>
+                <th>Outcome</th>
+                <th>Attempts</th>
+                <th>Tracking and details</th>
+                <th>Provider receipt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recipients.map((item) => (
+                <tr key={item.id}>
+                  <td>{item.email}</td>
+                  <td>
+                    <Chip state={item.status} />
+                  </td>
+                  <td>{item.attempts}</td>
+                  <td>
+                    {item.detail || '—'}
+                    {(
+                      [
+                        'delivered',
+                        'opened',
+                        'clicked',
+                        'softBounced',
+                        'hardBounced',
+                        'complained',
+                      ] as const
+                    ).map(
+                      (event) =>
+                        item[`${event}At` as const] && (
+                          <small className="block-text" key={event}>
+                            {event === 'softBounced'
+                              ? 'Soft bounce'
+                              : event === 'hardBounced'
+                                ? 'Hard bounce'
+                                : event}{' '}
+                            {dateLabel(item[`${event}At` as const], true)}
+                          </small>
+                        ),
+                    )}
+                  </td>
+                  <td>{item.providerId || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+      {report.data &&
+        !report.loading &&
+        !report.error &&
+        !recipients.length &&
+        (report.data.recipients.length ? (
+          <NoMatches
+            title="No matching recipients"
+            onClear={() => {
+              setQuery('');
+              setFilter('all');
+              searchField.current?.focus();
+            }}
+          />
+        ) : (
+          <Empty
+            title="No recipients recorded"
+            description="Recipients appear here when delivery is queued for this campaign."
+          />
+        ))}
     </>
   );
 }

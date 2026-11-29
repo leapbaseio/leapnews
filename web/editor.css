@@ -262,7 +262,7 @@ textarea.canvas-masthead::placeholder {
     top: calc(12px + var(--studio-header-height));
     max-height: calc(100dvh - 24px - var(--studio-header-height));
     overflow: auto;
-    scrollbar-gutter: stable;
+    scrollbar-width: thin;
   }
   .author-sidebar:focus-visible {
     outline-offset: -2px;

@@ -60,7 +60,7 @@ Enter secret values at the prompts. Use a randomly generated secret of at least 
 
 1. Open `/sign-in` on your HTTPS origin. Request a code with the owner's email and enter the code from that mailbox.
 2. In **Settings**, replace the initial Fieldnotes publication details and sample senders with your own name, footer, and verified sender. Set the intended audience before sharing the public signup link.
-3. In **Settings → Integrations**, choose **Connect Resend webhook** if your Resend key can manage webhooks. For manual setup, copy the endpoint and event list into Resend, then save its signing secret in the studio. You can instead set `RESEND_WEBHOOK_SECRET` as a Worker secret, which takes precedence. Protect D1 backups that contain a studio-managed signing secret.
+3. In **Settings → Integrations**, open **Manage** on Resend and choose **Connect Resend webhook** if your Resend key can manage webhooks. For manual setup, copy the endpoint and event list into Resend, then save its signing secret in the studio. You can instead set `RESEND_WEBHOOK_SECRET` as a Worker secret, which takes precedence. Protect D1 backups that contain a studio-managed signing secret.
 4. Use **Settings → Team** to invite teammates. Have each teammate request a sign-in code with the invited address.
 5. Send a test from a campaign to your own mailbox. After confirming inbox arrival, use a test audience to verify that signed delivery events reach the studio and appear in the campaign report. Enable open and click tracking in Resend and the studio if you want engagement reporting.
 
@@ -74,7 +74,7 @@ The **Retry eligible failures** action lets the operator apply a corrected sende
 
 ## OpenAI editorial assistant
 
-The live assistant calls the OpenAI Responses API directly. Apply the D1 migrations, including `0011_assistant_provider.sql`, before deploying the assistant. Use `npx wrangler secret put OPENAI_API_KEY --config wrangler.production.local.jsonc --env production` to set the OpenAI project key as a Worker secret. The default model is `gpt-6.1-terra`. To use a different Responses API model that supports Structured Outputs, set the optional `OPENAI_MODEL` Worker variable. In the studio, **Settings → Integrations → OpenAI assistant** shows the model and lets the operator enable or disable the assistant. The editor offers the assistant when the key is configured and the setting is enabled.
+The live assistant calls the OpenAI Responses API directly. Apply the D1 migrations, including `0011_assistant_provider.sql`, before deploying the assistant. Use `npx wrangler secret put OPENAI_API_KEY --config wrangler.production.local.jsonc --env production` to set the OpenAI project key as a Worker secret. The default model is `gpt-6.1-terra`. To use a different Responses API model that supports Structured Outputs, set the optional `OPENAI_MODEL` Worker variable. In the studio, **Settings → Integrations → OpenAI → Manage** shows the model and lets the operator enable or disable the assistant. The editor offers the assistant when the key is configured and the setting is enabled.
 
 Each request sends the prompt, the issue’s subject, preview text and design, its full content or selected blocks, and up to six recent live exchanges for that issue. Audience records and image files stay in LeapNews. Image attachments use local placement and the alternative text supplied by the operator. Requests use `store: false`. The Worker saves conversation history in D1. OpenAI returns a proposal for the operator to review, apply and undo in the editor.
 
@@ -82,7 +82,7 @@ Each request sends the prompt, the issue’s subject, preview text and design, i
 
 ## GitHub Sources
 
-In **Settings → Sources**, choose the app’s assigned repository and branch. The studio reads the 20 most recent commit subjects and shows their dates, short SHAs and links to GitHub. Refresh the list to see newly pushed commits.
+In **Settings → Integrations → GitHub → Manage**, choose the app’s assigned repository and branch. The studio reads the 20 most recent commit subjects and shows their dates, short SHAs and links to GitHub. Refresh the list to see newly pushed commits.
 
 In the editor’s **Assistant** tab, select **Include recent commits** to give OpenAI up to five commit subjects, dates and full SHAs from that source. The proposal records the input references for review. Use the history to draft release notes or product updates, then verify which changes actually shipped. GitHub credentials, commit bodies and file contents stay outside the OpenAI request.
 

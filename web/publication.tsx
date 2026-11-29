@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { SearchInput } from './input-controls';
+import { Select, Option, OptionGroup } from './select';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Clock3,
@@ -23,6 +25,7 @@ import {
   Link,
   LoadError,
   Modal,
+  NoMatches,
   PageHeading,
   Pending,
   navigate,
@@ -70,36 +73,31 @@ export function NewIssue({
           });
         }}
       >
-        <Field label="Starting layout">
-          <select
-            value={choice}
-            onChange={(event) => setChoice(event.target.value)}
-          >
-            <option value="">Blank issue</option>
-            {library.data?.filter((item) => item.builtIn).length ? (
-              <optgroup label="Built-in layouts">
-                {library.data
-                  .filter((item) => item.builtIn)
-                  .map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ) : null}
-            {library.data?.filter((item) => !item.builtIn).length ? (
-              <optgroup label="Personal layouts">
-                {library.data
-                  .filter((item) => !item.builtIn)
-                  .map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ) : null}
-          </select>
-        </Field>
+        <Select label="Starting layout" value={choice} onChange={setChoice}>
+          <Option value="">Blank issue</Option>
+          {library.data?.filter((item) => item.builtIn).length ? (
+            <OptionGroup label="Built-in layouts">
+              {library.data
+                .filter((item) => item.builtIn)
+                .map((item) => (
+                  <Option value={item.id} key={item.id}>
+                    {item.name}
+                  </Option>
+                ))}
+            </OptionGroup>
+          ) : null}
+          {library.data?.filter((item) => !item.builtIn).length ? (
+            <OptionGroup label="Personal layouts">
+              {library.data
+                .filter((item) => !item.builtIn)
+                .map((item) => (
+                  <Option value={item.id} key={item.id}>
+                    {item.name}
+                  </Option>
+                ))}
+            </OptionGroup>
+          ) : null}
+        </Select>
         {library.loading && <Pending label="Loading layouts…" />}
         {library.error && (
           <LoadError error={library.error} retry={library.refresh} />
@@ -157,7 +155,7 @@ export function Overview() {
           {issues.error && (
             <LoadError error={issues.error} retry={issues.refresh} />
           )}
-          {issues.loading && !issues.data && (
+          {issues.loading && !issues.data?.length && (
             <Pending label="Loading campaigns…" />
           )}
           {issues.data?.slice(0, 5).map((issue) => (
@@ -168,7 +166,9 @@ export function Overview() {
               <CampaignStatus issue={issue} />
             </div>
           ))}
-          {issues.data?.length === 0 && <p>No campaigns yet.</p>}
+          {issues.data?.length === 0 && !issues.loading && !issues.error && (
+            <p>No campaigns yet.</p>
+          )}
           <Link className="text-link" href="/studio/mail">
             All campaigns
           </Link>
@@ -178,7 +178,7 @@ export function Overview() {
           {audiences.error && (
             <LoadError error={audiences.error} retry={audiences.refresh} />
           )}
-          {audiences.loading && !audiences.data && (
+          {audiences.loading && !audiences.data?.length && (
             <Pending label="Loading audiences…" />
           )}
           {audiences.data?.map((list) => (
@@ -192,7 +192,9 @@ export function Overview() {
               <span>{list.subscribed} confirmed</span>
             </div>
           ))}
-          {audiences.data?.length === 0 && <p>No audiences yet.</p>}
+          {audiences.data?.length === 0 &&
+            !audiences.loading &&
+            !audiences.error && <p>No audiences yet.</p>}
         </section>
       </div>
       {creating && <NewIssue onClose={() => setCreating(false)} />}
@@ -208,6 +210,7 @@ export function Mail({ search }: { search: string }) {
   const [creating, setCreating] = useState(false);
   const [remove, setRemove] = useState<IssueSummary>();
   const [query, setQuery] = useState('');
+  const searchField = useRef<HTMLInputElement>(null);
   const action = useAction();
   const status = new URLSearchParams(search).get('status') || 'all';
   const filtered = (list.data ?? []).filter(
@@ -275,7 +278,7 @@ export function Mail({ search }: { search: string }) {
         </Link>
       </section>
       <div className="toolbar">
-        <nav className="tabs" aria-label="Filter issues">
+        <nav className="tabs" aria-label="Filter campaigns">
           {[
             'all',
             'draft',
@@ -300,17 +303,19 @@ export function Mail({ search }: { search: string }) {
             </Link>
           ))}
         </nav>
-        <input
-          type="search"
+        <SearchInput
           aria-label="Search campaigns"
+          inputRef={searchField}
           placeholder="Search campaigns"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onValueChange={setQuery}
         />
       </div>
       <Feedback error={action.error} />
       {list.error && <LoadError error={list.error} retry={list.refresh} />}
-      {list.loading && !list.data && <Pending label="Loading issues…" />}
+      {list.loading && !filtered.length && (
+        <Pending label="Loading campaigns…" />
+      )}
       {!!filtered.length && (
         <div className="table-wrap">
           <table>
@@ -392,22 +397,25 @@ export function Mail({ search }: { search: string }) {
           </table>
         </div>
       )}
-      {!filtered.length && list.data && (
-        <Empty
-          title={list.data.length ? 'No matching issues' : 'No campaigns yet'}
-          description={
-            list.data.length
-              ? 'Try another search or status.'
-              : 'Create an issue to start writing.'
-          }
-        >
-          {!list.data.length && (
-            <AddButton onClick={() => setCreating(true)}>
-              New campaign
-            </AddButton>
-          )}
-        </Empty>
-      )}
+      {!list.loading &&
+        !list.error &&
+        list.data &&
+        !filtered.length &&
+        (list.data.length ? (
+          <NoMatches
+            title="No matching campaigns"
+            onClear={() => {
+              setQuery('');
+              if (status !== 'all') navigate('/studio/mail');
+              searchField.current?.focus();
+            }}
+          />
+        ) : (
+          <Empty
+            title="No campaigns yet"
+            description="Choose “New campaign” to start your first newsletter."
+          />
+        ))}
       {creating && <NewIssue onClose={() => setCreating(false)} />}
       {remove && (
         <Confirm
@@ -509,18 +517,14 @@ export function Templates() {
                   ))}
                 </div>
               ) : (
-                <Empty
-                  title={
-                    builtIn
-                      ? 'No built-in layouts available'
-                      : 'No personal layouts yet'
-                  }
-                  description={
-                    builtIn
-                      ? 'Check your publication settings and reload.'
-                      : 'Use “Save as template” from an open issue to add a design here.'
-                  }
-                />
+                !catalog.loading &&
+                !catalog.error && (
+                  <p className="muted">
+                    {builtIn
+                      ? 'No built-in layouts available.'
+                      : 'Choose “Save as template” in the campaign editor to add a personal layout.'}
+                  </p>
+                )
               )}
             </section>
           );

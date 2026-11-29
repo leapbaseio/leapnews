@@ -1,3 +1,4 @@
+import { Select, Option } from './select';
 import { Monitor, RotateCcw, Smartphone } from 'lucide-react';
 import { defaultTheme, fonts } from '../shared/email-design';
 import {
@@ -9,7 +10,7 @@ import {
 import type { Issue, Template, Theme } from '../shared/model';
 import { api } from './api';
 import { ColorField, NumberField } from './editor-blocks';
-import { Button, Field, useData } from './ui';
+import { Button, useData } from './ui';
 
 const colors = [
   ['paper', 'Outer background'],
@@ -108,28 +109,27 @@ export function Design({
       />
     ));
   const typeface = (key: 'headingFont' | 'bodyFont', label: string) => (
-    <Field label={label}>
-      <select
-        value={String(
-          (mobile ? issue.mobileTheme?.[key] : issue.theme[key]) ?? '',
-        )}
-        onChange={(event) => set(key, event.target.value || undefined)}
-      >
-        <option value="">
-          {mobile ? 'Inherit desktop' : 'Inherit default'}
-        </option>
-        {Object.entries(fonts).map(([value, font]) => (
-          <option key={value} value={value}>
-            {font.label}
-          </option>
-        ))}
-      </select>
-    </Field>
+    <Select
+      label={label}
+      disabled={readOnly}
+      value={String(
+        (mobile ? issue.mobileTheme?.[key] : issue.theme[key]) ?? '',
+      )}
+      onChange={(choice) => set(key, choice || undefined)}
+    >
+      <Option value="">{mobile ? 'Inherit desktop' : 'Inherit default'}</Option>
+      {Object.entries(fonts).map(([value, font]) => (
+        <Option key={value} value={value}>
+          {font.label}
+        </Option>
+      ))}
+    </Select>
   );
   const toggle = (key: string, label: string, checked: boolean) => (
     <label className="check">
       <input
         type="checkbox"
+        role="switch"
         checked={checked}
         onChange={(event) => set(key, event.target.checked)}
       />

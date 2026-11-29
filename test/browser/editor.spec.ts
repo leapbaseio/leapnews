@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import {
+  chooseOption,
   addBlock,
   closeModal,
   createIssue,
@@ -109,7 +110,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   });
   await expect(page.getByRole('alert')).toContainText('Use a PNG');
   await page.getByLabel('Alt text').fill('A lilac color swatch');
-  await page.getByLabel('Image width (%)').fill('50');
+  await page
+    .getByRole('spinbutton', { name: 'Image width (%)', exact: true })
+    .fill('50');
   await upload.setInputFiles({
     name: 'swatch.png',
     mimeType: 'image/png',
@@ -394,7 +397,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await connectedSettings(page, repository);
   await page.reload();
   await openSection(page, 'Settings');
-  await page.getByRole('link', { name: 'Sources', exact: true }).click();
+  await page.getByRole('link', { name: 'Integrations', exact: true }).click();
+  await page.getByRole('button', { name: 'Manage GitHub' }).click();
   await expect(page.getByLabel('Repository', { exact: true })).toHaveValue(
     repository,
   );
@@ -413,7 +417,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await expect(page).toHaveURL(editorUrl);
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await page.getByLabel('Include recent commits', { exact: false }).check();
-  await page.getByLabel('Request type').selectOption('draft');
+  await chooseOption(page, 'Request type', 'Draft an issue');
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Draft an issue about activity in the configured repositories.');
@@ -469,7 +473,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
     .getByRole('button', { name: 'Details for markdown text block 2' })
     .click();
   const details = modal(page, 'Block details');
-  await details.getByLabel('Text preset').selectOption('display');
+  await chooseOption(details, 'Text preset', 'Display');
   await details.getByText('Block style').click();
   await details.getByLabel('Padding', { exact: true }).fill('19');
   await details.getByLabel('Block background').fill('#f7e1ce');
@@ -487,9 +491,11 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   await expect(
     design.getByRole('button', { name: 'Mobile', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await design.getByLabel('Heading typeface').selectOption('sans');
-  await design.getByLabel('Body typeface').selectOption('mono');
-  await design.getByLabel('Display size').fill('36');
+  await chooseOption(design, 'Heading typeface', 'Sans serif');
+  await chooseOption(design, 'Body typeface', 'Monospace');
+  await design
+    .getByRole('spinbutton', { name: 'Display size', exact: true })
+    .fill('36');
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),
   ).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');

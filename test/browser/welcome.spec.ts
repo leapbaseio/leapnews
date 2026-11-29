@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Member } from '../../shared/model';
 import {
+  chooseOption,
   addBlock,
   fixtureAction,
   createAudience,
@@ -43,9 +44,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   const draft = modal(page, 'New automation');
   const flowName = 'Print table welcome ' + runId;
   await draft.getByLabel('Flow name').fill(flowName);
-  await draft
-    .getByLabel('Audience', { exact: true })
-    .selectOption({ label: listName });
+  await chooseOption(draft, 'Audience', listName);
   await draft.getByRole('button', { name: 'Create draft flow' }).click();
   await expect(page.getByRole('heading', { name: flowName })).toBeVisible();
   const flowUrl = page.url();
@@ -63,8 +62,10 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     .getByRole('button', { name: 'Insert step after confirmation trigger' })
     .click();
   const insert = modal(page, 'Insert a step');
-  await insert.getByLabel('Step type').selectOption('delay');
-  await insert.getByLabel('Wait length').fill('5');
+  await chooseOption(insert, 'Step type', 'Wait');
+  await insert
+    .getByRole('spinbutton', { name: 'Wait length', exact: true })
+    .fill('5');
   await insert
     .getByRole('button', { name: 'Insert step', exact: true })
     .click();
@@ -74,7 +75,9 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   ).toBeVisible();
   await afterTrigger.getByRole('button', { name: 'Edit wait' }).click();
   const editWait = modal(page, 'Edit wait');
-  await editWait.getByLabel('Wait length').fill('10');
+  await editWait
+    .getByRole('spinbutton', { name: 'Wait length', exact: true })
+    .fill('10');
   await editWait.getByRole('button', { name: 'Save wait' }).click();
   await expect(
     afterTrigger.getByRole('heading', { name: 'Wait 10 minutes' }),
@@ -200,9 +203,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     .click();
   const delivery = modal(page, 'Review & send');
   await delivery.getByRole('button', { name: 'Send now', exact: true }).click();
-  await delivery
-    .getByLabel('Audience', { exact: true })
-    .selectOption({ label: listName });
+  await chooseOption(delivery, 'Audience', listName);
   await delivery
     .getByRole('button', { name: 'Queue broadcast', exact: true })
     .click();
