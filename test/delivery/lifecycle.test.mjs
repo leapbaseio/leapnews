@@ -256,3 +256,85 @@ test('inactivity review requires delivery history and only sweeps silent, delive
     assert.equal(peopleAfter[reader.email], role === 'optout' ? 'unsubscribed' : 'subscribed');
   }
 });
+
+test('inserting after the confirmation trigger and appending before End have distinct positions', async () => {
+  const list = await audience();
+  const flow = await api('/api/flows', { name: 'Insertion ' + list.key, audienceId: list.id, starter: 'welcome' });
+  const first = await api(`/api/flows/${flow.id}/steps`, { kind: 'delay', minutes: 5, afterId: null, revision: flow.revision });
+  assert.equal(first.steps[0].kind, 'delay');
+  assert.equal(first.steps[0].minutes, 5);
+  assert.deepEqual(first.steps.slice(1).map(step => step.id), flow.steps.map(step => step.id));
+  const appended = await api(`/api/flows/${flow.id}/steps`, { kind: 'email', revision: first.revision });
+  assert.deepEqual(appended.steps.slice(0, -2).map(step => step.id), first.steps.slice(0, -1).map(step => step.id));
+  assert.equal(appended.steps.at(-2).kind, 'email');
+  assert.equal(appended.steps.at(-2).ready, false);
+  assert.equal(appended.steps.at(-1).id, first.steps.at(-1).id);
+});
+
+test('removing a live email atomically retires unsent delivery while preserving prior handoff facts', async () => {
+  const list = await audience();
+  const flow = await api('/api/flows', { name: 'Removal ' + list.key, audienceId: list.id, starter: 'welcome' });
+  const active = await api(`/api/flows/${flow.id}`, { status: 'live', revision: flow.revision }, 'PATCH');
+  const first = active.steps[0];
+  const people = {};
+  for (const role of ['queued', 'accepted', 'uncertain']) {
+    const member = await signup(list, role);
+    const job = (await lab()).jobs.find(row => row.kind === 'flow' && row.ref === flow.id + ':' + member.id);
+    await tick(0, { jobId: job.id });
+    const row = (await results(first.issueId)).recipients.find(recipient => recipient.memberId === member.id);
+    people[role] = { ...row, jobId: 'delivery-' + row.id };
+  }
+  await fault(people.uncertain.email, 'timeout-after-accept');
+  await tick(0, { jobId: people.accepted.jobId });
+  await tick(0, { jobId: people.uncertain.jobId });
+  const before = await results(first.issueId);
+  assert.deepEqual(Object.fromEntries(before.recipients.map(row => [row.id, row.status])), {
+    [people.queued.id]: 'queued', [people.accepted.id]: 'accepted', [people.uncertain.id]: 'uncertain'
+  });
+  const updated = await api(`/api/flows/${flow.id}`, { steps: active.steps.slice(1), revision: active.revision }, 'PATCH');
+  assert.equal(updated.steps[0].kind, 'delay');
+  await api(`/api/issues/${first.issueId}`, undefined, 'GET', 404);
+  const retired = (await api(`/api/flows/${flow.id}/activity`)).find(row =>
+    row.stepId === first.id && row.email === people.queued.email && row.action === 'skipped');
+  assert.equal(retired.detail, 'Step removed before handoff.');
+  assert.equal((await tick(0, { jobId: people.queued.jobId })).job.status, 'cancelled');
+  assert.equal(captured((await lab()).mailbox, people.queued.id).length, 0);
+  for (const role of ['accepted', 'uncertain']) {
+    const outcome = await event(people[role].id, 'delivered');
+    assert.equal(outcome.deliveryId, people[role].id);
+    assert.equal(captured((await lab()).mailbox, people[role].id).length, 1);
+  }
+  await tick(1);
+  const audit = await api(`/api/flows/${flow.id}/activity`);
+  assert.deepEqual(audit.filter(row => row.stepId === first.id && row.email === people.queued.email && row.action === 'skipped'), [retired]);
+  assert.equal(audit.filter(row => row.stepId === first.id && row.action === 'sent').length, 2);
+  await fault(people.uncertain.email, 'none');
+});
+
+test('removing a booked wait and its future email forwards the reader at the original deadline', async () => {
+  const list = await audience();
+  const flow = await api('/api/flows', { name: 'Booked wait ' + list.key, audienceId: list.id, starter: 'welcome' });
+  const active = await api(`/api/flows/${flow.id}`, { status: 'live', revision: flow.revision }, 'PATCH');
+  const reader = await signup(list, 'waiting');
+  await tick();
+  const [first, wait, future, followingWait, final] = active.steps;
+  const booked = (await lab()).jobs.find(row => row.kind === 'flow' && row.ref === flow.id + ':' + reader.id);
+  const edited = await api(`/api/flows/${flow.id}`, {
+    steps: active.steps.filter(step => step.id !== wait.id && step.id !== future.id), revision: active.revision
+  }, 'PATCH');
+  assert.deepEqual(edited.steps.slice(0, 3).map(step => step.id), [first.id, followingWait.id, final.id]);
+  await api(`/api/issues/${future.issueId}`, undefined, 'GET', 404);
+  assert.equal((await lab()).jobs.find(row => row.id === booked.id).dueAt, booked.dueAt);
+  const copies = async () => (await lab()).mailbox.filter(row => row.recipient === reader.email && row.kind === 'welcome');
+  await tick(3 * day - 1);
+  assert.equal((await copies()).length, 1);
+  await tick(1);
+  const nextWait = (await lab()).jobs.find(row => row.id === booked.id);
+  assert.equal(Date.parse(nextWait.dueAt) - Date.parse(booked.dueAt), 4 * day * 60_000);
+  await tick(4 * day);
+  assert.equal((await copies()).length, 2);
+  const finalReceipt = (await results(final.issueId)).recipients[0];
+  assert.equal(finalReceipt.memberId, reader.id);
+  assert.equal(captured(await copies(), finalReceipt.id).length, 1);
+  assert.equal((await api(`/api/flows/${flow.id}`)).completed, 1);
+});

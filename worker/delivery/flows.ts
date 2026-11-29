@@ -147,17 +147,53 @@ async function saveFlow(db: D1Database, current: FlowRow, input: { name: string;
   const changes: D1PreparedStatement[] = [db.prepare(`UPDATE flows SET name=?,audience_id=?,status=?,steps=?,revision=revision+1,write_token=?
     WHERE id=? AND revision=? AND (audience_id=? OR NOT EXISTS (SELECT 1 FROM flow_enrollments n WHERE n.flow_id=flows.id))`)
     .bind(input.name, input.audienceId, input.status, JSON.stringify(input.steps), token, current.id, current.revision, input.audienceId)];
-  for (const [index, step] of oldSteps.entries()) {
-    if (kept.has(step.id)) continue;
-    const previous = oldSteps.slice(0, index).reverse().find(item => kept.has(item.id))?.id ?? null;
-    const next = oldSteps.slice(index + 1).find(item => kept.has(item.id))?.id ?? null;
-    changes.push(db.prepare(`UPDATE flow_enrollments SET
-        cursor_step_id=CASE WHEN cursor_step_id=? OR delivery_id IN (SELECT id FROM deliveries WHERE step_id=?)
-          THEN ? ELSE cursor_step_id END,
-        booked_target_id=CASE WHEN booked_target_id=? THEN ? ELSE booked_target_id END,revision=revision+1
-      WHERE flow_id=? AND status='waiting' AND (cursor_step_id=? OR booked_target_id=?
-        OR delivery_id IN (SELECT id FROM deliveries WHERE step_id=?)) AND ${saved}`)
-      .bind(step.id, step.id, previous, step.id, next, current.id, step.id, step.id, step.id, current.id, token));
+  const removed = oldSteps.flatMap((step, index) => kept.has(step.id) ? [] : [{
+    id: step.id, issueId: step.issueId ?? null,
+    previous: oldSteps.slice(0, index).reverse().find(item => kept.has(item.id))?.id ?? null,
+    next: oldSteps.slice(index + 1).find(item => kept.has(item.id))?.id ?? null
+  }]);
+  if (removed.length) {
+    const removedIds = JSON.stringify(removed.map(step => step.id));
+    const unhanded = `d.kind='welcome' AND d.status='queued' AND d.step_id IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM mailbox b WHERE b.delivery_id=d.id)`;
+    const reason = 'Step removed before handoff.';
+    changes.push(
+      db.prepare(`UPDATE delivery_jobs SET status='cancelled',detail=? WHERE kind='delivery' AND status='queued' AND ref IN (
+        SELECT d.id FROM deliveries d JOIN flow_enrollments n ON n.id=d.enrollment_id
+        WHERE n.flow_id=? AND ${unhanded}
+      ) AND ${saved}`).bind(reason, current.id, removedIds, current.id, token),
+      db.prepare(`UPDATE delivery_jobs SET due_at=min(due_at,?) WHERE kind='flow' AND status='queued' AND ref IN (
+        SELECT n.id FROM flow_enrollments n JOIN deliveries d ON d.id=n.delivery_id
+        WHERE n.flow_id=? AND n.status='waiting' AND ${unhanded}
+      ) AND ${saved}`).bind(now, current.id, removedIds, current.id, token),
+      db.prepare(`UPDATE deliveries AS d SET status='skipped',detail=?,write_token=? WHERE ${unhanded}
+        AND enrollment_id IN (SELECT id FROM flow_enrollments WHERE flow_id=?) AND ${saved}`)
+        .bind(reason, token, removedIds, current.id, current.id, token),
+      db.prepare(`INSERT INTO flow_activity (id,flow_id,enrollment_id,email,action,step_id,at,detail)
+        SELECT d.id||':removed',n.flow_id,n.id,n.email,'skipped',d.step_id,?,d.detail
+        FROM deliveries d JOIN flow_enrollments n ON n.id=d.enrollment_id WHERE n.flow_id=? AND d.write_token=?`)
+        .bind(now, current.id, token),
+      db.prepare(`WITH removed AS (
+        SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.previous') AS previous,
+          json_extract(value,'$.next') AS next FROM json_each(?)
+      ), affected AS (
+        SELECT n.id,
+          CASE WHEN active.id IS NOT NULL THEN active.previous WHEN cursor.id IS NOT NULL THEN cursor.previous ELSE n.cursor_step_id END AS cursor,
+          CASE WHEN target.id IS NOT NULL THEN target.next ELSE n.booked_target_id END AS target,
+          CASE WHEN d.write_token=? THEN NULL ELSE n.delivery_id END AS delivery
+        FROM flow_enrollments n
+        LEFT JOIN deliveries d ON d.id=n.delivery_id
+        LEFT JOIN removed active ON active.id=d.step_id
+        LEFT JOIN removed cursor ON cursor.id=n.cursor_step_id
+        LEFT JOIN removed target ON target.id=n.booked_target_id
+        WHERE n.flow_id=? AND n.status='waiting' AND (active.id IS NOT NULL OR cursor.id IS NOT NULL OR target.id IS NOT NULL)
+      ) UPDATE flow_enrollments SET cursor_step_id=affected.cursor,booked_target_id=affected.target,
+        delivery_id=affected.delivery,revision=revision+1
+        FROM affected WHERE flow_enrollments.id=affected.id AND ${saved}`)
+        .bind(JSON.stringify(removed), token, current.id, current.id, token),
+      db.prepare(`DELETE FROM issues WHERE flow_id=? AND id IN (SELECT value FROM json_each(?)) AND ${saved}`)
+        .bind(current.id, JSON.stringify(removed.flatMap(step => step.issueId ? [step.issueId] : [])), current.id, token)
+    );
   }
   if (current.audience_id !== input.audienceId) {
     changes.push(db.prepare(`UPDATE issues SET audience_id=?,revision=revision+1,updated_at=? WHERE flow_id=? AND ${saved}`)
@@ -216,7 +252,7 @@ export async function insertStep(db: D1Database, id: string, input: Record<strin
   const steps = stepsOf(current);
   if (steps.length >= 50) throw invalid('A flow can contain at most 50 steps.');
   const afterId = textValue(input.afterId);
-  const index = afterId ? steps.findIndex(step => step.id === afterId && step.kind !== 'end') : steps.length - 2;
+  const index = input.afterId === null ? -1 : afterId ? steps.findIndex(step => step.id === afterId && step.kind !== 'end') : steps.length - 2;
   if (afterId && index < 0) throw invalid('Choose a step before End as the insertion point.');
   const step: Step = { id: uid(), kind: 'delay', createdRevision: current.revision + 1 };
   let created: Issue | null = null;
