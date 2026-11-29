@@ -113,7 +113,7 @@ studioAccounts.post('/api/studio/sign-in', async c => {
   const db = c.env.DB;
   const network = (c.req.header('CF-Connecting-IP') || 'unknown').slice(0, 128);
   if (!await underLimit(db, 'network:' + await keyFor(network), 5, 60_000)) {
-    return c.json({ error: 'Wait a minute before requesting another link.' }, 429);
+    return c.json({ error: 'Wait a minute before requesting another code.' }, 429);
   }
   await db.prepare('DELETE FROM studio_signin_limits WHERE expires_at<=?').bind(Date.now()).run();
   if (await permitted(db, email) && await underLimit(db, 'email:' + await keyFor(email), 1, 60_000) &&

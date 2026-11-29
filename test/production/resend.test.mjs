@@ -42,6 +42,9 @@ async function fixture(t, { workerSecret = true, openAI = false, gitHub = false 
       {type:'ESModule',path:join(dir,'index.js'),contents:await readFile(join(dir,'index.js'),'utf8')}
     ],modulesRoot:dir,
     compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['IMAGES'],
+    serviceBindings:{ ASSETS: () => new WorkerResponse('<!doctype html><title>Studio</title>', {
+      headers: { 'Content-Type': 'text/html', 'Cache-Control': 'public, max-age=0, must-revalidate' },
+    }) },
     bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,BETTER_AUTH_SECRET:randomBytes(32).toString('hex'),RESEND_API_KEY:'fixture-only',
       ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {}),
       ...(openAI ? { OPENAI_API_KEY: 'openai-fixture-only' } : {}),
@@ -164,6 +167,15 @@ test('the owner invites and revokes an individual editor on the shared publicati
   const unauth = await mf.dispatchFetch(origin + '/api/settings');
   assert.equal(unauth.status, 401);
   assert.equal(unauth.headers.get('Strict-Transport-Security'), 'max-age=31536000');
+  assert.equal(unauth.headers.get('Cache-Control'), 'private, no-store');
+  for (const path of ['/sign-in', '/sign-in/confirm', '/studio/settings']) {
+    const headers = path.startsWith('/studio') ? { cookie: auth } : undefined;
+    const page = await mf.dispatchFetch(origin + path, { headers });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(page.headers.get('X-Frame-Options'), 'DENY');
+    if (path.startsWith('/sign-in')) assert.equal(page.headers.get('Referrer-Policy'), 'no-referrer');
+  }
   const redirect = await mf.dispatchFetch('http://newsletter.example.org/studio/settings?view=team', { redirect: 'manual' });
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get('Location'), origin + '/studio/settings?view=team');

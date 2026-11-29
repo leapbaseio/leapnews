@@ -31,23 +31,25 @@ app.use('*', async (c,next) => {
     if (path === '/api/provider/events' || localOnly.test(path) || path.startsWith('/studio/lab') ||
         (/^\/api\/sources(?:\/|$)/.test(path) && !githubSourcesConfig(config)) ||
         (assistant.test(path) && !openAIConfig(config))) return c.notFound();
-    if (studioAuthPublic(path) || path === '/api/studio/sign-out') {
-      c.header('Cache-Control', 'private, no-store');
-      c.header('Referrer-Policy', 'no-referrer');
-      c.header('X-Frame-Options', 'DENY');
-      await next();
-      return;
-    }
+    const isAuth = studioAuthPublic(path) || path === '/api/studio/sign-out';
     const isPublic = publicPaths.has(path) || /^\/(confirm|unsubscribe|keep|media|brand|images|assets)\//.test(path);
-    if (!isPublic) {
+    if (isAuth || !isPublic) {
+      if (isAuth) {
+        await next();
+        c.header('Referrer-Policy', 'no-referrer');
+      } else {
+        const operator = await signedInOperator(c.env, c.req.raw.headers);
+        if (operator) {
+          c.set('operator', operator);
+          if (path.startsWith('/api/') && !path.startsWith('/api/studio/')) await prepareRuntime(c.env);
+          await next();
+        } else {
+          c.res = path.startsWith('/api/')
+            ? c.json({ error: 'Sign in to the studio.' }, 401) : c.redirect('/sign-in', 302);
+        }
+      }
       c.header('Cache-Control', 'private, no-store');
       c.header('X-Frame-Options', 'DENY');
-      const operator = await signedInOperator(c.env, c.req.raw.headers);
-      if (!operator) return path.startsWith('/api/')
-        ? c.json({ error: 'Sign in to the studio.' }, 401) : c.redirect('/sign-in', 302);
-      c.set('operator', operator);
-      if (path.startsWith('/api/') && !path.startsWith('/api/studio/')) await prepareRuntime(c.env);
-      await next();
       return;
     }
   } else if (path.startsWith('/api/studio/')) {
