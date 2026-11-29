@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
@@ -131,10 +131,16 @@ export function Modal({ title, children, onClose, wide = false }: { title: strin
   const close = useRef(onClose);
   close.current = onClose;
   const titleId = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
+    const opener = document.activeElement;
     element?.showModal();
-    return () => { element?.close(); };
+    return () => {
+      element?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    };
   }, []);
   return <dialog ref={dialog} className={wide ? 'dialog dialog--wide' : 'dialog'} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close.current(); }}>
     <header className="dialog-header"><h2 id={titleId}>{title}</h2><IconButton label="Close dialog" onClick={onClose}><X size={20} /></IconButton></header>
