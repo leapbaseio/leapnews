@@ -59,7 +59,7 @@ export function Home() {
         <Link className="lead-link" href={issuePath(featured.id)}>Open issue <ArrowUpRight size={16} aria-hidden="true" /></Link>
       </div>
       {image && <Link className="lead-image" href={issuePath(featured.id)} aria-label={'Open ' + (featured.subject || 'featured issue')}><img src={image} alt={cover?.alt || 'An ink roller on layered orange and lilac print proofs'} /></Link>}
-    </section> : desk.data && <section className="blank-lead"><FilePenLine size={26} aria-hidden="true" /><h2>Make something worth sending.</h2><p>Start with a blank issue or choose a layout from your library.</p><AddButton onClick={() => setCreating(true)}>Create an issue</AddButton></section>}
+    </section> : desk.data && <section className="blank-lead"><FilePenLine size={26} aria-hidden="true" /><h2>No issues on the desk</h2><p>Start with a blank issue or choose a layout from your library.</p><AddButton onClick={() => setCreating(true)}>Create an issue</AddButton></section>}
     <section className="desk-counts" aria-label="Publication overview">
       <Link href="/studio/mail?status=draft"><span><FilePenLine size={17} aria-hidden="true" />Drafts</span><strong>{number(issues.filter((issue) => issue.status === 'draft').length)}</strong><ArrowDownRight className="stat-arrow" size={15} aria-hidden="true" /></Link>
       <Link href="/studio/mail?status=scheduled"><span><Clock3 size={17} aria-hidden="true" />Scheduled</span><strong>{number(issues.filter((issue) => issue.status === 'scheduled').length)}</strong><ArrowDownRight className="stat-arrow" size={15} aria-hidden="true" /></Link>
