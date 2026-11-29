@@ -111,11 +111,11 @@ export function CsvImport({ route, onClose, onImported }: { route: string; onClo
       </select></Field>)}</div></details>}
       <Field label="Import-level consent evidence" hint="Confirmed rows require at least 12 characters of consent evidence. Row evidence takes priority."><textarea rows={3} value={chosen.evidence} onChange={(event) => update(chosen.id, { evidence: event.target.value })} /></Field>
       <div><Button disabled={action.busy || !chosen.mapping.email} onClick={() => preview(chosen)}>Preview mapped rows</Button></div>
-      <Stats values={[{ label: 'Rows in file', value: chosen.preview.rows.length }, { label: 'Preview rejects', value: chosen.preview.invalid }, { label: 'Processed', value: chosen.processed }]} />
+      <Stats values={[{ label: 'Rows in file', value: chosen.preview.rows.length }, { label: 'Invalid addresses', value: chosen.preview.invalid }, { label: 'Processed', value: chosen.processed }]} />
       {chosen.preview.rows.length > 0 && <div className="table-wrap"><table><thead><tr>{chosen.preview.headers.slice(0, 10).map((header) => <th key={header}>{header}</th>)}</tr></thead><tbody>{chosen.preview.rows.slice(0, 4).map((row, index) => <tr key={index}>{chosen.preview.headers.slice(0, 10).map((header) => <td key={header}>{row[header]}</td>)}</tr>)}</tbody></table></div>}
-      {!!chosen.preview.rejected?.length && <Rejects title="Preview rejection reasons" rejected={chosen.preview.rejected} />}
+      {!!chosen.preview.rejected?.length && <Rejects title="Preview row notes" rejected={chosen.preview.rejected} />}
       {!!chosen.processed && <><h3>Import outcome</h3><Outcome result={chosen.outcome} />
-        {!!chosen.outcome.rejected?.length && <Rejects title="Rejected rows" rejected={chosen.outcome.rejected} />}</>}
+        {!!chosen.outcome.rejected?.length && <Rejects title="Import row notes" rejected={chosen.outcome.rejected} />}</>}
     </fieldset>}
     {progress && <p role="status">{progress}</p>}
     <Feedback error={action.error} note={action.note} />
