@@ -20,5 +20,5 @@ export interface Bindings {
 }
 export type AppEnv = {
   Bindings: Bindings;
-  Variables: { operator: StudioOperator };
+  Variables: { operator: StudioOperator; workspaceId: string };
 };
