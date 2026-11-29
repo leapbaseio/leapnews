@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.13"
   },
   "scripts": {
     "check": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json",

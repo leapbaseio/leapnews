@@ -4,7 +4,7 @@ OpenNewsletter is a local newsletter studio for writing an issue, managing conse
 
 ## Launch
 
-Use Node.js 22.12 or newer. Run these commands from this directory.
+Use Node.js 22.13 or newer. Run these commands from this directory.
 
 ```sh
 npm ci

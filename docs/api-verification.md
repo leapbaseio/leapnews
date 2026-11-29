@@ -2,7 +2,7 @@
 
 ## Reproduce
 
-From the pilot repository root, use Node.js 22.12 or newer and run these commands. Wrangler and the bundled Worker must be runnable on the host. The reported run used Node.js 24.18.0 and Wrangler 4.169.1.
+From the pilot repository root, use Node.js 22.13 or newer and run these commands. Wrangler and the bundled Worker must be runnable on the host. The reported run used Node.js 24.18.0 and Wrangler 4.169.1.
 
 ```sh
 npm ci
