@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import core from './core/routes';
 import delivery from './delivery/routes';
 import type { AppEnv } from './env';
@@ -16,6 +17,7 @@ app.route('/', core);
 app.route('/', delivery);
 app.all('/api/*', c => c.json({ error: 'Unknown API route.' }, 404));
 app.onError((err, c) => {
+  if (err instanceof HTTPException) return err.res ?? c.json({ error: err.message }, err.status);
   if (err instanceof SyntaxError) return c.json({ error: 'The request contains invalid data.' }, 400);
   console.error(err);
   return c.json({ error: 'The operation could not be completed.' }, 500);
