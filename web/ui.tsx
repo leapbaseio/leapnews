@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
+import { message } from './api';
+
+export function useData<T>(fetcher: () => Promise<T>, dependency = '') {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [version, setVersion] = useState(0);
+  const latest = useRef(fetcher);
+  latest.current = fetcher;
+  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    latest.current().then((result) => {
+      if (active) setData(result);
+    }).catch((failure: unknown) => {
+      if (active) setError(message(failure));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [dependency, version]);
+  return { data, setData, error, loading, refresh };
+}
+
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const running = useRef(false);
+  const run = useCallback(async <T,>(task: () => Promise<T>, success = ''): Promise<T | undefined> => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      const result = await task();
+      if (success) setNote(success);
+      return result;
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, note, run, setError, setNote };
+}
+
+export function Link({ href, children, ...props }: ComponentProps<'a'> & { href: string }) {
+  return <a href={href} {...props} onClick={(event) => {
+    props.onClick?.(event);
+    if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !props.target && href.startsWith('/studio')) {
+      event.preventDefault();
+      navigate(href);
+    }
+  }}>{children}</a>;
+}
+
+export function navigate(href: string) {
+  if (window.location.pathname + window.location.search === href) return;
+  window.history.pushState({}, '', href);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  window.scrollTo(0, 0);
+}
+
+export function useRoute() {
+  const [location, setLocation] = useState(() => window.location.pathname + window.location.search);
+  useEffect(() => {
+    const listener = () => setLocation(window.location.pathname + window.location.search);
+    window.addEventListener('popstate', listener);
+    return () => window.removeEventListener('popstate', listener);
+  }, []);
+  return location;
+}
+
+export function Button({ variant = 'secondary', className = '', type = 'button', ...props }: ComponentProps<'button'> & { variant?: 'primary' | 'secondary' | 'quiet' | 'danger' }) {
+  return <button type={type} className={`button button--${variant} ${className}`} {...props} />;
+}
+
+export function IconButton({ label, children, ...props }: Omit<ComponentProps<'button'>, 'aria-label'> & { label: string }) {
+  return <button type="button" className="icon-button" title={label} aria-label={label} {...props}>{children}</button>;
+}
+
+export function Chip({ state, children }: { state: string; children?: ReactNode }) {
+  return <span className={`chip chip--${state.toLowerCase().replace(/[^a-z-]/g, '')}`}><i aria-hidden="true" />{children ?? (state.charAt(0).toUpperCase() + state.slice(1))}</span>;
+}
+
+export function PageHeading({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode }) {
+  return <div className="page-heading">
+    <div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>
+    {actions && <div className="heading-actions">{actions}</div>}
+  </div>;
+}
+
+export function Feedback({ error, note }: { error?: string; note?: string }) {
+  if (error) return <p className="feedback feedback--error" role="alert"><AlertCircle size={17} aria-hidden="true" />{error}</p>;
+  return note ? <p className="feedback feedback--note" role="status">{note}</p> : null;
+}
+
+export function Pending({ label = 'Loading…' }: { label?: string }) {
+  return <p className="pending" role="status"><LoaderCircle size={17} aria-hidden="true" />{label}</p>;
+}
+
+export function Empty({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
+  return <div className="empty"><h2>{title}</h2>{description && <p>{description}</p>}{children}</div>;
+}
+
+export function LoadError({ error, retry }: { error: string; retry: () => void }) {
+  return <div className="stack"><Feedback error={error} /><Button onClick={retry}>Try again <ArrowRight size={15} aria-hidden="true" /></Button></div>;
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+
+export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const titleId = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => { element?.close(); };
+  }, []);
+  return <dialog ref={dialog} className={wide ? 'dialog dialog--wide' : 'dialog'} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close.current(); }}>
+    <header className="dialog-header"><h2 id={titleId}>{title}</h2><IconButton label="Close dialog" onClick={onClose}><X size={20} /></IconButton></header>
+    <div className="dialog-body">{children}</div>
+  </dialog>;
+}
+
+export function Confirm({ title, children, action = 'Remove', onClose, onConfirm }: { title: string; children: ReactNode; action?: string; onClose: () => void; onConfirm: () => Promise<unknown> }) {
+  const job = useAction();
+  return <Modal title={title} onClose={onClose}>
+    <div className="stack">{children}<Feedback error={job.error} />
+      <div className="actions"><Button onClick={onClose}>Cancel</Button><Button variant="danger" disabled={job.busy} onClick={() => void job.run(async () => { await onConfirm(); onClose(); })}>{action}</Button></div>
+    </div>
+  </Modal>;
+}
+
+export function AddButton({ children, ...props }: ComponentProps<typeof Button>) {
+  return <Button variant="primary" {...props}><Plus size={17} aria-hidden="true" />{children}</Button>;
+}
+
+export function Pager({ page, total, size, onPage }: { page: number; total: number; size: number; onPage: (page: number) => void }) {
+  if (total <= size && page === 1) return null;
+  const pages = Math.max(1, Math.ceil(total / size));
+  return <div className="pager"><Button disabled={page === 1} onClick={() => onPage(page - 1)}>Previous</Button><span>Page {page} of {pages}</span><Button disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</Button></div>;
+}
+
+export function Stats({ values }: { values: { label: string; value: ReactNode }[] }) {
+  return <dl className="stats">{values.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+}

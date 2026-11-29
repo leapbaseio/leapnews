@@ -1,0 +1,112 @@
+import type { Block, Issue, Member, Settings, Theme } from '../shared/model';
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly data: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, init);
+  if (response.status === 204) return undefined as T;
+  if (response.ok) return response.json() as Promise<T>;
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  throw new ApiError(typeof data.error === 'string' ? data.error : 'The studio could not complete that request.', response.status, data);
+}
+
+export function request<T>(path: string, method: string, body?: unknown) {
+  return api<T>(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+}
+
+export const getIssue = (id: string) => api<Issue>('/api/issues/' + encodeURIComponent(id));
+export const getSettings = () => api<Settings>('/api/settings');
+export const localPath = (id: string) => encodeURIComponent(id);
+export const message = (error: unknown) => error instanceof Error ? error.message : 'The studio could not complete that request.';
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export const fallbackTheme: Theme = { paper: '#f4f0e8', surface: '#fffdf8', ink: '#25241f', accent: '#40533c', font: 'serif', width: 640 };
+
+export const memberNames: Record<Member['status'], string> = {
+  pending: 'Pending', subscribed: 'Confirmed', unsubscribed: 'Unsubscribed', bounced: 'Bounced',
+};
+
+export function dateLabel(value: string | null | undefined, withTime = false) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', ...(withTime ? { hour: 'numeric', minute: 'numeric' } : {}) }).format(date);
+}
+
+export function localDateTime(value: string | null | undefined) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+export function subjectOf(issue: Issue) {
+  const display = issue.content.blocks.find((block) => block.kind === 'heading' && block.preset === 'display' && block.text.trim());
+  const heading = issue.content.blocks.find((block) => block.kind === 'heading' && block.text.trim());
+  const body = issue.content.blocks.find((block) => block.kind === 'text' && block.text.trim());
+  return (display?.text || issue.content.title.trim() || heading?.text || body?.text.slice(0, 80) || 'Untitled issue').trim().replace(/\s+/g, ' ');
+}
+
+export interface IssueEdits {
+  subject: string;
+  preheader: string;
+  content: Issue['content'];
+  theme: Issue['theme'];
+  mobileTheme?: Issue['mobileTheme'];
+}
+
+export function authored(issue: Issue): IssueEdits {
+  const { subject, preheader, content, theme, mobileTheme } = issue;
+  return { subject, preheader, content, theme, mobileTheme: mobileTheme && Object.keys(mobileTheme).length ? mobileTheme : null };
+}
+
+function mergeFields<T extends object>(base: T, local: T, remote: T): T {
+  const merged = { ...remote };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(local)] as (keyof T)[])) {
+    if (same(base[key], local[key])) continue;
+    if (Object.hasOwn(local, key)) merged[key] = local[key];
+    else delete merged[key];
+  }
+  return merged;
+}
+
+function mergeBlocks(base: Block[], local: Block[], remote: Block[]) {
+  const previous = new Map(base.map((block) => [block.id, block]));
+  const nearby = new Map(local.map((block) => [block.id, block]));
+  const latest = new Map(remote.map((block) => [block.id, block]));
+  const localOrder = local.map((block) => block.id).filter((id) => previous.has(id));
+  const originalOrder = base.map((block) => block.id).filter((id) => nearby.has(id));
+  const order = (same(localOrder, originalOrder) ? remote : local).map((block) => block.id);
+  const secondary = same(localOrder, originalOrder) ? local : remote;
+  secondary.forEach((block, index) => {
+    if (order.includes(block.id)) return;
+    const previousNeighbor = secondary.slice(0, index).reverse().find((item) => order.includes(item.id));
+    const nextNeighbor = secondary.slice(index + 1).find((item) => order.includes(item.id));
+    const position = previousNeighbor ? order.indexOf(previousNeighbor.id) + 1 : nextNeighbor ? order.indexOf(nextNeighbor.id) : order.length;
+    order.splice(position, 0, block.id);
+  });
+
+  return order.flatMap((id) => {
+    const before = previous.get(id);
+    const edit = nearby.get(id);
+    const after = latest.get(id);
+    if (!before) return edit || after ? [edit ?? after!] : [];
+    if (!edit || (!after && same(edit, before))) return [];
+    return [after ? mergeFields(before, edit, after) : edit];
+  });
+}
+
+export function reconcile(base: Issue, local: Issue, remote: Issue): Issue {
+  const content = mergeFields(base.content, local.content, remote.content);
+  content.blocks = mergeBlocks(base.content.blocks, local.content.blocks, remote.content.blocks);
+  return {
+    ...mergeFields(base, local, remote), content, status: remote.status, scheduledAt: remote.scheduledAt,
+    createdAt: remote.createdAt, updatedAt: remote.updatedAt, revision: remote.revision,
+    theme: mergeFields(base.theme, local.theme, remote.theme),
+    mobileTheme: mergeFields(base.mobileTheme ?? {}, local.mobileTheme ?? {}, remote.mobileTheme ?? {}),
+  };
+}
