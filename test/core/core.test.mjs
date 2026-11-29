@@ -25,10 +25,12 @@ test('revisions, template snapshots and safe email personalization', async () =>
     { id: 'title', kind: 'heading', text: 'For {{first_name | default: "our readers"}}', preset: 'display' },
     { id: 'copy', kind: 'text', text: '**Typed** {{first_name}} / {{unknown}}. [Bad merge]({{email}})' },
     { id: 'custom', kind: 'html', text: '<script>window.alert(1)</script><form><input></form><em>Italic' },
+    { id: 'outlook', kind: 'html', text: '<!--[if mso]><table><tr><td bgcolor="#112233" style="background:#112233;color:rgb(255,255,255)">Outlook<script>unsafeContent()</script></td></tr></table><![endif]--><a href="tel:+12025550100">Call</a><a href="https://example.test/events?subscriber={{email}}">Event</a><a href="https://{{email}}/events">Invalid destination</a>' },
+    { id: 'linked-photo', kind: 'image', text: '', url: 'https://example.test/photo.png', href: 'https://example.test/album' },
     { id: 'last', kind: 'text', text: 'The next block' },
   ] };
   const saved = await json(write(`/api/issues/${blank.id}`, { revision: blank.revision, content,
-    preheader: 'Edition for {{ first_name | friend }}', theme: { accent: '#123456' },
+    preheader: 'Edition for {{ first_name | friend }}', theme: { accent: '#123456', bodyFont: 'inter', pagePadding: 28 },
     mobileTheme: { accent: '#123456', bodySize: 21 } }, 'PATCH'));
   assert.equal(saved.subject, content.blocks[0].text);
   assert.deepEqual(saved.mobileTheme, { bodySize: 21 });
@@ -41,6 +43,13 @@ test('revisions, template snapshots and safe email personalization', async () =>
   assert.match(html, /{{unknown}}/);
   assert.match(html, /<em>Italic<\/em>/);
   assert.match(html, /font-size:21px!important/);
+  assert.match(html, /<!--\[if mso\]><table>.*bgcolor="#112233" style="background:#112233;color:rgb\(255,255,255\)".*<!\[endif\]-->/);
+  assert.match(html, /href="tel:\+12025550100"/);
+  assert.match(html, /href="https:\/\/example\.test\/events\?subscriber=alpha%40example\.test"/);
+  assert.match(html, /href="https:\/\/example\.test\/album"><img/);
+  assert.match(html, /font-family:Inter,/);
+  assert.match(html, /class="nl-page-pad"[^>]+padding:28px 28px/);
+  assert.doesNotMatch(html, /unsafeContent|href="https:\/\/alpha/);
   assert.doesNotMatch(html, /<script|<form|<input|href="alpha@example.test"|<em>Italic[\s\S]*The next block<\/em>/);
   const fallback = await json(write('/api/preview', { issue: saved, recipient: {} }));
   assert.match(fallback.html, /For our readers/);

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Code2, ImagePlus, Plus, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
-import { blockStyle, emailPadding, keepBlock, previewKeepLink, primaryDisplayId, renderBlock, safeUrl, styleFor, themeColor, themeFor, themeNumber } from '../shared/email';
+import { blockStyle, emailPadding, keepBlock, pagePadding, previewKeepLink, primaryDisplayId, renderBlock, safeUrl, styleFor, themeColor, themeFor, themeNumber } from '../shared/email';
 import { textPreset } from '../shared/email-design';
 import type { Block, BlockKind, Content, Issue, Settings, Theme } from '../shared/model';
 import { Button, Feedback, Field, IconButton, Modal, Pending, useAction } from './ui';
@@ -16,7 +16,7 @@ type BlocksProps = {
   mobile: boolean;
   aside: ReactNode;
   onChange: (value: (latest: Content) => Content, key?: string) => void;
-  onAssist: (id: string) => void;
+  onAssist?: (id: string) => void;
 };
 
 const compactInspector = () => window.matchMedia('(max-width: 760px)').matches;
@@ -83,12 +83,13 @@ export function Blocks({ issue, settings, readOnly, mobile, aside, onChange, onA
     count={content.blocks.length}
     onChange={(fields, key) => replace(selected.id, fields, key)}
     onConvert={() => { setDetailsOpen(false); setConvert(selected); }}
-    onAssist={() => onAssist(selected.id)}
+    onAssist={onAssist && (() => onAssist(selected.id))}
     onMove={direction => move(selected.id, direction)}
     onRemove={() => remove(selected.id)}
     onDismiss={detailsOpen ? undefined : () => setSelectedId(undefined)} />;
   const publication = settings?.publication || 'Leapbase';
   const logo = safeUrl(settings?.logo, undefined, true);
+  const outer = pagePadding(theme, mobile, issue.mobileTheme);
   return <div className="author-workspace">
     <section className="canvas-workspace" aria-label="Message canvas" tabIndex={-1} id={canvasId}>
       <header className="canvas-toolbar">
@@ -101,7 +102,8 @@ export function Blocks({ issue, settings, readOnly, mobile, aside, onChange, onA
           {!readOnly && <Button disabled={content.blocks.length >= 200} onClick={() => setInsertAt(content.blocks.length)}><Plus size={16} aria-hidden="true" />Add block</Button>}
         </div>
       </header>
-      <div className="canvas-stage" data-mobile={mobile} style={{ background: theme.paper }}>
+      <div className="canvas-stage" data-mobile={mobile} style={{ background: theme.paper,
+        ...(typeof theme.pagePadding === 'number' ? { padding: outer.block + 'px ' + outer.inline + 'px' } : {}) }}>
         <div className="canvas-email" style={{ ...inlineStyle(styleFor(theme, 'body')), maxWidth: theme.width, padding: emailPadding(theme, mobile, issue.mobileTheme), backgroundColor: theme.surface, color: theme.ink, borderRadius: themeNumber(theme, 'radius') }}>
           {theme.showHeader && <div className="canvas-publication" style={{ marginBottom: themeNumber(theme, 'spacing') }}>{logo ? <img src={logo} alt={publication} /> : publication}</div>}
           {(!readOnly || !!content.eyebrow) && <Masthead label="Edition label" value={content.eyebrow} maxLength={300} readOnly={readOnly} onChange={value => headingField('eyebrow', value)} style={{ ...inlineStyle(styleFor(theme, 'eyebrow')), marginBottom: 10 }} />}
@@ -177,14 +179,14 @@ function CanvasMarkup({ html }: { html: string }) {
 
 function BlockInspector({ block, index, count, onChange, onConvert, onAssist, onMove, onRemove, onDismiss }: {
   block: Block; index: number; count: number; onChange: (fields: Partial<Block>, key?: string) => void;
-  onConvert: () => void; onAssist: () => void; onMove: (direction: number) => void; onRemove: () => void; onDismiss?: () => void;
+  onConvert: () => void; onAssist?: () => void; onMove: (direction: number) => void; onRemove: () => void; onDismiss?: () => void;
 }) {
   return <div className="stack">
     <div className="canvas-inspector-heading">
       <div className="canvas-inspector-title"><h2>{blockNames[block.kind]}</h2>{onDismiss && <IconButton label="Close block inspector" onClick={onDismiss}><X size={16} /></IconButton>}</div>
       <div className="row-actions">
         <IconButton label={block.kind === 'html' ? 'Edit HTML' : 'Convert ' + blockNames[block.kind].toLowerCase() + ' to HTML'} onClick={onConvert}><Code2 size={16} /></IconButton>
-        <IconButton label={'Ask assistant about block ' + (index + 1)} onClick={onAssist}><Sparkles size={16} /></IconButton>
+        {onAssist && <IconButton label={'Ask assistant about block ' + (index + 1)} onClick={onAssist}><Sparkles size={16} /></IconButton>}
         <IconButton label={'Move block ' + (index + 1) + ' up'} disabled={index === 0} onClick={() => onMove(-1)}><ArrowUp size={16} /></IconButton>
         <IconButton label={'Move block ' + (index + 1) + ' down'} disabled={index + 1 === count} onClick={() => onMove(1)}><ArrowDown size={16} /></IconButton>
         <IconButton label={'Remove block ' + (index + 1)} onClick={onRemove}><Trash2 size={16} /></IconButton>
@@ -233,9 +235,36 @@ export function ColorField({ label, value, onChange, required = false, fallback,
   </Field>;
 }
 
-function BlockFields({ block, onChange, readOnly }: { block: Block; onChange: (fields: Partial<Block>, key?: string) => void; readOnly: boolean }) {
+function ImageUpload({ label, onUploaded }: { label: string; onUploaded: (url: string) => void }) {
   const upload = useAction();
   const uploadId = useId();
+  const latest = useRef(onUploaded);
+  latest.current = onUploaded;
+  return <div className="stack">
+    <div className="upload-control"><label className="button button--secondary" htmlFor={uploadId}><ImagePlus size={16} aria-hidden="true" />{label}</label>
+      <input className="sr-only" id={uploadId} type="file" accept="image/*" disabled={upload.busy} onChange={(event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        void upload.run(async () => {
+          const data = new FormData();
+          data.append('file', file);
+          const response = await fetch('/api/images', { method: 'POST', body: data });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || 'The upload failed.');
+          latest.current(result.url);
+        }, 'Image uploaded.');
+      }} />
+    </div>
+    {upload.busy && <Pending label="Uploading image…" />}
+    <Feedback error={upload.error} note={upload.note} />
+  </div>;
+}
+
+function BlockFields({ block, onChange, readOnly }: { block: Block; onChange: (fields: Partial<Block>, key?: string) => void; readOnly: boolean }) {
+  const columns = block.columns ?? [{ heading: '', text: '' }, { heading: '', text: '' }];
+  const latestColumns = useRef(columns);
+  latestColumns.current = columns;
   const text = (label: string, rows = 3) => <Field label={label}><textarea value={block.text} rows={rows} readOnly={readOnly} onChange={(event) => onChange({ text: event.target.value }, 'text')} /></Field>;
   if (block.kind === 'divider') return <hr />;
   if (block.kind === 'spacer') return <NumberField label="Height" value={block.padding ?? 24} min={0} max={100} readOnly={readOnly} onChange={(padding) => onChange({ padding }, 'height')} />;
@@ -253,25 +282,12 @@ function BlockFields({ block, onChange, readOnly }: { block: Block; onChange: (f
   if (block.kind === 'image') return <div className="stack">
     <div className="form-grid">
       <Field label="Image URL"><input value={block.url ?? ''} readOnly={readOnly} onChange={(event) => onChange({ url: event.target.value }, 'url')} /></Field>
+      <Field label="Link destination"><input value={block.href ?? ''} readOnly={readOnly} onChange={(event) => onChange({ href: event.target.value }, 'href')} /></Field>
       <Field label="Alt text"><input value={block.alt ?? ''} readOnly={readOnly} onChange={(event) => onChange({ alt: event.target.value }, 'alt')} /></Field>
       <Field label="Caption"><input value={block.text} readOnly={readOnly} onChange={(event) => onChange({ text: event.target.value }, 'text')} /></Field>
       <NumberField label="Image width (%)" value={block.width ?? 100} min={10} max={100} readOnly={readOnly} onChange={(width) => onChange({ width }, 'width')} />
     </div>
-    {!readOnly && <div className="upload-control"><label className="button button--secondary" htmlFor={uploadId}><ImagePlus size={16} aria-hidden="true" />Upload image</label><input className="sr-only" id={uploadId} type="file" accept="image/*" disabled={upload.busy} onChange={(event) => {
-      const file = event.target.files?.[0];
-      event.target.value = '';
-      if (!file) return;
-      void upload.run(async () => {
-        const data = new FormData();
-        data.append('file', file);
-        const response = await fetch('/api/images', { method: 'POST', body: data });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'The upload failed.');
-        onChange({ url: result.url });
-      }, 'Image uploaded.');
-    }} /></div>}
-    {upload.busy && <Pending label="Uploading image…" />}
-    <Feedback error={upload.error} note={upload.note} />
+    {!readOnly && <ImageUpload label="Upload image" onUploaded={url => onChange({ url })} />}
   </div>;
   if (block.kind === 'list') {
     const items = block.text.split('\n');
@@ -284,13 +300,17 @@ function BlockFields({ block, onChange, readOnly }: { block: Block; onChange: (f
       {!readOnly && <Button onClick={() => onChange({ text: [...items, ''].join('\n') })}><Plus size={15} aria-hidden="true" />Add list item</Button>}
     </div>;
   }
-  const columns = block.columns ?? [{ heading: '', text: '' }, { heading: '', text: '' }];
   return <div className="form-grid column-fields">{columns.map((column, index) => {
-    const update = (key: 'heading' | 'text' | 'image', value: string) => onChange({ columns: columns.map((item, position) => index === position ? { ...item, [key]: value } : item) }, 'column-' + index + '-' + key);
+    const update = (key: 'heading' | 'text' | 'image', value: string) => {
+      const next = latestColumns.current.map((item, position) => index === position ? { ...item, [key]: value } : item);
+      latestColumns.current = next;
+      onChange({ columns: next }, 'column-' + index + '-' + key);
+    };
     return <fieldset key={index}><legend>Column {index + 1}</legend><div className="stack">
       <Field label="Heading"><input value={column.heading} readOnly={readOnly} onChange={(event) => update('heading', event.target.value)} /></Field>
       <Field label="Markdown"><textarea rows={4} value={column.text} readOnly={readOnly} onChange={(event) => update('text', event.target.value)} /></Field>
       <Field label="Image URL"><input value={column.image ?? ''} readOnly={readOnly} onChange={(event) => update('image', event.target.value)} /></Field>
+      {!readOnly && <ImageUpload label={'Upload image for column ' + (index + 1)} onUploaded={url => update('image', url)} />}
     </div></fieldset>;
   })}</div>;
 }

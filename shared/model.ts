@@ -7,6 +7,7 @@ export interface Block {
   kind: BlockKind;
   text: string;
   url?: string;
+  href?: string;
   alt?: string;
   align?: 'left' | 'center' | 'right';
   width?: number;
@@ -20,7 +21,7 @@ export interface Block {
   attribution?: string;
   columns?: { heading: string; text: string; image?: string }[];
 }
-export type ThemeFont = 'serif' | 'sans' | 'mono';
+export type ThemeFont = 'serif' | 'sans' | 'mono' | 'georgia' | 'newsreader' | 'iowan' | 'inter' | 'system';
 export interface Theme {
   paper: string;
   surface: string;
@@ -40,9 +41,11 @@ export interface Issue {
   id: string; subject: string; preheader: string; content: Content; theme: Theme;
   status: IssueState; audienceId: string | null; templateId: string | null;
   scheduledAt: string | null; createdAt: string; updatedAt: string;
+  scheduledSenderEmail?: string;
   flowId?: string | null;
   inactivityDays?: number;
   deliveryDetail?: string | null;
+  deliveryPartial?: boolean;
   revision: number;
   mobileTheme?: Partial<Theme> | null;
 }

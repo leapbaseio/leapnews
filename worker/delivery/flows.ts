@@ -311,6 +311,7 @@ export async function insertStep(db: D1Database, id: string, input: Record<strin
 type Advance = {
   status?: Enrollment['status']; cursor?: string | null; bookedRevision?: number | null; bookedTarget?: string | null;
   delivery?: string | null; due: string; stepId?: string; action: string; detail?: string | null;
+  activityId?: string;
   intent?: { id: string; ask: Snapshot };
 };
 
@@ -334,9 +335,9 @@ async function advance(db: D1Database, n: Enrollment, flow: FlowRow, now: string
     db.prepare(`UPDATE delivery_jobs SET status=?,due_at=?,detail=? WHERE id=? AND status='queued'
       AND EXISTS (SELECT 1 FROM flow_enrollments n WHERE n.id=? AND n.write_token=?)`)
       .bind(status === 'waiting' ? 'queued' : 'done', update.due, update.detail ?? null, 'flow-' + n.id, n.id, token),
-    db.prepare(`INSERT INTO flow_activity (id,flow_id,enrollment_id,email,action,step_id,at,detail)
+    db.prepare(`INSERT OR IGNORE INTO flow_activity (id,flow_id,enrollment_id,email,action,step_id,at,detail)
       SELECT ?,n.flow_id,n.id,n.email,?,?,?,? FROM flow_enrollments n WHERE n.id=? AND n.write_token=?`)
-      .bind(token, update.action, update.stepId ?? null, now, update.detail ?? null, n.id, token)
+      .bind(update.activityId ?? token, update.action, update.stepId ?? null, now, update.detail ?? null, n.id, token)
   ];
   if (update.intent) {
     const { id, ask } = update.intent;
@@ -385,6 +386,7 @@ export async function runFlow(db: D1Database, job: Job, now: string) {
     // Keep the traversal position while recording the queued email's outcome. The email may have moved.
     await advance(db, enrollment, flow, now, { due: now, delivery: null, stepId: delivery.step_id,
       action: delivery.status === 'accepted' ? 'sent' : delivery.status,
+      activityId: delivery.status === 'accepted' ? 'sent:' + enrollment.delivery_id : undefined,
       detail: delivery.detail }, true);
     return;
   }

@@ -1,10 +1,13 @@
-import { liveMail, publicationOrigin } from '../provider/resend';
+import { liveMail, publicationOrigin, verifiedSenderDomains } from '../provider/resend';
+import { configureTracking, trackingSetup } from '../provider/tracking';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env';
 import type { Issue } from '../../shared/model';
 import { canConfirm, confirm, createAudience, createMember, listAudiences, listMembers, publicPage, subscriptionPagePolicy, removeMember, sendReminders, signup, signupAudienceId, unsubscribe, unsubscribeIdentity } from './consent';
 import { exportContacts, importCsv } from './csv';
+import { importLegacyLinks, originalContactId } from './legacy-links';
 import { addSource, assistantHistory, importCrm, listCommits, listCrm, listSources, proposeEdit, removeSource } from './integrations';
 import { escapeHtml, renderBlock, renderEmail, type Recipient } from './render';
 import { previewKeepLink, primaryDisplayId } from '../../shared/email';
@@ -15,6 +18,7 @@ const core = new Hono<AppEnv>();
 
 core.onError((error, c) => {
   if (error instanceof CoreError) return c.json({ error: error.message }, error.status);
+  if (error instanceof HTTPException) return error.res ?? c.json({ error: error.message }, error.status);
   if (error instanceof SyntaxError) return c.json({ error: 'The request contains invalid data.' }, 400);
   console.error(error);
   return c.json({ error: 'The operation could not be completed.' }, 500);
@@ -95,10 +99,19 @@ core.delete('/api/templates/:id', async c => {
 
 function presentedSettings(settings: Awaited<ReturnType<typeof getSettings>>) {
   const senders = [senderReadiness(settings), ...(settings.senders ?? []).map(sender => senderReadiness(settings, sender.email))];
-  return { ...settings, mailMode: liveMail() ? 'resend' : 'capture', senderReadiness: senders };
+  const live = Boolean(liveMail());
+  return { ...settings, mailMode: live ? 'resend' : 'capture', senderReadiness: senders,
+    ...(live ? { assistantEnabled: false, assistantAvailable: false, githubEnabled: false, crmEnabled: false, crmAvailable: false } : {}) };
 }
 core.get('/api/settings', async c => c.json(presentedSettings(await getSettings(c.env.DB))));
 core.patch('/api/settings', async c => c.json(presentedSettings(await updateSettings(c.env.DB, await c.req.json()))));
+core.get('/api/settings/senders', async c => liveMail() ? c.json({ domains: await verifiedSenderDomains() }) : c.notFound());
+core.get('/api/tracking', async c => liveMail() ? c.json(await trackingSetup(c.env.DB, new URL(c.req.url).origin)) : c.notFound());
+core.post('/api/tracking', async c => c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin)));
+core.put('/api/tracking/secret', async c => {
+  const input = object(await c.req.json());
+  return c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin, { secret: input.secret }));
+});
 core.get('/api/audiences', async c => c.json(await listAudiences(c.env.DB)));
 core.post('/api/audiences', async c => c.json(await createAudience(c.env.DB, object(await c.req.json()).name), 201));
 core.get('/api/audiences/:id/members', async c => {
@@ -118,6 +131,11 @@ core.get('/api/audiences/:id/export', async c => {
   return c.body(result);
 });
 core.post('/api/audiences/:id/import', async c => c.json(await importCsv(c.env.DB, c.req.param('id'), object(await c.req.json()))));
+core.post('/api/audiences/:id/legacy-links', async c => {
+  const raw = await c.req.text();
+  if (raw.length > 400_000) throw new CoreError('This link import is too large.', 413);
+  return c.json(await importLegacyLinks(c.env.DB, c.req.param('id'), object(JSON.parse(raw))));
+});
 core.post('/api/audiences/:id/remind', async c => {
   const text = await c.req.text();
   const input = text.trim() ? object(JSON.parse(text)) : {};
@@ -258,7 +276,7 @@ core.on(['GET', 'POST'], '/api/confirm', c => {
 });
 core.on(['GET', 'POST'], '/api/unsubscribe', c => {
   const value = c.req.query('c') ?? '';
-  const token = /^con_[a-f0-9]{32}$/.test(value) ? value : 'expired';
+  const token = originalContactId.test(value) ? value : 'expired';
   return c.redirect('/unsubscribe/' + encodeURIComponent(token), 307);
 });
 core.get('/confirm/:token', async c => {

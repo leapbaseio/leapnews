@@ -70,9 +70,10 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
     if (currentPage && page !== safePage) setPage(safePage);
   }, [currentPage, page, safePage]);
   const remind = (memberId?: string) => void action.run(async () => {
-    const result = await request<{ sent: number; failed?: number }>(route + '/remind', 'POST', memberId ? { memberId } : {});
+    const result = await request<{ sent: number; queued?: number; failed?: number }>(route + '/remind', 'POST', memberId ? { memberId } : {});
     refresh();
-    action.setNote(result.sent + ' confirmation ' + (result.sent === 1 ? 'email sent' : 'emails sent') + (result.failed ? ' · ' + result.failed + ' failed.' : '.'));
+    const outcomes = [result.sent + ' sent', result.queued ? result.queued + ' queued' : '', result.failed ? result.failed + ' failed' : ''].filter(Boolean);
+    action.setNote('Confirmation emails · ' + outcomes.join(' · '));
   });
   return <>
     <Stats values={[
@@ -86,7 +87,7 @@ function AudienceDetail({ list, settings, refreshList }: { list: List; settings?
       <div className="toolbar audience-actions"><div className="row-actions">
         <AddButton onClick={() => setAdd(true)}>Add member</AddButton>
         <Button onClick={() => setCsv(true)}><Upload size={16} aria-hidden="true" />Import CSV</Button>
-        <Button onClick={() => setCrm(true)} disabled={!settings?.crmEnabled} title={settings?.crmEnabled ? undefined : 'Enable the simulated CRM in Settings.'}><Users size={16} aria-hidden="true" />Import from CRM</Button>
+        {settings && settings.mailMode !== 'resend' && <Button onClick={() => setCrm(true)} disabled={!settings.crmEnabled} title={settings.crmEnabled ? undefined : 'Enable the simulated CRM in Settings.'}><Users size={16} aria-hidden="true" />Import from CRM</Button>}
         <a href={route + '/export'} download className="button button--secondary"><Download size={16} aria-hidden="true" />Export CSV</a>
       </div><Button onClick={() => remind()} disabled={action.busy}><MailCheck size={17} aria-hidden="true" />Send due confirmations</Button></div>
       <Feedback error={action.error} note={action.note} />

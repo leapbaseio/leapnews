@@ -90,10 +90,10 @@ export async function applyContacts(db: D1Database, audience: string, items: Imp
     confirmation_expires_at = CASE WHEN c.resolved = 'pending' THEN m.confirmation_expires_at END
     FROM candidate c WHERE m.id = c.existing AND ${actionable} AND ${revised}`).bind(...bind, now, now);
   const add = db.prepare(`${data} INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,evidence,
-      consent_at,withdrawn_at,unsubscribe_token,created_at)
+      consent_at,withdrawn_at,unsubscribe_token,created_at,imported_pending)
     SELECT c.id,?,c.email,c.first_name,c.last_name,c.resolved,c.source,c.evidence,
       CASE WHEN c.resolved = 'subscribed' THEN COALESCE(c.consent_at,?) WHEN c.resolved IN ('bounced','unsubscribed') THEN c.consent_at END,
-      CASE WHEN c.resolved IN ('bounced','unsubscribed') THEN COALESCE(c.withdrawn_at,c.suppressed_at,?) END,c.token,?
+      CASE WHEN c.resolved IN ('bounced','unsubscribed') THEN COALESCE(c.withdrawn_at,c.suppressed_at,?) END,c.token,?,c.resolved='pending'
     FROM candidate c WHERE c.existing IS NULL AND ${actionable}`).bind(...bind, audience, now, now, now);
   const crmAssociation = db.prepare(`${data} INSERT INTO crm_associations(audience_id,email,contact_id,created_at)
     SELECT ?,c.email,c.contact_id,? FROM candidate c WHERE c.contact_id IS NOT NULL AND ${actionable}

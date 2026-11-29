@@ -63,8 +63,12 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   expect(await stored.body()).toEqual(image);
   expect((await request.get('/media/absent-' + runId + '.png')).status()).toBe(404);
   await addBlock(page, 'Columns');
-  await page.getByRole('group', { name: 'Column 1', exact: true }).getByLabel('Heading').fill('First proof');
+  const firstColumn = page.getByRole('group', { name: 'Column 1', exact: true });
+  await firstColumn.getByLabel('Heading').fill('First proof');
   await page.getByRole('group', { name: 'Column 2', exact: true }).getByLabel('Heading').fill('Second proof');
+  await firstColumn.getByLabel('Upload image for column 1').setInputFiles({ name: 'column.png', mimeType: 'image/png', buffer: image });
+  await expect(firstColumn.getByLabel('Image URL')).toHaveValue(/^\/media\//);
+  expect(await (await request.get(await firstColumn.getByLabel('Image URL').inputValue())).body()).toEqual(image);
 
   await page.getByRole('button', { name: 'Design', exact: true }).click();
   await page.getByLabel('Issue background', { exact: true }).fill('#fffbeb');

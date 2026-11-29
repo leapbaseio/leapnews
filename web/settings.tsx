@@ -21,6 +21,8 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
   const action = useAction();
   const [settings, setSettings] = useState<PilotSettings>();
   const [section, setSection] = useState<'publication' | 'integrations' | 'sources'>('publication');
+  const needsDomains = data.data?.mailMode === 'resend' && section === 'publication';
+  const domains = useData(() => needsDomains ? api<{ domains: string[] }>('/api/settings/senders') : Promise.resolve(null), String(needsDomains));
   useEffect(() => { if (data.data) setSettings(data.data); }, [data.data]);
   if (data.error && !settings) return <LoadError error={data.error} retry={data.refresh} />;
   if (!settings) return <Pending label="Loading publication settings…" />;
@@ -33,9 +35,9 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     onSaved();
   }, 'Settings saved.');
   return <>
-    <PageHeading eyebrow="Publication" title="Settings" description="Manage publication identity, senders, and local integrations." />
+    <PageHeading eyebrow="Publication" title="Settings" description={live ? 'Manage publication identity, senders, and Resend.' : 'Manage publication identity, senders, and local integrations.'} />
     <div className="toolbar"><nav aria-label="Settings sections" className="tabs">
-      {(['publication', 'integrations', 'sources'] as const).map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
+      {(['publication', 'integrations', 'sources'] as const).filter(item => !live || item !== 'sources').map((item) => <button type="button" aria-pressed={section === item} key={item} onClick={() => { setSection(item); action.setError(''); action.setNote(''); }}>{item.charAt(0).toUpperCase() + item.slice(1)}</button>)}
     </nav></div>
     <Feedback error={action.error || data.error} note={action.note} />
     {section === 'publication' && <form className="stack" onSubmit={(event) => {
@@ -56,18 +58,20 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
       </section>
       <section className="panel stack">
         <div className="section-heading"><h2>Senders</h2><Chip state={settings.transport ?? 'connected'} /></div>
+        {live && domains.error && <LoadError error={domains.error} retry={domains.refresh} />}
+        {live && domains.data?.domains.length === 0 && <p>No verified Resend domains are available. Verify a sender domain in Resend.</p>}
         <h3>Primary sender</h3>
         <div className="form-grid">
           <Field label="Sender name"><input value={settings.senderName} onChange={(event) => update({ senderName: event.target.value })} /></Field>
-          <Field label="Sender email"><input type="email" value={settings.senderEmail} onChange={(event) => update({ senderEmail: event.target.value })} /></Field>
+          <SenderEmail label="Sender email" email={settings.senderEmail} domains={domains.data?.domains} onChange={senderEmail => update({ senderEmail })} />
         </div>
-        <SenderStatus live={live} email={settings.senderEmail} />
+        <SenderStatus live={live} email={settings.senderEmail} domains={domains.data?.domains} />
         <h3>Alternate senders</h3>
         {settings.senders?.map((entry, index) => <div className="sender-row" key={index}>
           <Field label={'Alternate sender ' + (index + 1) + ' name'}><input value={entry.name} onChange={(event) => updateSender(index, { name: event.target.value })} /></Field>
-          <Field label={'Alternate sender ' + (index + 1) + ' email'}><input type="email" required value={entry.email} onChange={(event) => updateSender(index, { email: event.target.value })} /></Field>
+          <SenderEmail label={'Alternate sender ' + (index + 1) + ' email'} email={entry.email} domains={domains.data?.domains} onChange={email => updateSender(index, { email })} required />
           <IconButton label={'Remove alternate sender ' + (index + 1)} onClick={() => update({ senders: settings.senders?.filter((_, position) => position !== index) })}><Trash2 size={17} /></IconButton>
-          <SenderStatus live={live} email={entry.email} />
+          <SenderStatus live={live} email={entry.email} domains={domains.data?.domains} />
         </div>)}
         <div><Button onClick={() => update({ senders: [...(settings.senders ?? []), { name: '', email: '' }] })}><Plus size={16} aria-hidden="true" />Add alternate sender</Button></div>
       </section>
@@ -75,7 +79,7 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
     </form>}
     {section === 'integrations' && <form className="stack" onSubmit={(event) => {
       event.preventDefault();
-      save({ transport: settings.transport, tracking: settings.tracking, assistantEnabled: settings.assistantEnabled, assistantAvailable: settings.assistantAvailable, githubEnabled: settings.githubEnabled, crmEnabled: settings.crmEnabled, crmAvailable: settings.crmAvailable });
+      save(live ? { tracking: settings.tracking } : { transport: settings.transport, tracking: settings.tracking, assistantEnabled: settings.assistantEnabled, assistantAvailable: settings.assistantAvailable, githubEnabled: settings.githubEnabled, crmEnabled: settings.crmEnabled, crmAvailable: settings.crmAvailable });
     }}>
       <div className="two-up">
         <section className="panel stack"><div className="section-heading"><h2><Mail size={18} aria-hidden="true" /> Email transport</h2><Chip state={settings.transport ?? 'connected'} /></div>
@@ -84,27 +88,81 @@ export function SettingsPage({ onSaved }: { onSaved: () => void }) {
           <Link className="text-link" href="/studio/lab"><FlaskConical size={16} aria-hidden="true" />Delivery lab <ArrowUpRight size={15} aria-hidden="true" /></Link></>}</section>
         <section className="panel stack"><div className="section-heading"><h2>Tracking</h2><Chip state={settings.tracking ? 'ready' : 'off'}>{settings.tracking ? 'Tracking on' : 'Tracking off'}</Chip></div>
           <label className="check"><input type="checkbox" checked={settings.tracking} onChange={(event) => update({ tracking: event.target.checked })} />{live ? 'Record engagement from Resend' : 'Enable simulated engagement tracking'}</label>
-          <p>{live ? 'Events arrive at /api/resend/webhook.' : 'Record unique opens and clicks from simulated provider events.'}{settings.trackingStartedAt ? ' Enabled since ' + dateLabel(settings.trackingStartedAt) + '.' : ''}</p>{!live && <Link href="/studio/lab?tab=events" className="text-link">Tracking events <ArrowUpRight size={15} aria-hidden="true" /></Link>}</section>
-        <section className="panel stack"><div className="section-heading"><h2><Sparkles size={18} aria-hidden="true" /> Assistant</h2><Chip state={settings.assistantEnabled === false ? 'off' : settings.assistantAvailable === false ? 'unavailable' : 'connected'} /></div>
+          {!live && <><p>Record unique opens and clicks from simulated provider events.{settings.trackingStartedAt ? ' Enabled since ' + dateLabel(settings.trackingStartedAt) + '.' : ''}</p>
+            <Link href="/studio/lab?tab=events" className="text-link">Tracking events <ArrowUpRight size={15} aria-hidden="true" /></Link></>}
+          {live && <LiveTracking />}
+        </section>
+        {!live && <><section className="panel stack"><div className="section-heading"><h2><Sparkles size={18} aria-hidden="true" /> Assistant</h2><Chip state={settings.assistantEnabled === false ? 'off' : settings.assistantAvailable === false ? 'unavailable' : 'connected'} /></div>
           <label className="check"><input type="checkbox" checked={settings.assistantEnabled !== false} onChange={(event) => update({ assistantEnabled: event.target.checked })} />Enable the simulated assistant</label>
           <label className="check"><input type="checkbox" checked={settings.assistantAvailable !== false} onChange={(event) => update({ assistantAvailable: event.target.checked })} />Simulate an available assistant</label>
           <p>Suggest draft, rewrite, subject, preview text, or design changes in the issue editor.</p></section>
         <section className="panel stack"><div className="section-heading"><h2><Users size={18} aria-hidden="true" /> CRM</h2><Chip state={!settings.crmEnabled ? 'off' : settings.crmAvailable === false ? 'unavailable' : 'connected'} /></div>
           <label className="check"><input type="checkbox" checked={settings.crmEnabled} onChange={(event) => update({ crmEnabled: event.target.checked })} />Connect the synthetic CRM directory</label>
           <label className="check"><input type="checkbox" checked={settings.crmAvailable !== false} onChange={(event) => update({ crmAvailable: event.target.checked })} />Simulate an available CRM</label>
-          <Link href="/studio/audience" className="text-link">Open audiences <ArrowUpRight size={15} aria-hidden="true" /></Link></section>
+          <Link href="/studio/audience" className="text-link">Open audiences <ArrowUpRight size={15} aria-hidden="true" /></Link></section></>}
       </div>
       <div><Button variant="primary" type="submit" disabled={action.busy}><Save size={16} aria-hidden="true" />{action.busy ? 'Saving…' : 'Save integrations'}</Button></div>
     </form>}
-    {section === 'sources' && <Sources enabled={settings.githubEnabled !== false} onToggle={(githubEnabled) => save({ githubEnabled })} updating={action.busy} />}
+    {section === 'sources' && !live && <Sources enabled={settings.githubEnabled !== false} onToggle={(githubEnabled) => save({ githubEnabled })} updating={action.busy} />}
   </>;
 }
 
-function SenderStatus({ email, live }: { email: string; live: boolean }) {
-  if (live) return <p className="sender-status">Review &amp; send checks this domain with Resend.</p>;
+function SenderEmail({ label, email, domains, required, onChange }: {
+  label: string; email: string; domains?: string[]; required?: boolean; onChange: (email: string) => void;
+}) {
+  if (!domains?.length) return <Field label={label}><input type="email" value={email} required={required} onChange={event => onChange(event.target.value)} /></Field>;
+  const [local, domain = ''] = email.split('@');
+  return <div className="form-grid">
+    <Field label={label + ' local part'}><input value={local} required={required || !!domain} pattern="[^@\s]+" autoComplete="off"
+      onChange={event => onChange(event.target.value + (domain ? '@' + domain : ''))} /></Field>
+    <Field label={label + ' domain'}><select value={domain} required={required || !!local}
+      onChange={event => onChange(local + (event.target.value ? '@' + event.target.value : ''))}>
+      <option value="">Choose a verified domain</option>
+      {domain && !domains.includes(domain) && <option value={domain}>{domain} (current)</option>}
+      {domains.map(verified => <option key={verified} value={verified}>{verified}</option>)}
+    </select></Field>
+  </div>;
+}
+
+function SenderStatus({ email, live, domains }: { email: string; live: boolean; domains?: string[] }) {
   const domain = email.trim().toLowerCase().split('@')[1];
+  if (live) {
+    if (!domains || !domain) return <p className="sender-status">Review &amp; send checks the configured sender.</p>;
+    return <p className="sender-status"><Chip state={domains.includes(domain) ? 'verified' : 'warning'}>{domains.includes(domain) ? 'Resend verified' : 'Domain unverified'}</Chip></p>;
+  }
   return <p className="sender-status"><Chip state={domain === 'example.test' ? 'verified' : domain ? 'warning' : 'off'}>{domain === 'example.test' ? 'Simulated DNS verified' : domain ? 'Domain unverified' : 'Sender missing'}</Chip>
     {domain !== 'example.test' && <small>{domain ? 'Choose an address on example.test for a verified local sender.' : 'Add a sender address to use email delivery.'}</small>}</p>;
+}
+
+interface TrackingSetup { source: 'worker' | 'studio' | null; endpoint: string; events: string[] }
+
+function LiveTracking() {
+  const setup = useData(() => api<TrackingSetup>('/api/tracking'));
+  const action = useAction();
+  const [secret, setSecret] = useState('');
+  const configure = (manual = false) => void action.run(async () => {
+    if (manual) await request('/api/tracking/secret', 'PUT', { secret: secret.trim() });
+    else await request('/api/tracking', 'POST');
+    setSecret('');
+    setup.refresh();
+  }, 'Webhook signing is configured.');
+  if (setup.error) return <LoadError error={setup.error} retry={setup.refresh} />;
+  if (!setup.data) return <Pending label="Checking webhook setup…" />;
+  const { source, endpoint, events } = setup.data;
+  return <div className="stack">
+    <p><Chip state={source ? 'ready' : 'warning'}>{source ? 'Signing configured' : 'Webhook setup required'}</Chip></p>
+    {source === 'worker' ? <p>The Worker supplies the signing secret for <code>{endpoint}</code>.</p> : <>
+      {source && <p>The studio holds the signing secret for <code>{endpoint}</code>.</p>}
+      <div><Button onClick={() => configure()} disabled={action.busy}>{source ? 'Check Resend webhook' : 'Connect Resend webhook'}</Button></div>
+      <details className="disclosure"><summary>Manual webhook setup</summary>
+        <p>In Resend, create a webhook for <code>{endpoint}</code> with these events.</p>
+        <ul>{events.map(event => <li key={event}><code>{event}</code></li>)}</ul>
+        <Field label="Webhook signing secret"><input type="password" autoComplete="new-password" value={secret} onChange={event => setSecret(event.target.value)} /></Field>
+        <Button onClick={() => configure(true)} disabled={action.busy || !secret.trim()}>Save signing secret</Button>
+      </details>
+    </>}
+    <Feedback error={action.error} note={action.note} />
+  </div>;
 }
 
 function Sources({ enabled, onToggle, updating }: { enabled: boolean; onToggle: (enabled: boolean) => void; updating: boolean }) {

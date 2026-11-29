@@ -117,8 +117,9 @@ test('signup cooldown, network budget, reminder cap and spent token boundaries',
   assert.equal(resent.length, 2);
   assert.equal(new Set(resent.map(item => item.providerId)).size, 2, 'confirmation receipts are visible in the mailbox');
   assert.ok(resent.every(item => item.providerId && item.key && item.sender));
-  await api.request(token, { method: 'POST', status: 410 });
   const fresh = actionLink(resent[0], 'confirm', api.origin);
+  assert.equal(fresh, token, 'a reminder preserves an active link');
+  await api.request(token);
   await api.tick({ minutes: 7 * 1440, limit: 0 });
   await api.request(fresh, { method: 'POST', status: 410 });
   assert.equal((await api.member(a.id, signupEmail)).status, 'pending');

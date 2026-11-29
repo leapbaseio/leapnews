@@ -7,8 +7,8 @@ export async function prepareRuntime(bindings: Bindings) {
   const mode = config ? 'resend' : 'capture';
   if (config) {
     publicationOrigin('');
-    if (!config.RESEND_API_KEY || !config.OPERATOR_PASSWORD || !config.RESEND_WEBHOOK_SECRET) {
-      throw new HTTPException(503, { message: 'Configure Resend, webhook signing and operator credentials for live mode.' });
+    if (!config.RESEND_API_KEY || !config.OPERATOR_PASSWORD) {
+      throw new HTTPException(503, { message: 'Configure Resend and operator credentials for live mode.' });
     }
   }
   const db = bindings.DB;

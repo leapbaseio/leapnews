@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from '../env';
 import { getIssue } from '../core/store';
 import { publicPage, subscriptionPagePolicy } from '../core/consent';
+import { keepLegacyMembership, originalContactId } from '../core/legacy-links';
 import { finalizeBroadcast, preflight, retryBroadcast, runSchedule, scheduleBroadcast, startBroadcast, unscheduleBroadcast } from './broadcast';
 import { acceptEvent, eventSignature, report } from './events';
 import { createFlow, flowActivity, getFlow, insertStep, listFlows, runFlow, updateFlow } from './flows';
@@ -60,7 +61,10 @@ app.post('/api/issues/:id/unschedule', async c => {
   return c.json(await unscheduleBroadcast(c.env.DB, issue));
 });
 
-app.post('/api/issues/:id/retry', async c => c.json(await retryBroadcast(c.env.DB, await issueFor(c.env.DB, c.req.param('id')))));
+app.post('/api/issues/:id/retry', async c => {
+  const body = await requestBody(c);
+  return c.json(await retryBroadcast(c.env.DB, await issueFor(c.env.DB, c.req.param('id')), senderOverride(body.from)));
+});
 
 app.get('/api/issues/:id/report', async c => {
   await issueFor(c.env.DB, c.req.param('id'));
@@ -82,7 +86,9 @@ app.post('/api/audiences/:id/inactivity', async c => {
 });
 
 app.get('/keep/:token', async c => {
-  const kept = await keepMembership(c.env.DB, c.req.param('token'), await clock(c.env.DB));
+  const token = c.req.param('token');
+  const now = await clock(c.env.DB);
+  const kept = originalContactId.test(token) ? await keepLegacyMembership(c.env.DB, token, now) : await keepMembership(c.env.DB, token, now);
   const title = kept ? 'You’re staying on the list' : 'This keep link could not update your subscription';
   const detail = kept ? 'We recorded that you want to keep receiving these letters.' : 'This link may have been superseded by a later subscription change.';
   c.header('Cache-Control', 'no-store');
@@ -91,7 +97,7 @@ app.get('/keep/:token', async c => {
 });
 app.get('/api/keep', c => {
   const value = c.req.query('c') ?? '';
-  const token = /^con_[a-f0-9]{32}$/.test(value) ? value : 'expired';
+  const token = originalContactId.test(value) ? value : 'expired';
   return c.redirect('/keep/' + encodeURIComponent(token), 307);
 });
 

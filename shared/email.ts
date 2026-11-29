@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 import { parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import type { Block, Issue, Settings, Theme, ThemeFont } from './model';
-import { defaultTheme, displayBlock, line, subjectFrom, textPreset, validColor } from './email-design';
+import { defaultPagePadding, defaultTheme, displayBlock, fonts, inheritedMobilePadding, line, subjectFrom, textPreset, validColor } from './email-design';
 
 export interface Recipient {
   email?: string;
@@ -21,10 +21,10 @@ export const keepBlock = (url: string): Block => ({ id: 'keep', kind: 'button', 
 const fields = { first_name: 'firstName', last_name: 'lastName', email: 'email' } as const;
 const tag = /{{\s*(first_name|last_name|email)\s*(?:\|\s*([^{}]*?))?\s*}}/g;
 
-function transformMerge(input: string, recipient: Recipient | undefined, replace: (value: string) => string): string {
-  return input.replace(tag, (_, name: keyof typeof fields, option: string | undefined) => {
+function transformMerge(input: string, recipient: Recipient | undefined, replace: (value: string, raw: string) => string): string {
+  return input.replace(tag, (raw, name: keyof typeof fields, option: string | undefined) => {
     const fallback = option?.match(/^default\s*:\s*(['"])([\s\S]*?)\1\s*$/i)?.[2] ?? option?.trim() ?? '';
-    return replace(recipient?.[fields[name]]?.trim() || fallback);
+    return replace(recipient?.[fields[name]]?.trim() || fallback, raw);
   });
 }
 
@@ -53,25 +53,44 @@ export function safeUrl(input?: string, origin?: string, image = false): string 
   if (input.startsWith('#') && !image) return input;
   try {
     const url = new URL(input);
-    return ['http:', 'https:', ...(image ? [] : ['mailto:'])].includes(url.protocol) && !url.username && !url.password ? input : null;
+    return ['http:', 'https:', ...(image ? [] : ['mailto:', 'tel:'])].includes(url.protocol) && !url.username && !url.password ? input : null;
   } catch {
     return null;
   }
 }
 
-function substitute(input: string, recipient: Recipient | undefined) {
+function substitute(input: string, recipient: Recipient | undefined, preserve = false) {
   const values: string[] = [];
   let prefix = 'FieldnotesMergeToken';
   while (input.includes(prefix)) prefix += 'X';
-  const rendered = transformMerge(input, recipient, value => {
-    const index = values.push(value) - 1;
+  const rendered = transformMerge(input, recipient, (value, raw) => {
+    const index = values.push(preserve ? raw : value) - 1;
     return `${prefix}${index}End`;
   });
-  return {
-    rendered,
-    prefix,
-    finish: (html: string) => html.replace(new RegExp(`${prefix}(\\d+)End`, 'g'), (_, index: string) => escapeHtml(values[Number(index)] ?? '')),
-  };
+  const replace = (text: string, encode: (value: string) => string) => text.replace(
+    new RegExp(`${prefix}(\\d+)End`, 'g'), (_, index: string) => encode(values[Number(index)] ?? ''),
+  );
+  return { rendered, prefix, replace, preserve };
+}
+
+type Merge = ReturnType<typeof substitute>;
+
+function linkAttribute(input: string, merge: Merge, origin?: string): string | null {
+  if (!input.includes(merge.prefix)) return safeUrl(input, origin);
+  // Merge fields may fill a query value on a fixed web destination.
+  const query = input.indexOf('?');
+  const fragment = input.indexOf('#');
+  if (!/^(?:https?:\/\/|\/(?!\/))/i.test(input) || query < 0 || (fragment >= 0 && fragment < query)
+    || input.slice(0, query).includes(merge.prefix) || (fragment >= 0 && input.slice(fragment).includes(merge.prefix))) return null;
+  const url = safeUrl(input, origin);
+  return url && !merge.preserve ? merge.replace(url, value => encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'))) : url;
+}
+
+function authoredLink(input: string | undefined, recipient: Recipient | undefined, origin?: string, preserve = false) {
+  if (!input) return null;
+  const merge = substitute(input, recipient, preserve);
+  const link = linkAttribute(merge.rendered, merge, origin);
+  return link && preserve ? merge.replace(link, value => value) : link;
 }
 
 const allowedTags = new Set([
@@ -82,11 +101,13 @@ const allowedTags = new Set([
 const dropTree = new Set(['applet', 'audio', 'base', 'button', 'embed', 'iframe', 'input', 'link', 'math', 'meta',
   'noscript', 'object', 'option', 'script', 'select', 'style', 'svg', 'template', 'textarea', 'video']);
 const voidTags = new Set(['br', 'col', 'hr', 'img']);
-const allowedStyle = new Set(['background-color', 'border', 'border-bottom', 'border-collapse', 'border-color', 'border-left',
+const allowedStyle = new Set(['background', 'background-color', 'border', 'border-bottom', 'border-collapse', 'border-color', 'border-left',
   'border-radius', 'border-style', 'border-width', 'color', 'display', 'font-family', 'font-size', 'font-style',
   'font-weight', 'height', 'letter-spacing', 'line-height', 'margin', 'margin-bottom', 'margin-top', 'max-width',
   'padding', 'padding-bottom', 'padding-left', 'padding-right', 'padding-top', 'text-align', 'text-decoration',
   'text-transform', 'vertical-align', 'white-space', 'width', 'word-break']);
+const cssColor = /^(?:#[a-f0-9]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d.%\s,\/+-]+\))$/i;
+const colorProperties = new Set(['background', 'background-color', 'color', 'border-color']);
 
 function cleanStyle(input: string, prefix: string): string {
   return input.split(';').map(rule => {
@@ -94,15 +115,20 @@ function cleanStyle(input: string, prefix: string): string {
     if (colon < 0) return '';
     const property = rule.slice(0, colon).trim().toLowerCase();
     const value = rule.slice(colon + 1).trim();
-    return allowedStyle.has(property) && /^[a-z\d#.%\s,'"-]+$/i.test(value) && !value.includes(prefix) ? `${property}:${value}` : '';
+    const safe = colorProperties.has(property) ? cssColor.test(value) : /^[a-z\d#.%\s,'"-]+$/i.test(value);
+    return allowedStyle.has(property) && safe && !value.includes(prefix) ? `${property}:${value}` : '';
   }).filter(Boolean).join(';');
 }
 
-function sanitizeHtml(input: string, prefix: string, origin?: string, linkColor?: string): string {
+function sanitizeHtml(input: string, merge: Merge, origin?: string, linkColor?: string, startDepth = 0): string {
   type Child = DefaultTreeAdapterMap['childNode'];
   const walk = (node: Child, depth: number): string => {
     if (depth > 100) return '';
     if ('value' in node) return escapeHtml(node.value);
+    if ('data' in node && node.nodeName === '#comment') {
+      const outlook = node.data.match(/^\[if\s+((?:(?:gte|gt|lte|lt)\s+|!)?mso(?:\s+\d{1,2})?(?:\s*\|\s*IE)?)\]>([\s\S]*?)<!\[endif\]$/i);
+      return outlook ? `<!--[if ${outlook[1]}]>${sanitizeHtml(outlook[2], merge, origin, linkColor, depth + 1)}<![endif]-->` : '';
+    }
     if (!('tagName' in node) || dropTree.has(node.tagName)) return '';
     const name = node.tagName;
     const children = node.childNodes.map(child => walk(child, depth + 1)).join('');
@@ -111,15 +137,16 @@ function sanitizeHtml(input: string, prefix: string, origin?: string, linkColor?
       && !/(?:^|;)\s*color\s*:/i.test(node.attrs.find(attr => attr.name === 'style')?.value ?? '');
     const attrs = node.attrs.flatMap(({ name: key, value }) => {
       if ((name === 'a' && key === 'href') || (name === 'img' && key === 'src')) {
-        if (value.includes(prefix)) return [];
-        const url = safeUrl(value, origin, name === 'img');
+        const url = name === 'a' ? linkAttribute(value, merge, origin)
+          : value.includes(merge.prefix) ? null : safeUrl(value, origin, true);
         return url ? [`${key}="${escapeHtml(url)}"`] : [];
       }
       if (key === 'style') {
-        const style = [cleanStyle(value, prefix), styledLink ? `color:${linkColor};text-decoration:underline` : ''].filter(Boolean).join(';');
+        const style = [cleanStyle(value, merge.prefix), styledLink ? `color:${linkColor};text-decoration:underline` : ''].filter(Boolean).join(';');
         return style ? [`style="${escapeHtml(style)}"`] : [];
       }
       if (['alt','title'].includes(key)) return [`${key}="${escapeHtml(value.slice(0, 1500))}"`];
+      if (key === 'bgcolor' && /^(?:#[a-f0-9]{3,6}|[a-z]+)$/i.test(value) && !value.includes(merge.prefix)) return [`bgcolor="${value}"`];
       if (['align','valign'].includes(key) && /^(left|center|right|top|middle|bottom)$/.test(value)) return [`${key}="${value}"`];
       if (['cellpadding','cellspacing','colspan','rowspan','width','height','border','start'].includes(key) && /^\d{1,4}%?$/.test(value)) {
         return [`${key}="${value}"`];
@@ -134,7 +161,7 @@ function sanitizeHtml(input: string, prefix: string, origin?: string, linkColor?
     const start = `<${name}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     return voidTags.has(name) ? start : `${start}${children}</${name}>`;
   };
-  return parseFragment(input).childNodes.map(node => walk(node, 0)).join('');
+  return parseFragment(input).childNodes.map(node => walk(node, startDepth)).join('');
 }
 
 type ContentFormat = 'markdown' | 'inline' | 'html';
@@ -145,9 +172,8 @@ function markup(input: string, format: ContentFormat) {
 }
 
 function authorHtml(input: string, recipient: Recipient | undefined, origin: string | undefined, format: ContentFormat, linkColor: string, preserveFields: boolean) {
-  if (preserveFields) return sanitizeHtml(markup(input, format), '{{', origin, linkColor);
-  const merge = substitute(input, recipient);
-  return merge.finish(sanitizeHtml(markup(merge.rendered, format), merge.prefix, origin, linkColor));
+  const merge = substitute(input, recipient, preserveFields);
+  return merge.replace(sanitizeHtml(markup(merge.rendered, format), merge, origin, linkColor), escapeHtml);
 }
 
 function authoredText(input: string, recipient?: Recipient): string {
@@ -163,14 +189,9 @@ function readableForeground(color: string): string {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.179 ? '#161616' : '#ffffff';
 }
 
-const fontStacks = {
-  serif: 'Georgia, Times New Roman, serif',
-  sans: 'Arial, Helvetica, sans-serif',
-  mono: 'Courier New, monospace',
-};
 export function fontFor(theme: Theme, role: 'body' | 'heading' = 'body') {
   const font = (theme[role === 'heading' ? 'headingFont' : 'bodyFont'] ?? theme.font) as ThemeFont;
-  return fontStacks[font] ?? fontStacks.serif;
+  return Object.hasOwn(fonts, font) ? fonts[font].stack : fonts.serif.stack;
 }
 
 export const themeNumber = (theme: Theme, key: string) => Number(theme[key] ?? defaultTheme[key]);
@@ -188,7 +209,14 @@ export function themeFor(issue: Issue, mobile = false): Theme {
 
 export function emailPadding(theme: Theme, mobile = false, changes?: Partial<Theme> | null) {
   const padding = number(theme, 'padding');
-  return mobile && changes?.padding === undefined ? Math.min(padding, 24) : padding;
+  return mobile && changes?.padding === undefined ? inheritedMobilePadding('padding', padding) : padding;
+}
+
+export function pagePadding(theme: Theme, mobile = false, changes?: Partial<Theme> | null) {
+  const value = typeof theme.pagePadding === 'number' ? theme.pagePadding : undefined;
+  if (value === undefined) return defaultPagePadding;
+  const padding = mobile && changes?.pagePadding === undefined ? inheritedMobilePadding('pagePadding', value) : value;
+  return { block: padding, inline: padding };
 }
 
 export function styleFor(theme: Theme, preset: NonNullable<Block['preset']>) {
@@ -247,8 +275,10 @@ export function renderBlock(block: Block, theme: Theme, recipient?: Recipient, l
       const innerWidth = Math.max(1, theme.width - 2 * number(theme, 'padding'));
       const fallbackWidth = relative ? Math.round(innerWidth * width / 100) : width;
       const img = image(block.url, text(block.alt ?? ''), origin, fallbackWidth, number(theme, 'imageRadius'));
+      const link = authoredLink(block.href, recipient, origin, preserveFields);
+      const linked = img && link ? `<a href="${escapeHtml(link)}">${img}</a>` : img;
       const margin = align === 'center' ? '0 auto' : align === 'right' ? '0 0 0 auto' : '0';
-      body = img ? `<div style="margin:${margin};width:${boxWidth};max-width:100%">${img}</div>` : '';
+      body = linked ? `<div style="margin:${margin};width:${boxWidth};max-width:100%">${linked}</div>` : '';
       if (block.text) {
         const secondary = !block.foreground && !block.background;
         body += `<div${secondary ? ` class="nl-secondary" style="font-size:13px;margin-top:8px;color:${themeColor(theme, 'secondary')}"` : ' style="font-size:13px;margin-top:8px"'}>${text(block.text)}</div>`;
@@ -256,7 +286,7 @@ export function renderBlock(block: Block, theme: Theme, recipient?: Recipient, l
       break;
     }
     case 'button': {
-      const url = safeUrl(block.url, origin);
+      const url = authoredLink(block.url, recipient, origin, preserveFields);
       const label = text(block.text);
       const colors = block.outline ? `color:${theme.accent};background-color:transparent` : `color:${buttonText(theme)};background-color:${theme.accent}`;
       const button = `<a class="nl-button ${block.outline ? 'nl-button-outline' : 'nl-button-filled'}" href="${escapeHtml(url ?? '#')}" style="display:${block.fullWidth ? 'block' : 'inline-block'};text-align:center;${colors};border:1px solid ${theme.accent};border-radius:${number(theme, 'buttonRadius')}px;padding:${number(theme, 'buttonPadding')}px ${number(theme, 'buttonPadding') * 2}px;text-decoration:none;font-weight:700">${label}</a>`;
@@ -297,11 +327,13 @@ function mobileRules(theme: Theme, changes: Partial<Theme> | null | undefined): 
   const presets = (['display', 'heading', 'subheading', 'body', 'eyebrow', 'deck'] as const)
     .map(preset => `.nl-${preset}{${important(styleFor(mobile, preset))}}`).join('');
   const padding = emailPadding(mobile, true, changes);
+  const outer = pagePadding(mobile, true, changes);
   const buttonPadding = number(mobile, 'buttonPadding');
   return '@media only screen and (max-width:600px){'
     + '.nl-column{display:block!important;width:auto!important;padding:0 0 14px!important}'
     + `.nl-background{background-color:${mobile.paper}!important}.nl-card{max-width:${mobile.width}px!important;background-color:${mobile.surface}!important;color:${mobile.ink}!important;font-family:${fontFor(mobile)}!important;border-radius:${number(mobile, 'radius')}px!important}`
     + `.nl-pad{padding-left:${padding}px!important;padding-right:${padding}px!important}.nl-block{padding-bottom:${number(mobile, 'spacing')}px!important}.nl-column{color:inherit!important}`
+    + `.nl-page-pad{padding:${outer.block}px ${outer.inline}px!important}`
     + `.nl-button{border-color:${mobile.accent}!important;border-radius:${number(mobile, 'buttonRadius')}px!important;padding:${buttonPadding}px ${buttonPadding * 2}px!important}`
     + `.nl-button-filled{background-color:${mobile.accent}!important;color:${buttonText(mobile)}!important}.nl-button-outline{color:${mobile.accent}!important}.nl-link{color:${themeColor(mobile, 'link')}!important}.nl-divider,.nl-quote{border-color:${themeColor(mobile, 'border')}!important}.nl-secondary{color:${themeColor(mobile, 'secondary')}!important}.nl-image{border-radius:${number(mobile, 'imageRadius')}px!important}`
     + `.nl-brand-header{display:${mobile.showHeader ? 'block' : 'none'}!important}.nl-brand-footer{display:${mobile.showFooter ? 'block' : 'none'}!important}`
@@ -315,6 +347,7 @@ export function renderEmail(issue: Issue, settings: Settings, recipient?: Recipi
   const width = theme.width;
   const spacing = number(theme, 'spacing');
   const pad = number(theme, 'padding');
+  const outer = pagePadding(theme);
   const label = (raw: string) => authoredText(raw, recipient);
   const preview = label(issue.preheader) || label(content.deck) || escapeHtml(renderSubject(issue, recipient));
   const contentSections = content.blocks.map(block => `<div class="nl-block" style="padding-bottom:${spacing}px">${renderBlock(block, theme, recipient, links, false, block.id === primaryDisplay)}</div>`).join('');
@@ -330,7 +363,7 @@ export function renderEmail(issue: Issue, settings: Settings, recipient?: Recipi
 <title>${escapeHtml(renderSubject(issue, recipient))}</title><style>${mobileRules(theme, issue.mobileTheme)}</style></head>
 <body class="nl-background" style="margin:0;padding:0;background-color:${theme.paper}">
 <div aria-hidden="true" style="display:none!important;font-size:1px;color:transparent;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">${preview}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tbody><tr><td align="center" style="padding:18px 10px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tbody><tr><td class="nl-page-pad" align="center" style="padding:${outer.block}px ${outer.inline}px">
 <table class="nl-card" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;max-width:${width}px;border-radius:${number(theme, 'radius')}px;background-color:${theme.surface};color:${theme.ink};font-family:${emailFont};${styleFor(theme, 'body')}">
 <tbody><tr><td class="nl-pad nl-body" style="padding:${pad}px;${styleFor(theme, 'body')}">
 ${header}${content.eyebrow ? `<div class="nl-eyebrow" style="margin:0 0 10px;${styleFor(theme, 'eyebrow')}">${label(content.eyebrow)}</div>` : ''}

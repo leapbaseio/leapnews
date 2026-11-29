@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { unstable_splitSqlQuery } = require('wrangler');
 const { Miniflare, convertV4MiniflareOptions, Response: WorkerResponse } = createRequire(require.resolve('wrangler'))('miniflare');
 
-test('production Worker verifies domains, dispatches via cron and handles authenticated provider events', async t => {
+async function fixture(t, { workerSecret = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'opennewsletter-resend-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
   execFileSync(process.execPath, [resolve('node_modules/wrangler/bin/wrangler.js'),'deploy','--env','production','--dry-run','--outdir',dir],{
@@ -26,6 +26,7 @@ test('production Worker verifies domains, dispatches via cron and handles authen
   }}`);
   const captured = new Map();
   const attempts = [];
+  const controls = { domainStatus: 200, webhookStatus: 200, webhook: null, registrations: 0, recent: [], emailFailure: () => null };
   const secret = 'whsec_'+randomBytes(32).toString('base64');
   const origin = 'https://newsletter.example.org';
   const mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,cf:false,workers:[{name:'app',modules:[
@@ -33,19 +34,45 @@ test('production Worker verifies domains, dispatches via cron and handles authen
       {type:'ESModule',path:join(dir,'index.js'),contents:await readFile(join(dir,'index.js'),'utf8')}
     ],modulesRoot:dir,
     compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],r2Buckets:['IMAGES'],
-    bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,OPERATOR_PASSWORD:'fixture-password',RESEND_API_KEY:'fixture-only',RESEND_WEBHOOK_SECRET:secret},
+    bindings:{MAIL_MODE:'resend',PUBLIC_ORIGIN:origin,OPERATOR_PASSWORD:'fixture-password',RESEND_API_KEY:'fixture-only',
+      ...(workerSecret ? { RESEND_WEBHOOK_SECRET: secret } : {})},
     outboundService:async req => {
       const url = new URL(req.url);
       if(url.hostname === 'cloudflare-dns.com') return WorkerResponse.json({Status:0,Answer:[{type:16,data:'"v=DMARC1; p=reject"'}]});
       assert.equal(url.origin,'https://api.resend.com');
       assert.equal(req.headers.get('Authorization'),'Bearer fixture-only');
       assert.match(req.headers.get('User-Agent'),/^OpenNewsletter\//);
-      if(url.pathname==='/domains') return WorkerResponse.json({data:[{id:'domain-id',name:'example.org',status:'verified'}]});
+      if(url.pathname==='/domains') {
+        if (controls.domainStatus !== 200) return WorkerResponse.json({ name: 'restricted_api_key' }, { status: controls.domainStatus });
+        return WorkerResponse.json({data:[{id:'domain-id',name:'example.org',status:'verified'}]});
+      }
       if(url.pathname==='/domains/domain-id') return WorkerResponse.json({records:[{record:'DKIM',status:'verified'}],click_tracking:true});
+      if (url.pathname.startsWith('/webhooks')) {
+        if (controls.webhookStatus !== 200) return WorkerResponse.json({ name: 'restricted_api_key' }, { status: controls.webhookStatus });
+        if (req.method === 'POST') {
+          const supplied = await req.json();
+          controls.webhook = { id: 'webhook-fixture', ...supplied, status: 'enabled', signing_secret: secret };
+          controls.registrations += 1;
+        }
+        if (req.method === 'GET' && url.pathname === '/webhooks') {
+          return WorkerResponse.json({ data: controls.webhook ? [controls.webhook] : [] });
+        }
+        return WorkerResponse.json(controls.webhook);
+      }
       assert.equal(url.pathname,'/emails');
       const body=await req.json(), key=req.headers.get('Idempotency-Key');
       assert.ok(key);
       attempts.push({ body,key });
+      if (controls.rateLimit) {
+        const now = performance.now();
+        controls.recent = controls.recent.filter(at => now - at < 1000);
+        if (controls.recent.length >= controls.rateLimit) {
+          return WorkerResponse.json({ name: 'rate_limit_exceeded' }, { status: 429, headers: { 'Retry-After': '1' } });
+        }
+        controls.recent.push(now);
+      }
+      const failure = controls.emailFailure(body);
+      if (failure) return WorkerResponse.json({ name: failure.name }, { status: failure.status, headers: failure.headers });
       let message=captured.get(key);
       if(message) assert.deepEqual(body,message.body);
       else {message={body,id:randomUUID()};captured.set(key,message);}
@@ -67,6 +94,11 @@ test('production Worker verifies domains, dispatches via cron and handles authen
     const r=await post(path,input,method);const json=await r.json();assert.ok(r.ok,path+' '+JSON.stringify(json));return json;
   };
   const cron=()=>read('/test-cron', {});
+  return { captured, attempts, controls, secret, origin, mf, db, post, read, cron };
+}
+
+test('production Worker verifies domains, dispatches via cron and handles authenticated provider events', async t => {
+  const { captured, attempts, secret, origin, mf, db, post, read, cron } = await fixture(t);
   assert.equal((await mf.dispatchFetch(origin+'/api/issues')).status,401);
   assert.equal((await post('/api/lab/tick',{minutes:1440})).status,404);
   const settings=await read('/api/settings',{publication:'Production fixture',senderName:'Newsroom',senderEmail:'letters@example.org'},'PATCH');
@@ -158,4 +190,170 @@ test('production Worker verifies domains, dispatches via cron and handles authen
   assert.deepEqual(attempts.filter(attempt => attempt.body.to[0] === optedOut), [withdrawn]);
   const optedIntent = settled.find(row => row.email === optedOut);
   assert.equal(await db.prepare('SELECT status FROM delivery_jobs WHERE id=?').bind('delivery-' + optedIntent.id).first('status'), 'done');
+});
+
+const contentOf = title => ({ title, eyebrow: '', deck: '', blocks: [{ id: 'body', kind: 'text', text: 'An approved edition.' }] });
+const addr = 'letters@example.org';
+const proof = 'Signed up through a synthetic registration fixture.';
+
+async function campaign(fixture, name, emails, title = name) {
+  const { id } = await fixture.read('/api/audiences', { name });
+  const route = '/api/audiences/' + id;
+  const csv = ['email,status,consent_evidence', ...emails.map(email => [email, 'subscribed', proof].join(','))].join('\n');
+  await fixture.read(route + '/import', { csv });
+  const issue = await fixture.read('/api/issues', { audienceId: id });
+  const path = '/api/issues/' + issue.id;
+  await fixture.read(path, { revision: issue.revision, content: contentOf(title) }, 'PATCH');
+  return { issue, path, route };
+}
+
+test('live setup provisions signed events, installs layouts, and excludes simulations', async t => {
+  const f = await fixture(t, { workerSecret: false });
+  const { controls, origin, read, post, secret } = f;
+  assert.equal((await read('/api/templates')).filter(item => item.builtIn).length, 7);
+  assert.equal((await read('/api/issues')).length, 0, 'the built-ins migration added no demo issues');
+  const settings = await read('/api/settings', { senderName: 'Journal', senderEmail: addr }, 'PATCH');
+  assert.equal(settings.assistantEnabled, false);
+  assert.equal(settings.githubEnabled, false);
+  assert.equal(settings.crmEnabled, false);
+  const issue = await read('/api/issues', {});
+  for (const path of ['/api/lab', '/api/crm/contacts', '/api/sources', '/api/issues/' + issue.id + '/assistant']) {
+    assert.equal((await post(path, undefined, 'GET')).status, 404, path);
+  }
+  assert.equal((await post('/api/assistant', {})).status, 404);
+  assert.deepEqual(await read('/api/settings/senders'), { domains: ['example.org'] });
+  const initial = await read('/api/tracking');
+  assert.equal(initial.source, null);
+  assert.equal(initial.endpoint, origin + '/api/resend/webhook');
+  assert.equal((await post('/api/issues/' + issue.id + '/test', { email:'before-setup@example.net' })).status, 503);
+  assert.equal(f.attempts.length, 0);
+  controls.webhookStatus = 403;
+  const refused = await post('/api/tracking');
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /cannot manage webhooks/);
+  assert.equal((await read('/api/tracking/secret', { secret }, 'PUT')).source, 'studio');
+  controls.webhookStatus = 200;
+  for (let i = 0; i < 2; i++) {
+    const setup = await read('/api/tracking', {});
+    assert.equal(setup.source, 'studio');
+    assert.equal(setup.signing_secret, undefined);
+  }
+  assert.equal(controls.registrations, 1);
+  const started = await campaign(f, 'Sender diagnostics', ['diagnostics@example.net']);
+  controls.domainStatus = 403;
+  const checks = await read(started.path + '/preflight');
+  assert.equal(checks.checks.find(row => row.label === 'Sender and domain').status, 'warn');
+  await read(started.path + '/test', { email: 'restricted-key-test@example.net' });
+
+  await read(started.path + '/schedule', { at: new Date(Date.now() + 60_000).toISOString() });
+  const past = new Date(Date.now() - 60_000).toISOString();
+  await f.db.batch([
+    f.db.prepare('UPDATE issue_schedules SET at=? WHERE issue_id=?').bind(past, started.issue.id),
+    f.db.prepare("UPDATE delivery_jobs SET due_at=? WHERE kind='schedule' AND ref=?").bind(past, started.issue.id),
+  ]);
+  controls.domainStatus = 503;
+  await f.cron();
+  const waiting = await read(started.path);
+  assert.equal(waiting.status, 'scheduled');
+  assert.match(waiting.deliveryDetail, /Resend.*HTTP 503/);
+  controls.domainStatus = 200;
+  await f.db.prepare("UPDATE delivery_jobs SET due_at=? WHERE kind='schedule' AND ref=?").bind(past, started.issue.id).run();
+  await f.cron();
+  assert.equal((await read(started.path)).status, 'sent');
+  assert.equal((await read(started.path)).deliveryDetail, null);
+});
+
+test('live reminders preserve a valid link and count accepted notices only', async t => {
+  const { read, db, controls, origin, mf, captured } = await fixture(t);
+  await read('/api/settings', { senderName: 'Journal', senderEmail: addr }, 'PATCH');
+  const { id } = await read('/api/audiences', { name: 'Confirmation failure recovery' });
+  const route = '/api/audiences/' + id;
+  const email = 'notice-recovery@example.net';
+  await read('/api/subscribe', { email, audienceId: id });
+  const linkOf = mail => mail.body.html.match(/href="([^"]+\/confirm\/[^"]+)"/)[1];
+  const [first] = [...captured.values()];
+  const original = linkOf(first);
+  const yesterday = new Date(Date.now() - 25 * 3600_000).toISOString();
+  await db.prepare('UPDATE members SET last_confirmation_at=? WHERE email=?').bind(yesterday,email).run();
+  controls.emailFailure = () => ({ status: 403, name: 'validation_error' });
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await read(route + '/remind', {}), { sent: 0, failed: 1, queued: 0, due: 1 });
+    const [member] = await read(route + '/members');
+    assert.equal(member.confirmationCount, 1);
+    assert.equal(member.lastConfirmationAt, yesterday);
+    assert.equal((await mf.dispatchFetch(original)).status, 200);
+  }
+  controls.emailFailure = () => null;
+  assert.equal((await read(route + '/remind', {})).sent, 1);
+  assert.equal((await read(route + '/members'))[0].confirmationCount, 2);
+  const accepted = [...captured.values()];
+  assert.equal(accepted.length, 2);
+  assert.equal(linkOf(accepted[1]), original);
+  assert.equal(new URL(original).origin, origin);
+  assert.equal((await mf.dispatchFetch(original, { method: 'POST' })).status, 200);
+});
+
+test('live delivery paces small campaigns and safely retries with a corrected sender', async t => {
+  const f = await fixture(t);
+  const { controls, captured, attempts, db, read, cron } = f;
+  await read('/api/settings', { senderName: 'Before correction', senderEmail: addr }, 'PATCH');
+  controls.rateLimit = 10;
+  const addresses = Array.from({ length: 65 }, (_, index) => 'reader-' + index + '@example.net');
+  const bulk = await campaign(f, 'Paced handoff', addresses);
+  await read(bulk.path + '/send', {});
+  for (let i = 0; i < 3; i++) await cron();
+  const totals = (await read(bulk.path + '/report')).counts;
+  assert.deepEqual([totals.total, totals.accepted, totals.queued, totals.failed], [65,65,0,0]);
+  assert.equal(attempts.length, 65);
+  assert.equal(captured.size, 65);
+
+  const rejected = 'fix-sender@example.net';
+  const partial = await campaign(f, 'Correct the rejected sender', ['already-accepted@example.net', rejected]);
+  controls.emailFailure = body => body.to.includes(rejected) && body.from.includes(addr) ? { status: 403, name: 'validation_error' } : null;
+  await read(partial.path + '/send', {});
+  await cron();
+  assert.equal((await read(partial.path)).deliveryPartial, true);
+  const first = attempts.find(row => row.body.to.includes(rejected));
+  const accepted = (await read(partial.path + '/report')).recipients.find(row => row.email === 'already-accepted@example.net');
+  await read('/api/settings', { senderName: 'Corrected sender', senderEmail: 'corrected@example.org' }, 'PATCH');
+  const draft = await read(partial.path);
+  await read(partial.path, { revision: draft.revision, content: contentOf('Edit after approval') }, 'PATCH');
+  assert.equal((await read(partial.path + '/retry', {})).queued, 1);
+  await cron();
+  const [old, corrected] = attempts.filter(row => row.body.to.includes(rejected));
+  assert.deepEqual(old, first);
+  assert.notEqual(corrected.key, first.key);
+  assert.match(corrected.body.from, /corrected@example\.org/);
+  assert.match(corrected.body.html, /Correct the rejected sender/);
+  assert.doesNotMatch(corrected.body.html, /Edit after approval/);
+  assert.equal((await read(partial.path)).deliveryPartial, false);
+  assert.equal((await read(partial.path + '/report')).recipients.find(row => row.email === accepted.email).providerId, accepted.providerId);
+
+  const timed = await campaign(f, 'Provider backoff', ['backoff@example.net']);
+  await read(timed.path + '/send', {});
+  controls.emailFailure = body => body.to.includes('backoff@example.net')
+    ? { status: 429, name: 'rate_limit_exceeded', headers: { 'Retry-After':'75' } } : null;
+  await cron();
+  const [queued] = (await read(timed.path + '/report')).recipients;
+  assert.equal(queued.status, 'queued');
+  const due = await db.prepare('SELECT due_at FROM delivery_jobs WHERE id=?').bind('delivery-' + queued.id).first('due_at');
+  assert.ok(Date.parse(due) - Date.parse(queued.attemptedAt) >= 74_000);
+  assert.equal(await db.prepare('SELECT cycle_attempts FROM deliveries WHERE id=?').bind(queued.id).first('cycle_attempts'), 0);
+  await cron();
+  assert.equal(attempts.filter(row => row.body.to.includes('backoff@example.net')).length, 1);
+  await db.prepare('UPDATE resend_dispatch_gate SET blocked_until=0 WHERE id=1').run();
+  await db.prepare('UPDATE delivery_jobs SET due_at=? WHERE id=?').bind(new Date(Date.now() - 60000).toISOString(), 'delivery-' + queued.id).run();
+  controls.emailFailure = () => null;
+  await cron();
+  assert.equal((await read(timed.path + '/report')).counts.accepted, 1);
+
+  const quota = await campaign(f, 'Provider quota', ['quota@example.net']);
+  controls.emailFailure = () => ({ status: 429, name: 'daily_quota_exceeded', headers: { 'Retry-After':'3600' } });
+  await read(quota.path + '/send', {});
+  await cron();
+  const [refusal] = (await read(quota.path + '/report')).recipients;
+  assert.equal(refusal.status, 'failed');
+  assert.match(refusal.detail, /quota reached/);
+  await cron();
+  assert.equal(attempts.filter(row => row.body.to.includes('quota@example.net')).length, 1);
 });

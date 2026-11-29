@@ -78,6 +78,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   const reportPath = '/api/issues/' + id + '/report';
   const first = await readApi<DeliveryReport>(request, reportPath);
   expect(first.counts).toMatchObject({ failed: 1, accepted: 2, delivered: 0 });
+  await expect(page.getByText('Partial send', { exact: true })).toBeVisible();
   const miraReceipt = first.recipients.find(person => person.email === 'mira@example.test')?.providerId;
   expect(miraReceipt).toBeTruthy();
   const reportScreenshot = testInfo.outputPath('partial-delivery-report.png');

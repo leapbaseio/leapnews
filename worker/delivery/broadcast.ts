@@ -1,4 +1,5 @@
 import { dmarcCheck, domainAssessment, liveMail } from '../provider/resend';
+import { requireWebhook, webhookSigningSecret } from '../provider/tracking';
 import { getIssue, getSettings, senderReadiness } from '../core/store';
 import { renderEmail } from '../core/render';
 import type { Issue } from '../../shared/model';
@@ -37,6 +38,7 @@ async function senderFor(db: D1Database, from?: string) {
 }
 
 export async function sendingSnapshot(db: D1Database, issue: Issue, origin: string, from?: string): Promise<Snapshot> {
+  await requireWebhook(db);
   const sender = await senderFor(db, from);
   if (sender.status === 'unavailable') throw unavailable(sender.detail);
   if (sender.status !== 'ready' || !sender.sender) throw conflict(sender.detail);
@@ -46,11 +48,14 @@ export async function sendingSnapshot(db: D1Database, issue: Issue, origin: stri
 export async function preflight(db: D1Database, issue: Issue, audienceId: string | undefined, origin: string, from?: string) {
   const sender = await senderFor(db, from);
   const checks: { label: string; status: 'pass' | 'warn' | 'error'; detail: string }[] = [
-    { label: 'Sender and domain', status: sender.status === 'ready' ? 'pass' : 'error', detail: sender.detail },
+    { label: 'Sender and domain', status: sender.status !== 'ready' ? 'error' : 'domainCheck' in sender ? 'warn' : 'pass', detail: sender.detail },
     { label: 'Email content', status: maySend(issue) ? 'pass' : 'error',
       detail: maySend(issue) ? 'Content is ready for an inbox preview.' : 'Add content before sending.' }
   ];
   if (liveMail() && sender.sender) {
+    if (!await webhookSigningSecret(db)) {
+      checks.push({ label: 'Resend webhook', status: 'error', detail: 'Set up signed delivery events under Settings → Integrations.' });
+    }
     checks.push(await dmarcCheck(sender.sender.email));
     if ('records' in sender && Array.isArray(sender.records)) {
       for (const record of sender.records.filter(r => /SPF|DKIM/i.test(r.record))) {
@@ -208,8 +213,13 @@ export async function runSchedule(db: D1Database, job: Job, now: string) {
   } catch (error) {
     if (!(error instanceof Error) || !('status' in error)) throw error;
     if (error.status === 503 || (await getIssue(db, issue.id))?.revision !== issue.revision) {
-      await db.prepare("UPDATE delivery_jobs SET due_at=?,detail=? WHERE id=? AND status='queued'")
-        .bind(addTime(now, MINUTE), error.message, job.id).run();
+      await db.batch([
+        db.prepare("UPDATE delivery_jobs SET due_at=?,detail=? WHERE id=? AND status='queued'")
+          .bind(addTime(now, MINUTE), error.message, job.id),
+        db.prepare(`UPDATE issues SET delivery_detail=? WHERE id=? AND status='scheduled' AND revision=?
+          AND EXISTS (SELECT 1 FROM issue_schedules WHERE issue_id=? AND job_id=?)`)
+          .bind('Scheduled send is waiting. ' + error.message, issue.id, issue.revision, issue.id, job.id),
+      ]);
       return;
     }
     const current = "EXISTS (SELECT 1 FROM issue_schedules WHERE issue_id=? AND job_id=?)";
@@ -227,6 +237,9 @@ export async function runSchedule(db: D1Database, job: Job, now: string) {
 }
 
 export async function finalizeBroadcast(db: D1Database, issueId: string, now: string) {
+  const noneAccepted = liveMail() ? 'Resend accepted no recipients. Open Results to see each outcome.'
+    : 'The simulated transport accepted no recipients. Open Results to see each outcome.';
+  const partial = 'Some recipients still have failed or uncertain handoffs. Open Results for details.';
   await db.batch([
     db.prepare(`UPDATE broadcasts SET completed_at=? WHERE issue_id=? AND completed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM deliveries d JOIN delivery_jobs j ON j.id='delivery-'||d.id
@@ -239,30 +252,55 @@ export async function finalizeBroadcast(db: D1Database, issueId: string, now: st
       SELECT 1 FROM inactivity_asks a JOIN deliveries d ON d.id=a.delivery_id
       WHERE a.issue_id=? AND a.status='waiting' AND d.status IN ('accepted','uncertain')
     )`).bind(issueId, issueId, issueId),
-    db.prepare(`UPDATE issues SET
-        status=CASE WHEN EXISTS (SELECT 1 FROM deliveries d WHERE d.issue_id=issues.id AND d.status='accepted') THEN 'sent' ELSE 'failed' END,
-        delivery_detail=CASE WHEN EXISTS (SELECT 1 FROM deliveries d WHERE d.issue_id=issues.id AND d.status='accepted') THEN NULL
-          ELSE ? END,
-        updated_at=?,revision=revision+1
-      WHERE id=? AND status='sending' AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.issue_id=issues.id AND b.completed_at IS NOT NULL)
+    db.prepare(`WITH outcomes AS (
+      SELECT count(CASE WHEN status='accepted' THEN 1 END) AS accepted,
+        count(CASE WHEN status IN ('failed','uncertain') THEN 1 END) AS incomplete
+      FROM deliveries WHERE issue_id=?
+    ), settled AS (
+      SELECT CASE WHEN accepted>0 THEN 'sent' ELSE 'failed' END AS status,
+        CASE WHEN accepted=0 THEN ? WHEN incomplete>0 THEN ? END AS detail,
+        (accepted>0 AND incomplete>0) AS partial FROM outcomes
+    )
+    UPDATE issues SET status=s.status,delivery_detail=s.detail,delivery_partial=s.partial,updated_at=?,revision=revision+1
+    FROM settled s WHERE id=? AND issues.status IN ('sending','sent','failed')
+      AND (issues.status!=s.status OR delivery_detail IS NOT s.detail OR delivery_partial!=s.partial)
+      AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.issue_id=issues.id AND b.completed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM deliveries d JOIN delivery_jobs j ON j.id='delivery-'||d.id
         WHERE d.issue_id=issues.id AND j.status='queued')`)
-      .bind(liveMail() ? 'Resend accepted no recipients. Open Results to see each outcome.'
-        : 'The simulated transport accepted no recipients. Open Results to see each outcome.', now, issueId)
+      .bind(issueId, noneAccepted, partial, now, issueId)
   ]);
 }
 
-export async function retryBroadcast(db: D1Database, issue: Issue) {
+export async function retryBroadcast(db: D1Database, issue: Issue, from?: string) {
   if (issue.flowId) throw conflict('Flow delivery retries are controlled by the flow.');
-  if (!await db.prepare('SELECT 1 FROM broadcasts WHERE issue_id=?').bind(issue.id).first()) throw missing('This issue has no broadcast to retry.');
+  const originalSender = await db.prepare("SELECT json_extract(snapshot,'$.sender.email') AS email FROM broadcasts WHERE issue_id=?")
+    .bind(issue.id).first<{ email: string }>();
+  if (!originalSender) throw missing('This issue has no broadcast to retry.');
+  const canRetry = `issue_id=? AND status='failed' AND ${intentEligible('deliveries')} AND ${reengagementStillNeeded('deliveries')}`;
+  if (!await db.prepare('SELECT 1 FROM deliveries WHERE ' + canRetry + ' LIMIT 1').bind(issue.id).first()) {
+    return { issue: await getIssue(db, issue.id), queued: 0 };
+  }
+  let sender: Sender | undefined;
+  if (liveMail()) {
+    await requireWebhook(db);
+    const settings = await getSettings(db);
+    const configured = [settings.senderEmail, ...(settings.senders ?? []).map(person => person.email)];
+    const selection = from ?? (configured.includes(originalSender.email) ? originalSender.email : undefined);
+    const assessment = await senderFor(db, selection);
+    if (assessment.status === 'unavailable') throw unavailable(assessment.detail);
+    if (assessment.status !== 'ready' || !assessment.sender) throw conflict(assessment.detail);
+    sender = assessment.sender;
+  }
   const now = await clock(db);
   const token = uid();
+  const refresh = sender ? `,snapshot=json_set(snapshot,'$.sender',json(?)),resend_key=lower(hex(randomblob(16))),
+    subject=NULL,html=NULL,headers=NULL` : '';
   const out = await db.batch([
     db.prepare(`UPDATE deliveries SET status='queued',detail='Explicit retry requested.',write_token=?,cycle_attempts=0,first_attempt_at=NULL
-      WHERE issue_id=? AND status='failed' AND ${intentEligible('deliveries')} AND ${reengagementStillNeeded('deliveries')}`).bind(token, issue.id),
+      ${refresh} WHERE ${canRetry}`).bind(token, ...(sender ? [JSON.stringify(sender)] : []), issue.id),
     db.prepare(`UPDATE delivery_jobs SET status='queued',due_at=?,detail=NULL WHERE kind='delivery'
       AND ref IN (SELECT id FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(now, issue.id, token),
-    db.prepare(`UPDATE issues SET status='sending',updated_at=?,revision=revision+1,delivery_detail=NULL WHERE id=? AND status!='sending'
+    db.prepare(`UPDATE issues SET status='sending',updated_at=?,revision=revision+1,delivery_detail=NULL,delivery_partial=0 WHERE id=? AND status!='sending'
       AND EXISTS (SELECT 1 FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(now, issue.id, issue.id, token),
     db.prepare(`UPDATE inactivity_asks SET status='waiting' WHERE status='excluded'
       AND delivery_id IN (SELECT id FROM deliveries WHERE issue_id=? AND write_token=?)`).bind(issue.id, token)

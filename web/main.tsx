@@ -31,6 +31,7 @@ function App() {
   const active = current?.title || (path === '/studio' ? 'Campaigns' : path === '/studio/lab' ? 'Delivery lab' : 'Page unavailable');
   const settings = useData(getSettings, path);
   const live = settings.data?.mailMode === 'resend';
+  const deliveryMode = settings.data ? live ? 'Live · Resend' : 'Local simulation' : undefined;
   const publication = settings.data?.publication?.trim() || 'Leapbase';
   usePageTitle(active);
   useEffect(() => {
@@ -60,14 +61,14 @@ function App() {
           {nav.map(({ path: itemPath, title, icon: Icon }) => <Link key={itemPath} href={itemPath} onClick={() => setMenuOpen(false)} aria-current={title === active ? 'page' : undefined}><Icon size={18} strokeWidth={1.75} aria-hidden="true" />{title}</Link>)}
         </nav>
         <div className="sidebar-footer">
-          {!live && <Link href="/studio/lab" aria-current={active === 'Delivery lab' ? 'page' : undefined}><FlaskConical size={17} strokeWidth={1.75} aria-hidden="true" />Delivery lab <ArrowUpRight size={14} aria-hidden="true" /></Link>}
-          <span><i aria-hidden="true" />{live ? 'Live · Resend' : 'Local simulation'}</span>
+          {settings.data && !live && <Link href="/studio/lab" aria-current={active === 'Delivery lab' ? 'page' : undefined}><FlaskConical size={17} strokeWidth={1.75} aria-hidden="true" />Delivery lab <ArrowUpRight size={14} aria-hidden="true" /></Link>}
+          {deliveryMode && <span><i aria-hidden="true" />{deliveryMode}</span>}
         </div>
       </aside>
       <div className="app-content">
         <header className="topbar">
           <div><span>{publication}</span><span className="breadcrumb-slash" aria-hidden="true">/</span><strong>{active}</strong></div>
-          <span className="topbar-local"><i aria-hidden="true" />{live ? 'Live · Resend' : 'Local simulation'}</span>
+          {deliveryMode && <span className="topbar-local"><i aria-hidden="true" />{deliveryMode}</span>}
         </header>
         <main id="main" tabIndex={-1} className={'main' + (parts[1] === 'mail' && id && parts[3] !== 'report' ? ' main--editor' : '')}>{content}</main>
       </div>

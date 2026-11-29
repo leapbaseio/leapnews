@@ -1,5 +1,5 @@
 import { renderEmail, renderSubject } from '../core/render';
-import { liveMail, publicationOrigin, sendViaResend } from '../provider/resend';
+import { liveMail, publicationOrigin, reserveResendSlot, sendViaResend } from '../provider/resend';
 import { finalizeBroadcast, sendingSnapshot } from './broadcast';
 import { reengagementStillNeeded } from './inactivity';
 import { dispatchResend } from './resend-dispatch';
@@ -54,7 +54,9 @@ export async function sendTest(db: D1Database, issue: Issue, email: string, orig
   const payload = renderPayload(snapshot, recipient, id, actionUrl(publicOrigin, '/unsubscribe/', 'test-preview'), undefined, !live);
   if (live) {
     if (!live.RESEND_API_KEY) throw unavailable('Configure the Resend API key on the Worker.');
-    const handoff = await sendViaResend(payload, id);
+    const retryAt = await reserveResendSlot(db);
+    if (retryAt) throw unavailable('Resend is rate limited. Try the test again after ' + retryAt + '.');
+    const handoff = await sendViaResend(db, payload, id);
     if (handoff.state === 'accepted') return { id, providerId: handoff.receipt, recipient: email, status: 'accepted' };
     if (handoff.state === 'failed') throw conflict(handoff.detail);
     throw unavailable(handoff.detail);

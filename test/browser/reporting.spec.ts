@@ -39,6 +39,16 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await page.getByRole('link', { name: 'Back to issue' }).click();
   await expect(page.getByRole('button', { name: 'Save as template' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(0);
+  await page.getByLabel('Preview text').fill('Updated for a test after the campaign');
+  await page.getByRole('button', { name: 'Send test', exact: true }).click();
+  const retest = modal(page, 'Send a test email');
+  await expect(retest.getByRole('button', { name: 'Send now' })).toHaveCount(0);
+  await retest.getByLabel('Send test to').fill('after-send@example.test');
+  await retest.getByRole('button', { name: 'Send test email' }).click();
+  await expect(retest.getByText('Test sent to after-send@example.test.')).toBeVisible();
+  const inbox = await readApi<{ mailbox: {recipient: string; kind: string; html: string}[] }>(request, '/api/lab');
+  expect(inbox.mailbox.find(mail => mail.recipient === 'after-send@example.test' && mail.kind === 'test')?.html).toContain('Updated for a test after the campaign');
+  await retest.getByRole('button', { name: 'Done' }).click();
 
   const duplicate: Issue = await (await accepted(route + '/duplicate', {})).json();
   const copyRoute = '/api/issues/' + duplicate.id;

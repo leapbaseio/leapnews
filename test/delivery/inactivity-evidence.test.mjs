@@ -83,3 +83,38 @@ test('inactivity uses the chosen tracking window and awaits only confirmed deliv
   assert.equal((await review()).removed, 3);
   assert.equal((await api.member(list.id, address('no-event'))).status, 'subscribed');
 });
+
+test('delayed evidence protects readers active before the inactivity selection', async () => {
+  const list = await api.audience('Delayed engagement before selection');
+  const readers = ['activity-signal', 'activity-before-send', 'activity-before-sweep'].map(label => label + '@example.test');
+  await api.importReaders(list.id, readers.map(email => [email, 'Reader']));
+  const earlier = new Map();
+  for (let i = 0; i < 5; i++) {
+    const issue = await api.issue(list.id, 'Earlier edition ' + i);
+    await api.post('/api/issues/' + issue.id + '/send');
+    await api.tick({});
+    for (const row of (await api.report(issue.id)).recipients) {
+      await event(row.id, 'delivered');
+      earlier.set(row.email, row.id);
+    }
+    await api.tick({ minutes: 1 });
+  }
+
+  await api.tick({ minutes: 40 * day });
+  await event(earlier.get(readers[0]), 'open');
+  const occurrence = (await api.lab()).now;
+  const ask = await api.post('/api/audiences/' + list.id + '/inactivity', { days: 30 }, 201);
+  await api.tick({ minutes: 1, limit: 0 });
+  assert.equal((await api.post('/api/issues/' + ask.id + '/send')).queued, 2);
+  await event(earlier.get(readers[1]), 'click', occurrence);
+  await api.tick({});
+  const [skipped, other] = (await api.report(ask.id)).recipients;
+  assert.equal(skipped.email, readers[1]);
+  assert.equal(skipped.status, 'skipped');
+  assert.equal(other.email, readers[2]);
+  assert.equal(other.status, 'accepted');
+  await event(other.id, 'delivered');
+  await event(earlier.get(readers[2]), 'click', occurrence);
+  await api.tick({ minutes: 10 * day });
+  assert.equal((await api.member(list.id, readers[2])).status, 'subscribed');
+});

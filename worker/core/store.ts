@@ -160,11 +160,13 @@ interface IssueRow {
   audience_id: string | null;
   template_id: string | null;
   scheduled_at: string | null;
+  scheduled_sender_email?: string | null;
   created_at: string;
   updated_at: string;
   flow_id: string | null;
   inactivity_days: number | null;
   delivery_detail?: string | null;
+  delivery_partial?: number;
   revision: number;
 }
 
@@ -175,15 +177,18 @@ function asIssue(row: IssueRow): StoredIssue {
     id: row.id, subject: row.subject, preheader: row.preheader, content: JSON.parse(row.content),
     theme: { ...defaultTheme, ...JSON.parse(row.theme) }, status: row.status, audienceId: row.audience_id,
     templateId: row.template_id, scheduledAt: row.scheduled_at, createdAt: row.created_at,
+    ...(row.scheduled_sender_email ? { scheduledSenderEmail: row.scheduled_sender_email } : {}),
     updatedAt: row.updated_at, flowId: row.flow_id, revision: row.revision,
     mobileTheme: row.mobile_theme ? JSON.parse(row.mobile_theme) : null,
     ...(row.inactivity_days == null ? {} : { inactivityDays: row.inactivity_days }),
     deliveryDetail: row.delivery_detail ?? null,
+    deliveryPartial: Boolean(row.delivery_partial),
   };
 }
 
 export async function getIssue(db: D1Database, id: string): Promise<StoredIssue | null> {
-  const row = await db.prepare('SELECT * FROM issues WHERE id = ?').bind(id).first<IssueRow>();
+  const row = await db.prepare(`SELECT i.*,s.sender_email AS scheduled_sender_email FROM issues i
+    LEFT JOIN issue_schedules s ON s.issue_id=i.id WHERE i.id=?`).bind(id).first<IssueRow>();
   return row && asIssue(row);
 }
 

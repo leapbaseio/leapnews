@@ -7,6 +7,7 @@ import { prepareRuntime } from './provider/runtime';
 import { liveMail } from './provider/resend';
 import { processNotices } from './provider/confirmations';
 import { resendWebhook } from './provider/webhook';
+import { webhookSigningSecret } from './provider/tracking';
 import type { AppEnv, Bindings } from './env';
 
 const app = new Hono<AppEnv>();
@@ -15,7 +16,8 @@ app.use('*', async (c,next) => {
   const path = c.req.path;
   const config = liveMail();
   if (config) {
-    if (path === '/api/provider/events' || path.startsWith('/api/lab') || path.startsWith('/studio/lab')) return c.notFound();
+    const localOnly = /^\/api\/(?:lab|assistant|sources|crm)(?:\/|$)|^\/api\/issues\/[^/]+\/assistant\/?$|^\/api\/audiences\/[^/]+\/import-crm\/?$/;
+    if (path === '/api/provider/events' || localOnly.test(path) || path.startsWith('/studio/lab')) return c.notFound();
     const isPublic = publicPaths.has(path) || /^\/(confirm|unsubscribe|keep|media|brand|images|assets)\//.test(path);
     if (!isPublic) {
       if (!config.OPERATOR_PASSWORD) return c.json({error:'Configure studio access.'},503);
@@ -55,7 +57,7 @@ export default {
     if (!liveMail()) return;
     await prepareRuntime(bindings);
     const now = new Date().toISOString();
-    await processNotices(bindings.DB,now);
+    if (await webhookSigningSecret(bindings.DB)) await processNotices(bindings.DB,now);
     await runDueWork(bindings.DB,now,30);
   }
 };
