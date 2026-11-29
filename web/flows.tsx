@@ -64,7 +64,7 @@ export function FlowEditor({ id }: { id: string }) {
   const [flow, setFlow] = useState<StudioFlow>();
   const [name, setName] = useState('');
   const [audience, setAudience] = useState('');
-  const [insert, setInsert] = useState<{ afterId?: string }>();
+  const [insert, setInsert] = useState<{ afterId: string | null }>();
   const [remove, setRemove] = useState<Step>();
   const [archive, setArchive] = useState(false);
   const [wait, setWait] = useState<Step>();
@@ -115,7 +115,7 @@ export function FlowEditor({ id }: { id: string }) {
       <section className="panel flow-sequence" aria-labelledby="sequence-heading">
         <div className="section-heading"><div><h2 id="sequence-heading">Sequence</h2><p>{emails.filter((item) => item.ready).length} of {emails.length} emails ready</p></div></div>
         <article className="flow-node"><span className="row-icon"><Zap size={17} aria-hidden="true" /></span><div><h3>Reader confirms</h3><p>Triggers on eligible confirmations in this audience.</p></div></article>
-        {!frozen && <div className="flow-insert"><Button variant="quiet" aria-label="Insert step after confirmation trigger" onClick={() => setInsert({})}><Plus size={15} aria-hidden="true" />Insert step</Button></div>}
+        {!frozen && <div className="flow-insert"><Button variant="quiet" aria-label="Insert step after confirmation trigger" onClick={() => setInsert({ afterId: null })}><Plus size={15} aria-hidden="true" />Insert step</Button></div>}
         {flow.steps.map((step, index) => <div key={step.id}>
           <article className="flow-node">
             <span className="row-icon">{step.kind === 'email' ? <Mail size={17} aria-hidden="true" /> : step.kind === 'delay' ? <Clock3 size={17} aria-hidden="true" /> : <span className="node-terminal" />}</span>
