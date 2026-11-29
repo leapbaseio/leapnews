@@ -25,7 +25,7 @@ async function fixture(
   t,
   { workerSecret = true, openAI = false, gitHub = false } = {},
 ) {
-  const dir = await mkdtemp(join(tmpdir(), 'opennewsletter-resend-'));
+  const dir = await mkdtemp(join(tmpdir(), 'leapnews-resend-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   execFileSync(
     process.execPath,
@@ -70,7 +70,7 @@ async function fixture(
   const appKeys = gitHub
     ? generateKeyPairSync('rsa', { modulusLength: 2048 })
     : null;
-  const repo = 'leapbaseio/leapnewsletter';
+  const repo = 'example-org/newsletter';
   const githubCommit = {
     sha: 'a'.repeat(40),
     commit: {
@@ -166,7 +166,7 @@ async function fixture(
                   ),
                 );
                 assert.deepEqual(await req.json(), {
-                  repositories: ['leapnewsletter'],
+                  repositories: ['newsletter'],
                   permissions: { contents: 'read' },
                 });
                 return WorkerResponse.json({
@@ -203,7 +203,7 @@ async function fixture(
               req.headers.get('Authorization'),
               'Bearer fixture-only',
             );
-            assert.match(req.headers.get('User-Agent'), /^OpenNewsletter\//);
+            assert.match(req.headers.get('User-Agent'), /^LeapNews\//);
             if (url.pathname === '/domains') {
               if (controls.domainStatus !== 200)
                 return WorkerResponse.json(
@@ -249,8 +249,8 @@ async function fixture(
               key = req.headers.get('Idempotency-Key');
             assert.ok(key);
             if (
-              body.subject === 'Your LeapNewsletter sign-in code' ||
-              body.subject === 'You’re invited to the LeapNewsletter studio'
+              body.subject === 'Your LeapNews sign-in code' ||
+              body.subject === 'You’re invited to the LeapNews studio'
             ) {
               controls.authMail.push(body);
               return WorkerResponse.json({ id: randomUUID() });
@@ -968,7 +968,7 @@ test('the live GitHub source reads only the assigned branch and shares metadata 
     openAI: true,
     gitHub: true,
   });
-  const repo = 'leapbaseio/leapnewsletter';
+  const repo = 'example-org/newsletter';
   const settings = await read('/api/settings');
   assert.equal(settings.githubEnabled, true);
   assert.equal(settings.githubSourceRepo, repo);

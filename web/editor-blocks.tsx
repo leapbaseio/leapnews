@@ -201,7 +201,7 @@ export function Blocks({
       onDismiss={detailsOpen ? undefined : () => setSelectedId(undefined)}
     />
   );
-  const publication = settings?.publication || 'Leapbase';
+  const publication = settings?.publication || 'LeapNews';
   const logo = safeUrl(settings?.logo, undefined, true);
   const outer = pagePadding(theme, mobile, issue.mobileTheme);
   return (

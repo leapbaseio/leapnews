@@ -36,7 +36,7 @@ function studioAuth(env: Bindings) {
     throw new HTTPException(503, { message: 'Studio sign-in is unavailable.' });
   const origin = publicationOrigin('');
   return betterAuth({
-    appName: 'LeapNewsletter',
+    appName: 'LeapNews',
     baseURL: origin,
     secret,
     database: env.DB,
@@ -84,8 +84,8 @@ function studioAuth(env: Bindings) {
           const invite = metadata?.invitation === true;
           const verify = new URL('/sign-in/confirm', origin);
           const subject = invite
-            ? 'You’re invited to the LeapNewsletter studio'
-            : 'Your LeapNewsletter sign-in code';
+            ? 'You’re invited to the LeapNews studio'
+            : 'Your LeapNews sign-in code';
           const action = invite ? 'Join the studio' : 'Open sign-in';
           const publication = invite
             ? (await getSettings(env.DB)).publication

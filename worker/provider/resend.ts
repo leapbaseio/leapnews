@@ -37,7 +37,7 @@ export function providerFetch(path: string, options: RequestInit = {}) {
     });
   const headers = new Headers(options.headers);
   headers.set('Authorization', 'Bearer ' + key);
-  headers.set('User-Agent', 'OpenNewsletter/0.1');
+  headers.set('User-Agent', 'LeapNews/0.1');
   return fetch('https://api.resend.com' + path, {
     ...options,
     headers,

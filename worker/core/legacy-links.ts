@@ -42,7 +42,7 @@ export async function importLegacyLinks(
       !originalContactId.test(link.contactId)
     ) {
       throw new CoreError(
-        'Provide a matching email and original OpenNewsletter contact ID for each record.',
+        'Provide a matching email and contact ID from the original publication for each record.',
       );
     }
     if (contactIds.has(link.contactId) || addresses.has(email))

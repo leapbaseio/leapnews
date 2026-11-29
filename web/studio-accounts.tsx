@@ -9,6 +9,7 @@ import {
   Field,
   LoadError,
   Pending,
+  StudioWordmark,
   useAction,
   useData,
 } from './ui';
@@ -21,11 +22,9 @@ export function StudioSignIn({ confirm }: { confirm: boolean }) {
   const [code, setCode] = useState('');
   return (
     <main className="studio-sign-in">
-      <img src="/brand/wordmark.svg" alt="Leapbase" width={138} />
+      <StudioWordmark />
       <section className="panel stack">
-        <h1>
-          {confirm ? 'Confirm studio sign-in' : 'Sign in to LeapNewsletter'}
-        </h1>
+        <h1>{confirm ? 'Confirm studio sign-in' : 'Sign in to LeapNews'}</h1>
         <Feedback error={action.error} note={action.note} />
         {confirm ? (
           <>

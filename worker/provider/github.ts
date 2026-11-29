@@ -63,7 +63,7 @@ async function githubFetch(
         Authorization: 'Bearer ' + token,
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2026-03-10',
-        'User-Agent': 'LeapNewsletter-Sources',
+        'User-Agent': 'LeapNews-Sources',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),

@@ -116,7 +116,7 @@ export function client(origin) {
     const body = JSON.stringify(event);
     signature ??=
       'sha256=' +
-      createHmac('sha256', 'opennewsletter.local.adapter.v1')
+      createHmac('sha256', 'leapnews.local.adapter.v1')
         .update(timestamp + '.' + body)
         .digest('hex');
     return json('/api/provider/events', {

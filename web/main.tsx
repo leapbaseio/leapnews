@@ -18,7 +18,7 @@ import { Automations, FlowEditor, Lab, Report } from './delivery';
 import { SettingsPage } from './settings';
 import { StudioAccount, StudioSignIn } from './studio-accounts';
 import { useStudioData } from './studio-data';
-import { Empty, Link, Pending, useRoute } from './ui';
+import { Empty, Link, Pending, StudioWordmark, useRoute } from './ui';
 import './studio.css';
 
 const Editor = lazy(() =>
@@ -60,7 +60,7 @@ function App() {
       ? 'Live · Resend'
       : 'Local simulation'
     : undefined;
-  const publication = settings.data?.publication?.trim() || 'Leapbase';
+  const publication = settings.data?.publication?.trim() || 'LeapNews';
   usePageTitle(active);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -116,9 +116,9 @@ function App() {
           <Link
             href="/studio/mail"
             className="brand"
-            aria-label="Leapbase campaigns"
+            aria-label="LeapNews campaigns"
           >
-            <img src="/brand/wordmark.svg" alt="Leapbase" />
+            <StudioWordmark />
           </Link>
           <button
             className="mobile-menu"

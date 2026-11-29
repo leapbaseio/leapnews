@@ -313,7 +313,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
                 <section className="panel stack">
                   <h2>Inbox details</h2>
                   <div className="mini-envelope">
-                    <small>{settings.data?.senderName || 'Leapbase'}</small>
+                    <small>{settings.data?.senderName || 'LeapNews'}</small>
                     <strong>{issue.subject || 'Untitled campaign'}</strong>
                     <span>{issue.preheader}</span>
                   </div>

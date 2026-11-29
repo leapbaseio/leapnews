@@ -550,6 +550,6 @@ export function Templates() {
 
 export function usePageTitle(title: string) {
   useEffect(() => {
-    document.title = title + ' · Leapbase';
+    document.title = title + ' · LeapNews';
   }, [title]);
 }

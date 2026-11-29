@@ -250,7 +250,7 @@ test('expired reconciliation retains one accepted simulation and authenticates l
     at: copy[0].createdAt,
   });
   const sign = (at) =>
-    createHmac('sha256', 'opennewsletter.local.adapter.v1')
+    createHmac('sha256', 'leapnews.local.adapter.v1')
       .update(at + '.' + body)
       .digest('hex');
   const request = async (at, signature) =>

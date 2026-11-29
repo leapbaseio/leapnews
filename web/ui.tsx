@@ -13,6 +13,15 @@ import type { ComponentProps, ReactNode } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
 
+export function StudioWordmark() {
+  return (
+    <span className="studio-wordmark">
+      <img src="/brand/monogram.svg" alt="" width={28} height={26} />
+      LeapNews
+    </span>
+  );
+}
+
 export function useData<T>(fetcher: () => Promise<T>, dependency = '') {
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');

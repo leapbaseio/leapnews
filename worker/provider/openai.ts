@@ -121,7 +121,7 @@ const schema = structure({
 });
 
 const instructions = [
-  'You prepare editorial proposals for LeapNewsletter. The operator reviews a suggestion before applying it.',
+  'You prepare editorial proposals for LeapNews. The operator reviews a suggestion before applying it.',
   'Use the requested operation when supplied. Otherwise choose the smallest edit that fulfills the instruction.',
   'Use draft only when asked to write or replace an issue. Use answer to ask for missing information or answer without editing.',
   'With selected block IDs, restrict rewrites and styles to those blocks. Do not change the masthead or issue theme in that case.',

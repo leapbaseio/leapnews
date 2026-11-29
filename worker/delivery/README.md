@@ -14,7 +14,7 @@ All work runs through the local Worker and D1. Starting a broadcast stores its a
 
 ## Simulated tracking
 
-`POST /api/lab/event` signs the input through the local simulator. `POST /api/provider/events` validates the same input and expects `X-Pilot-Timestamp` and `X-Pilot-Signature`. The timestamp is a UTC ISO string within five minutes of the pilot clock. Sign the exact request bytes as `timestamp + "." + rawBody` using HMAC SHA-256 and lowercase hex with the local fixture key `opennewsletter.local.adapter.v1`. The prefix `sha256=` is optional. The signature protocol and fixture key are for local verification.
+`POST /api/lab/event` signs the input through the local simulator. `POST /api/provider/events` validates the same input and expects `X-Pilot-Timestamp` and `X-Pilot-Signature`. The timestamp is a UTC ISO string within five minutes of the pilot clock. Sign the exact request bytes as `timestamp + "." + rawBody` using HMAC SHA-256 and lowercase hex with the local fixture key `leapnews.local.adapter.v1`. The prefix `sha256=` is optional. The signature protocol and fixture key are for local verification.
 
 The body includes a unique `eventId`, the `deliveryId` or `providerId`, and a `type` of `delivered`, `open`, `click`, `soft-bounce`, `hard-bounce` or `complaint`. Optional `at` records the occurrence separately from request arrival. It can predate callback arrival and must be at or after recorded provider handoff. Open and click events follow the tracking setting frozen with the message. Results keep unique recipient metrics and the earliest time recorded for each metric.
 

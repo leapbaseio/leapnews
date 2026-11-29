@@ -21,7 +21,7 @@ const eventTypes = [
   'hard-bounce',
   'complaint',
 ];
-const key = 'opennewsletter.local.adapter.v1';
+const key = 'leapnews.local.adapter.v1';
 const encode = new TextEncoder();
 
 export function eventSignature(timestamp: string, body: string) {
