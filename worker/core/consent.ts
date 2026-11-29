@@ -114,16 +114,31 @@ export async function createMember(db: D1Database, audience: string, input: Reco
   const email = normalizeEmail(input.email);
   if (!validEmail(email)) throw new CoreError('Enter a valid email address.');
   const id = crypto.randomUUID();
-  const row = await db.prepare(`INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,evidence,
-      unsubscribe_token,created_at,withdrawn_at)
-    SELECT ?,?,?,?,?,CASE WHEN s.email IS NOT NULL OR o.reason = 'import-bounce' THEN 'bounced'
-      WHEN o.email IS NOT NULL THEN 'unsubscribed' ELSE 'pending' END,
-      'manual',?,?,pilot_clock.now,COALESCE(s.created_at,o.created_at)
-    FROM pilot_clock LEFT JOIN suppressions s ON s.email = ?
-    LEFT JOIN list_optouts o ON o.email = ? AND o.audience_id = ?
-    WHERE pilot_clock.id = 1 ON CONFLICT(audience_id,email) DO NOTHING RETURNING *`)
-    .bind(id, audience, email, field(input.firstName, 140), field(input.lastName, 140), field(input.evidence, 2000),
-      token(), email, email, audience).first<MemberRow>();
+  const evidence = field(input.evidence, 2000);
+  if (input.status != null && !['pending','subscribed','confirmed'].includes(String(input.status))) {
+    throw new CoreError('A manually added contact may be pending or subscribed.');
+  }
+  if ((input.status === 'subscribed' || input.status === 'confirmed') && evidence.length < 12) {
+    throw new CoreError('Provide at least 12 characters of existing consent evidence.');
+  }
+  const documented = input.status !== 'pending' && evidence.length >= 12 ? 1 : 0;
+  const [created] = await db.batch<MemberRow>([
+    db.prepare(`INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,evidence,
+        unsubscribe_token,created_at,withdrawn_at,consent_at)
+      SELECT ?,?,?,?,?,CASE WHEN s.email IS NOT NULL OR o.reason = 'import-bounce' THEN 'bounced'
+        WHEN o.email IS NOT NULL THEN 'unsubscribed' WHEN ? THEN 'subscribed' ELSE 'pending' END,
+        'manual',?,?,pilot_clock.now,COALESCE(s.created_at,o.created_at),
+        CASE WHEN ? AND s.email IS NULL AND o.email IS NULL THEN pilot_clock.now END
+      FROM pilot_clock LEFT JOIN suppressions s ON s.email = ?
+      LEFT JOIN list_optouts o ON o.email = ? AND o.audience_id = ?
+      WHERE pilot_clock.id = 1 ON CONFLICT(audience_id,email) DO NOTHING RETURNING *`)
+      .bind(id, audience, email, field(input.firstName, 140), field(input.lastName, 140), documented, evidence, token(),
+        documented, email, email, audience),
+    db.prepare(`INSERT INTO consent_history(id,member_id,audience_id,email,action,source,evidence,created_at)
+      SELECT ?,id,audience_id,email,'documented',source,evidence,consent_at FROM members WHERE id = ? AND status = 'subscribed'`)
+      .bind(crypto.randomUUID(), id),
+  ]);
+  const row = created.results[0];
   if (!row) throw new CoreError('This address already has a membership in the audience.', 409);
   return asMember({ ...row, confirmation_due: row.status === 'pending' ? 'first' : null });
 }
@@ -131,7 +146,7 @@ export async function createMember(db: D1Database, audience: string, input: Reco
 export async function removeMember(db: D1Database, audience: string, member: string) {
   const results = await db.batch([
     db.prepare(`INSERT INTO consent_history(id,member_id,audience_id,email,action,source,created_at)
-      SELECT ?,id,audience_id,email,'removed','operator',pilot_clock.now FROM members CROSS JOIN pilot_clock
+      SELECT ?,members.id,members.audience_id,members.email,'removed','operator',pilot_clock.now FROM members CROSS JOIN pilot_clock
       WHERE members.id = ? AND audience_id = ? AND pilot_clock.id = 1`).bind(crypto.randomUUID(), member, audience),
     db.prepare('DELETE FROM members WHERE audience_id = ? AND id = ?').bind(audience, member),
   ]);
@@ -210,12 +225,16 @@ export async function signup(db: D1Database, input: Record<string, unknown>, ori
   const audience = field(input.audienceId, 128) || await firstAudience(db);
   await audienceExists(db, audience);
   const now = await getNow(db);
-  const client = network.slice(0, 128);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`signup-network:${network.slice(0, 128)}`));
+  const client = Array.from(new Uint8Array(digest), part => part.toString(16).padStart(2, '0')).join('');
   const cutoff = nowOffset(now, -3600000);
-  const counter = await db.prepare(`INSERT INTO signup_limits(id,network,created_at)
-    SELECT ?,?,? WHERE (SELECT count(*) FROM signup_limits WHERE network = ? AND created_at > ?) < 10
-    RETURNING id`).bind(crypto.randomUUID(), client, now, client, cutoff).first();
-  if (!counter) throw new CoreError('Please try signing up again in an hour.', 429);
+  const [, counter] = await db.batch([
+    db.prepare('DELETE FROM signup_limits WHERE created_at <= ?').bind(cutoff),
+    db.prepare(`INSERT INTO signup_limits(id,network,created_at)
+      SELECT ?,?,? WHERE (SELECT count(*) FROM signup_limits WHERE network = ? AND created_at > ?) < 10`)
+      .bind(crypto.randomUUID(), client, now, client, cutoff),
+  ]);
+  if (!counter.meta.changes) throw new CoreError('Please try signing up again in an hour.', 429);
   const result = await db.prepare(`INSERT INTO members(id,audience_id,email,first_name,last_name,status,source,unsubscribe_token,created_at)
     SELECT ?,?,?,?,?,'pending','signup-pending',?,? WHERE NOT EXISTS (SELECT 1 FROM suppressions WHERE email = ?)
       AND NOT EXISTS (SELECT 1 FROM list_optouts WHERE audience_id = ? AND email = ? AND reason = 'import-bounce')

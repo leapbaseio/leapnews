@@ -96,8 +96,8 @@ function operationOf(input: Record<string, unknown>, prompt: string): Operation 
     if (['draft','rewrite','design','subject','preheader'].includes(requested)) return requested as Operation;
     throw new CoreError('Choose draft, rewrite, design, subject or preheader.');
   }
+  if (/\b(?:design|style|color|colour|theme|font|spacing|padding|foreground|background)\b/i.test(prompt)) return 'design';
   if (input.blockId || /\b(?:rewrite|revise|edit|shorten|tighten|concise)\b/i.test(prompt)) return 'rewrite';
-  if (/\b(?:design|style|color|colour|theme|font|spacing)\b/i.test(prompt)) return 'design';
   if (/\b(?:preheader|inbox preview)\b/i.test(prompt)) return 'preheader';
   if (/\bsubject\b/i.test(prompt)) return 'subject';
   return 'draft';
@@ -159,7 +159,7 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
   const blockId = field(input.blockId, 128);
   const target = blockId ? issue.content.blocks.find(block => block.id === blockId) : null;
   if (blockId && !target) throw new CoreError('The selected block no longer exists.');
-  if (target && operation !== 'rewrite') throw new CoreError('Choose rewrite to edit a selected block.');
+  if (target && operation !== 'rewrite' && operation !== 'design') throw new CoreError('Choose rewrite or design to edit a selected block.');
 
   let configured = await listSources(db);
   if (input.sourceIds != null) {
@@ -183,11 +183,25 @@ export async function proposeEdit(db: D1Database, input: Record<string, unknown>
     const lead = commits.length ? commits.map(commit => `- ${commit.title} (${commit.repo})`).join('\n')
       : `Start with a close look at ${topic || 'the work in front of us'}. The revealing part is usually a detail that was easy to miss on the first pass.\n\nTell us what you noticed when you looked again.`;
     proposed = { ...issue, subject: title, preheader: deck, content: { eyebrow: 'Studio notes', title, deck,
-      blocks: [{ id: crypto.randomUUID(), kind: 'text', text: lead }] } };
+      blocks: [{ id: `assistant-draft-${issue.revision}`, kind: 'text', text: lead }] } };
     reply = commits.length ? 'Drafted an opening and a short digest using the linked repository activity.' : 'Drafted an opening, a deck and a first section from your instruction.';
   } else if (operation === 'design') {
-    proposed = designPrompt(issue, prompt);
-    reply = 'Prepared the requested design changes for review.';
+    if (target) {
+      const color = prompt.match(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/i)?.[0];
+      const padding = prompt.match(/\bpadding\s*(?:to\s*)?(\d+)\b/i)?.[1];
+      const alignment = prompt.match(/\balign(?:ment)?\s*(?:to\s*)?(left|center|right)\b/i)?.[1].toLowerCase();
+      if (!color && padding === undefined && !alignment) throw new CoreError('For a selected block, name a hex color, padding or alignment.');
+      const style = {
+        ...(color ? { [/foreground|text color|text colour/i.test(prompt) ? 'foreground' : 'background']: color } : {}),
+        ...(padding === undefined ? {} : { padding: Number(padding) }),
+        ...(alignment ? { align: alignment } : {}),
+      };
+      proposed = { ...issue, content: cleanContent({ ...issue.content, blocks: issue.content.blocks.map(block =>
+        block.id === target.id ? { ...block, ...style } : block) }) };
+    } else {
+      proposed = designPrompt(issue, prompt);
+    }
+    reply = target ? 'Prepared the selected block’s style changes for review.' : 'Prepared the requested design changes for review.';
   } else if (operation === 'subject' || operation === 'preheader') {
     const explicit = prompt.match(/(?:to|:)\s*["“](.+?)["”]\s*$/i)?.[1];
     const title = subjectFrom(issue.content);

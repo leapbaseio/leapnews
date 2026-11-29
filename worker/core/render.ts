@@ -263,7 +263,7 @@ export function renderEmail(issue: Issue, settings: Settings, recipient?: Recipi
   const publication = escapeHtml(settings.publication);
   const logo = image(settings.logo, publication, links.origin, 150);
   const header = `<div class="nl-brand-header" style="display:${theme.showHeader ? 'block' : 'none'};padding-bottom:${spacing}px;font:700 14px Arial,sans-serif;letter-spacing:0.08em">${logo || publication}</div>`;
-  const footer = `<span class="nl-brand-footer" style="display:${theme.showFooter ? 'block' : 'none'};margin-bottom:8px">${escapeHtml(settings.footer)}</span>`;
+  const footer = `<span class="nl-brand-footer" style="display:${theme.showFooter ? 'block' : 'none'};margin-bottom:8px">${label(settings.footer)}</span>`;
   const unsubscribe = escapeHtml(safeUrl(links.unsubscribe, links.origin) ?? '#unsubscribe-preview');
   const keep = safeUrl(links.keep, links.origin);
   const emailFont = fontFor(theme);
