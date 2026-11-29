@@ -48,3 +48,7 @@ The clock starts at 09:00 UTC on 15 April 2030. In this pilot, advancing the clo
 The [independent browser report](docs/browser-verification.md) covers operator journeys, cross-origin signup, keyboard focus and mobile accessibility. The [independent API report](docs/api-verification.md) covers delivery races, suppression, signed events and D1/R2 recovery across a process restart. The [provenance record](docs/provenance.md) describes the extraction and independent build.
 
 The studio uses its own API shapes, visual design and template copy. The deterministic assistant supports a bounded set of writing and styling operations. Sent and failed issues can be edited or saved as templates. An in-progress send keeps its approved content snapshot. Hosted workspace chat and rendering across third-party inbox clients remain outside the local test suite.
+
+## License
+
+OpenNewsletter is available under the [MIT License](LICENSE). The bundled [Geist font](public/brand/geist.woff2) is distributed under the [SIL Open Font License 1.1](public/brand/geist.OFL.txt).

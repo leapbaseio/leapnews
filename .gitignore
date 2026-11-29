@@ -7,6 +7,7 @@ dist/
 .env
 .env.*
 !.env.example
+/wrangler.production.local.jsonc
 test-results/
 playwright-report/
 coverage/

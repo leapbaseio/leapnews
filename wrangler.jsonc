@@ -23,34 +23,32 @@
   ],
   "env": {
     "production": {
-      "name": "opennewsletter-production",
+      "name": "opennewsletter-your-publication",
       "workers_dev": false,
       "preview_urls": false,
       "vars": {
         "MAIL_MODE": "resend",
-        "PUBLIC_ORIGIN": "https://newsletter.leapbase.io",
-        "GITHUB_SOURCES_REPO": "leapbaseio/leapnewsletter",
-        "STUDIO_AUTH_FROM": "newsletter@leapbase.io",
+        "PUBLIC_ORIGIN": "https://newsletter.example.org",
+        "STUDIO_AUTH_FROM": "newsletter@example.org",
       },
       "routes": [
         {
-          "pattern": "newsletter.leapbase.io",
+          "pattern": "newsletter.example.org",
           "custom_domain": true,
-          "zone_id": "0a06580ed75c6a0b33eeb7d353586ea8",
         },
       ],
       "triggers": { "crons": ["* * * * *"] },
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "opennewsletter-production",
-          "database_id": "25040166-0da9-4abd-a134-601cc865fd9e",
+          "database_name": "opennewsletter-your-publication",
+          "database_id": "00000000-0000-0000-0000-000000000000",
         },
       ],
       "r2_buckets": [
         {
           "binding": "IMAGES",
-          "bucket_name": "opennewsletter-production-images",
+          "bucket_name": "opennewsletter-your-publication-images",
         },
       ],
     },
