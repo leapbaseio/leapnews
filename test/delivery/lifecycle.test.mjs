@@ -79,6 +79,10 @@ test('one broadcast snapshot survives concurrent starts, withdrawals, partial fa
   assert.equal(starts.reduce((sum, run) => sum + run.queued, 0), 4);
   const before = await results(original.id);
   assert.equal(before.counts.queued, 4);
+  const editable = await api(`/api/issues/${original.id}`);
+  const changed = await api(`/api/issues/${original.id}`, { revision: editable.revision,
+    content: { ...editable.content, title: 'New editor revision' }, subject: 'New editor revision' }, 'PATCH');
+  assert.notEqual(changed.subject, original.subject);
   assert.equal((await fetch(listUrl)).status, 200);
   assert.equal((await api(`/api/audiences/${list.id}/members`)).find(row => row.id === withdrawn.id).status, 'subscribed');
   assert.ok((await fetch(listUrl, { method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) })).ok);
@@ -192,4 +196,63 @@ test('welcome mail advances on days zero, three, and seven and pauses at a booke
   assert.equal(new Set(copies.map(copy => copy.deliveryId)).size, 3);
   assert.equal((await api(`/api/flows/${start.id}`)).completed, 1);
   assert.equal((await api(`/api/flows/${start.id}/activity`)).filter(row => row.action === 'sent').length, 3);
+});
+
+test('inactivity review requires delivery history and only sweeps silent, delivered readers', async () => {
+  const list = await audience();
+  const people = {};
+  for (const role of ['alive', 'keep', 'engaged', 'temporary', 'silent', 'optout']) {
+    people[role] = await signup(list, role);
+  }
+  let seedReceipt;
+  for (let edition = 1; edition <= 5; edition++) {
+    const newsletter = await issue(list.id, 'Inactivity history ' + edition);
+    await api(`/api/issues/${newsletter.id}/send`, {});
+    await tick();
+    for (const recipient of (await results(newsletter.id)).recipients) {
+      await event(recipient.id, 'delivered');
+      if (recipient.memberId === people.alive.id) seedReceipt = recipient.id;
+    }
+    await tick(1);
+  }
+  const view = () => api(`/api/audiences/${list.id}/inactivity?days=30`);
+  assert.equal((await view()).eligible, 0);
+  await tick(31 * day);
+  assert.equal((await view()).ready, false);
+  await event(seedReceipt, 'open');
+  assert.equal((await view()).ready, true);
+  assert.equal((await view()).eligible, 5);
+  const ask = await api(`/api/audiences/${list.id}/inactivity`, { days: 30 });
+  assert.equal(ask.inactivityDays, 30);
+  await api(`/api/issues/${ask.id}/send`, {});
+  await tick();
+  const delivery = await results(ask.id);
+  assert.equal(delivery.counts.accepted, 5, JSON.stringify(delivery));
+  const byEmail = new Map(delivery.recipients.map(recipient => [recipient.email, recipient]));
+  const messages = (await lab()).mailbox;
+  const urls = {};
+  for (const role of ['keep', 'engaged', 'temporary', 'silent', 'optout']) {
+    const row = byEmail.get(people[role].email);
+    await event(row.id, 'delivered');
+    const mail = captured(messages, row.id)[0];
+    urls[role] = { keep: mail.html.match(/https?:\/\/[^"'\s<]+\/keep\/[^"'\s<]+/i)?.[0],
+      optout: mail.headers['List-Unsubscribe'].slice(1, -1) };
+    assert.ok(urls[role].keep);
+  }
+  assert.equal((await view()).waiting, 5);
+  assert.equal((await fetch(urls.keep.keep)).status, 200);
+  await event(byEmail.get(people.engaged.email).id, 'click');
+  await event(byEmail.get(people.temporary.email).id, 'soft-bounce');
+  await tick(9 * day);
+  assert.equal((await view()).removed, 0);
+  await tick(day);
+  await tick();
+  assert.equal((await view()).removed, 2);
+  assert.ok((await fetch(urls.optout.optout, { method: 'POST', body: new URLSearchParams() })).ok);
+  assert.equal((await fetch(urls.optout.keep)).status, 410);
+  assert.equal((await fetch(urls.silent.keep)).status, 200);
+  const peopleAfter = Object.fromEntries((await api(`/api/audiences/${list.id}/members`)).map(reader => [reader.email, reader.status]));
+  for (const [role, reader] of Object.entries(people)) {
+    assert.equal(peopleAfter[reader.email], role === 'optout' ? 'unsubscribed' : 'subscribed');
+  }
 });
