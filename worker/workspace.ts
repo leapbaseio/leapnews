@@ -6,6 +6,7 @@ export const workspaceIdPattern = /^[a-z][a-z0-9]{0,30}$/;
 const providers = [
   'RESEND_API_KEY',
   'RESEND_WEBHOOK_SECRET',
+  'RESEND_SENDER_DOMAINS',
   'OPENAI_API_KEY',
   'OPENAI_MODEL',
   'GITHUB_SOURCES_REPO',
@@ -15,7 +16,18 @@ const providers = [
 ] as const;
 
 export function workspaceBindings(env: Bindings, id: string): Bindings {
-  if (id === 'default') return env;
+  if (id === 'default') {
+    // A shared Resend team can expose every verified domain to a full API key.
+    // Keep the original single-publication behavior until another mail key is bound.
+    if (
+      env.RESEND_SENDER_DOMAINS === undefined &&
+      Object.keys(env).some((key) =>
+        /^WS_[A-Z][A-Z0-9]*_RESEND_API_KEY$/.test(key),
+      )
+    )
+      return { ...env, RESEND_SENDER_DOMAINS: '' };
+    return env;
+  }
   if (!workspaceIdPattern.test(id)) throw new HTTPException(404);
   const prefix = 'WS_' + id.toUpperCase() + '_';
   const bindings = env as unknown as Record<string, unknown>;

@@ -133,6 +133,8 @@ export async function fixture(
             BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
             ...(resendKey && { RESEND_API_KEY: 'fixture-only' }),
             ...(workspace && {
+              RESEND_SENDER_DOMAINS: 'example.org',
+              WS_NORTH_RESEND_SENDER_DOMAINS: 'north.example.org',
               WS_NORTH_RESEND_WEBHOOK_SECRET: northSecret,
               ...(northResendKey && {
                 WS_NORTH_RESEND_API_KEY: 'north-fixture-only',
@@ -229,15 +231,24 @@ export async function fixture(
                 );
               return WorkerResponse.json({
                 data: [
-                  {
-                    id: 'domain-id',
-                    name: north ? 'north.example.org' : 'example.org',
-                    status: 'verified',
-                  },
+                  { id: 'domain-id', name: 'example.org', status: 'verified' },
+                  ...(workspace
+                    ? [
+                        {
+                          id: 'north-domain-id',
+                          name: 'north.example.org',
+                          status: 'verified',
+                        },
+                      ]
+                    : []),
                 ],
               });
             }
-            if (url.pathname === '/domains/domain-id')
+            if (
+              ['/domains/domain-id', '/domains/north-domain-id'].includes(
+                url.pathname,
+              )
+            )
               return WorkerResponse.json({
                 records: [{ record: 'DKIM', status: 'verified' }],
                 click_tracking: true,
