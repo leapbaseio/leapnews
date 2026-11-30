@@ -44,7 +44,7 @@ The example uses `north`. IDs start with a lowercase letter, contain only lowerc
    npx wrangler d1 execute WS_NORTH_DB --remote --config wrangler.production.local.jsonc --env production --command "UPDATE settings SET publication='North Journal' WHERE id=1"
    ```
 
-5. Set the Worker variable `WS_NORTH_RESEND_SENDER_DOMAINS` to the domains assigned to North. Set `RESEND_SENDER_DOMAINS` to the original publication's domains. Build and deploy the Worker with the new bindings and set its workspace-specific mail key. Configure any optional integrations using the same `WS_NORTH_` prefix. The installation credentials deliver sign-in codes and invitations. [Production mail and webhook setup](production-mail.md)
+5. Set the Worker variable `WS_NORTH_RESEND_SENDER_DOMAINS` to the domains assigned to North. Set `RESEND_SENDER_DOMAINS` to the original publication's domains. Build and deploy the Worker with the new bindings and set its workspace-specific mail key. Configure any optional integrations using the same `WS_NORTH_` prefix. The installation credentials deliver setup codes and invitations. [Production mail and webhook setup](production-mail.md)
 
    ```sh
    npm run build

@@ -39,6 +39,8 @@ app.use('*', async (c, next) => {
     member === 'both'
       ? ['default', 'north']
       : [member === 'north' ? 'north' : 'default'];
+  if (path === '/api/studio/passkeys' && c.req.method === 'GET')
+    return c.json([{ id: 'fixture-key', name: 'First passkey' }]);
   if (path === '/api/studio/workspaces') {
     return c.json(
       await Promise.all(

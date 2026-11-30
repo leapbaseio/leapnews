@@ -4,6 +4,7 @@ import {
   useEditTrigger,
 } from './settings-ui';
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { PasskeySettings } from './studio-passkeys';
 import { ChevronDown, LogOut, Moon, Plus, Sun, UserRound } from 'lucide-react';
 import type {
   StudioOperator,
@@ -31,94 +32,11 @@ import {
   Link,
   LoadError,
   Pending,
-  StudioWordmark,
   useAction,
   useData,
 } from './ui';
 
 type Teammate = StudioOperator & { status: 'active' | 'invited' | 'expired' };
-
-export function StudioSignIn({ confirm }: { confirm: boolean }) {
-  const action = useAction();
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  return (
-    <main className="studio-sign-in">
-      <StudioWordmark />
-      <section className="panel stack">
-        <h1>{confirm ? 'Confirm studio sign-in' : 'Sign in to LeapNews'}</h1>
-        <Feedback error={action.error} note={action.note} />
-        {confirm ? (
-          <>
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void action.run(async () => {
-                  await globalRequest('/api/studio/confirm', 'POST', {
-                    token: code.trim().toUpperCase(),
-                  });
-                  location.replace('/studio');
-                });
-              }}
-            >
-              <Field
-                label="Sign-in code"
-                hint="Enter the one-time code from your email."
-              >
-                <input
-                  autoComplete="one-time-code"
-                  required
-                  minLength={12}
-                  maxLength={12}
-                  value={code}
-                  onChange={(event) => setCode(event.target.value)}
-                />
-              </Field>
-              <div>
-                <Button type="submit" variant="primary" disabled={action.busy}>
-                  {action.busy ? 'Signing in…' : 'Continue to studio'}
-                </Button>
-              </div>
-            </form>
-            <a className="text-link" href="/sign-in">
-              Request a new code
-            </a>
-          </>
-        ) : (
-          <form
-            className="stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void action.run(async () => {
-                await globalRequest('/api/studio/sign-in', 'POST', { email });
-              }, 'If this email has studio access, a sign-in code is on its way.');
-            }}
-          >
-            <Field label="Work email">
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                maxLength={254}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-            <div>
-              <Button type="submit" variant="primary" disabled={action.busy}>
-                {action.busy ? 'Sending…' : 'Send sign-in code'}
-              </Button>
-            </div>
-            <a className="text-link" href="/sign-in/confirm">
-              Enter a sign-in code
-            </a>
-          </form>
-        )}
-      </section>
-    </main>
-  );
-}
 
 function AccountAvatar({ operator }: { operator: StudioOperator }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
@@ -466,6 +384,7 @@ export function StudioProfile({
           />
         </fieldset>
       </form>
+      <PasskeySettings />
     </SettingsSection>
   );
 }
