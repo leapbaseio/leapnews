@@ -149,6 +149,22 @@ export function SendDialog({
     });
   }
 
+  if (settings.data?.transport === 'disconnected' && !isScheduled) {
+    return (
+      <Modal title={'Send “' + issue.subject + '”'} onClose={onClose}>
+        <p>Connect Resend to send email from this workspace.</p>
+        <div className="actions">
+          <Button onClick={onClose}>Cancel</Button>
+          <Link
+            className="button button--primary"
+            href="/studio/settings/integrations"
+          >
+            Open integrations
+          </Link>
+        </div>
+      </Modal>
+    );
+  }
   return (
     <Modal
       title={testOnly ? 'Send a test email' : 'Review & send'}
