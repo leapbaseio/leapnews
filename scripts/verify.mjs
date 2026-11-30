@@ -63,7 +63,9 @@ try {
       'execute',
       'WS_NORTH_DB',
       '--command',
-      "UPDATE settings SET publication='North Journal' WHERE id=1",
+      `UPDATE settings SET publication='North Journal' WHERE id=1;
+       INSERT INTO issues(id,subject,content,audience_id)
+       VALUES('issue-shelf','Northern edition','{"title":"Northern edition","eyebrow":"","deck":"","blocks":[]}','fieldnotes-readers')`,
       ...extra,
     ]);
   }
