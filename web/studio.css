@@ -1098,8 +1098,7 @@ pre.code-input {
 .email-frame--desktop {
   min-width: 650px;
 }
-.assistant-grid,
-.flow-grid {
+.assistant-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   align-items: start;
@@ -1155,48 +1154,6 @@ pre.code-input {
 .commit-list small {
   display: block;
   color: var(--muted);
-}
-.flow-sequence > .section-heading {
-  margin-bottom: 13px;
-}
-.flow-node {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  padding: 9px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--sheet);
-}
-.flow-node > div:nth-child(2) {
-  flex: 1;
-  min-width: 100px;
-}
-.flow-node p {
-  color: var(--muted);
-  font-size: 12px;
-}
-.flow-insert {
-  text-align: center;
-}
-.flow-insert > button {
-  min-height: 30px;
-  color: var(--accent-dark);
-  font-size: 12px;
-}
-.node-terminal {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.step-email {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 .message-meta {
   display: grid;
@@ -1321,8 +1278,7 @@ pre.code-input {
   }
   .editor-grid,
   .two-up,
-  .assistant-grid,
-  .flow-grid {
+  .assistant-grid {
     grid-template-columns: 1fr;
   }
   .editor-heading {

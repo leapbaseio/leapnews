@@ -1,25 +1,29 @@
-import { NumberInput } from './input-controls';
-import { Select, Option } from './select';
-import { useEffect, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
+import { Button as MenuButton } from 'react-aria-components/Button';
 import {
-  Archive,
-  ArrowDown,
+  MenuTrigger,
+  Popover,
+  Menu,
+  MenuItem,
+} from 'react-aria-components/Menu';
+import {
   ArrowLeft,
-  ArrowRight,
-  ArrowUp,
+  Check,
   Clock3,
+  Flag,
   Mail,
-  Pause,
+  MoreHorizontal,
+  Pencil,
   Play,
   Plus,
-  RotateCcw,
-  Trash2,
   Zap,
 } from 'lucide-react';
-import type { Flow, FlowStep, Issue } from '../shared/model';
-import { useStudioData } from './studio-data';
-import { dateLabel, localPath, useWorkspaceApi } from './api';
+import type { Flow, FlowStep } from '../shared/model';
+import { welcomeSeries } from '../shared/welcome-series';
+import { ApiError, dateLabel, localPath, useWorkspaceApi } from './api';
 import { flowPath, issuePath, usePageTitle } from './publication';
+import { useStudioData } from './studio-data';
+import { Select, Option } from './select';
 import {
   AddButton,
   Button,
@@ -27,25 +31,29 @@ import {
   Confirm,
   Empty,
   Feedback,
-  Field,
-  IconButton,
   Link,
   LoadError,
   Modal,
-  PageHeading,
   Pending,
   Stats,
   useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
+import './flows.css';
 
-type Step = FlowStep & { waiting?: number; sent?: number; skipped?: number };
+type Step = FlowStep & {
+  emailSubject?: string;
+  emailProblem?: string | null;
+  waiting?: number;
+  sent?: number;
+  skipped?: number;
+};
 type StudioFlow = Omit<Flow, 'steps'> & {
   steps: Step[];
-  revision?: number;
-  waiting?: number;
-  exited?: number;
+  revision: number;
+  waiting: number;
+  exited: number;
 };
 type FlowEvent = {
   id: string;
@@ -57,144 +65,302 @@ type FlowEvent = {
 };
 const pathFor = (id: string) => '/api/flows/' + localPath(id);
 
+function trigger(name?: string) {
+  return name
+    ? 'When someone subscribes to ' + name
+    : 'When someone subscribes';
+}
+
+function duration(minutes: number) {
+  const [amount, unit] =
+    minutes % 1440 === 0
+      ? [minutes / 1440, 'day']
+      : minutes % 60 === 0
+        ? [minutes / 60, 'hour']
+        : [minutes, 'minute'];
+  return amount + ' ' + unit + (amount === 1 ? '' : 's');
+}
+
 export function Automations() {
   const { api } = useWorkspaceApi();
   const flows = useData(() => api<StudioFlow[]>('/api/flows'));
   const audiences = useStudioData('audiences');
   const [starting, setStarting] = useState(false);
   return (
-    <>
-      <PageHeading
-        title="Automations"
-        actions={
-          <AddButton onClick={() => setStarting(true)}>New flow</AddButton>
-        }
-      />
-      {flows.error && <LoadError error={flows.error} retry={flows.refresh} />}
-      {flows.loading && !flows.data?.length && (
-        <Pending label="Loading automations…" />
-      )}
-      {flows.data?.length ? (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Flow</th>
-                <th>Status</th>
-                <th>Audience</th>
-                <th>Enrolled</th>
-                <th>Completed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {flows.data.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    <Link className="table-link" href={flowPath(item.id)}>
-                      {item.name}
-                    </Link>
-                  </td>
-                  <td>
-                    <Chip state={item.status} />
-                  </td>
-                  <td>
-                    {audiences.data?.find((list) => list.id === item.audienceId)
-                      ?.name || '—'}
-                  </td>
-                  <td>{item.enrolled ?? 0}</td>
-                  <td>{item.completed ?? 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className="automation-page">
+      <header className="automation-header">
+        <div>
+          <h1>Automations</h1>
+          <p>Send a series of emails when someone subscribes.</p>
         </div>
-      ) : (
-        flows.data &&
-        !flows.loading &&
-        !flows.error && (
+        <AddButton onClick={() => setStarting(true)}>New automation</AddButton>
+      </header>
+      <div className="automation-list">
+        {flows.error && <LoadError error={flows.error} retry={flows.refresh} />}
+        {audiences.error && (
+          <LoadError error={audiences.error} retry={audiences.refresh} />
+        )}
+        {flows.loading && !flows.data && (
+          <Pending label="Loading automations…" />
+        )}
+        {flows.data?.length === 0 && (
           <Empty
-            title="No welcome flows yet"
-            description="Choose “New flow” to start with a blank sequence or a three-email welcome series."
-          />
-        )
-      )}
+            title="No automations yet"
+            description="Welcome new subscribers with a series of emails."
+          >
+            <AddButton onClick={() => setStarting(true)}>
+              New automation
+            </AddButton>
+          </Empty>
+        )}
+        {!!flows.data?.length && (
+          <ul>
+            {flows.data.map((flow) => (
+              <li key={flow.id}>
+                <Link className="automation-list-row" href={flowPath(flow.id)}>
+                  <span className="automation-symbol lightning">
+                    <Zap size={17} />
+                  </span>
+                  <span>
+                    <strong>{flow.name}</strong>
+                    <small>
+                      {trigger(
+                        audiences.data?.find((a) => a.id === flow.audienceId)
+                          ?.name,
+                      )}
+                      {flow.waiting > 0 && ' · ' + flow.waiting + ' waiting'}
+                      {flow.completed > 0 &&
+                        ' · ' + flow.completed + ' completed'}
+                    </small>
+                  </span>
+                  <Chip state={flow.status} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {starting && <NewFlow onClose={() => setStarting(false)} />}
-    </>
+    </div>
   );
 }
 
 function NewFlow({ onClose }: { onClose: () => void }) {
-  const { request } = useWorkspaceApi();
   const navigate = useWorkspaceNavigate();
+  const { request } = useWorkspaceApi();
   const audiences = useStudioData('audiences');
-  const action = useAction();
-  const [name, setName] = useState('');
+  const settings = useStudioData('settings');
   const [audience, setAudience] = useState('');
-  const [starter, setStarter] = useState<'blank' | 'welcome'>('welcome');
+  const [starter, setStarter] = useState<'welcome' | 'blank'>('welcome');
+  const action = useAction();
+  const lists = audiences.data ?? [];
+  const selected =
+    lists.find(
+      (a) => a.id === (audience || settings.data?.defaultAudienceId),
+    ) ?? lists[0];
   return (
-    <Modal title="New automation" onClose={onClose}>
+    <Modal
+      title="New automation"
+      className="automation-library"
+      onClose={onClose}
+    >
+      <p>Choose a starting point and the audience that will enter.</p>
       <form
-        className="stack"
         onSubmit={(event) => {
           event.preventDefault();
+          if (!selected) return;
           void action.run(async () => {
             const flow = await request<StudioFlow>('/api/flows', 'POST', {
-              name,
-              audienceId: audience || audiences.data?.[0]?.id,
-              starter,
+              starter: starter === 'welcome' ? 'welcome-outline' : 'blank',
+              audienceId: selected.id,
+              name: starter === 'welcome' ? 'Welcome series' : 'New automation',
             });
             onClose();
             navigate(flowPath(flow.id));
           });
         }}
       >
-        <Field label="Flow name">
-          <input
-            required
-            value={name}
-            maxLength={100}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Select
-          label="Audience"
-          value={audience || audiences.data?.[0]?.id || ''}
-          onChange={setAudience}
-        >
-          {audiences.data?.map((list) => (
-            <Option value={list.id} key={list.id}>
-              {list.name}
-            </Option>
-          ))}
-        </Select>
-        {audiences.error && (
-          <LoadError error={audiences.error} retry={audiences.refresh} />
-        )}
-        <Select
-          label="Starting flow"
-          hint={
-            starter === 'welcome'
-              ? 'Three ready emails on days 0, 3, and 7. Review the copy before activating.'
-              : 'A confirmation trigger and an End step.'
-          }
-          value={starter}
-          onChange={(choice) => setStarter(choice as 'welcome' | 'blank')}
-        >
-          <Option value="welcome">Welcome series</Option>
-          <Option value="blank">Blank flow</Option>
-        </Select>
+        <div className="automation-library-grid">
+          <div className="stack">
+            <fieldset className="automation-start">
+              <legend className="sr-only">Starting point</legend>
+              {(['welcome', 'blank'] as const).map((kind) => (
+                <label key={kind} className={starter === kind ? 'chosen' : ''}>
+                  <input
+                    type="radio"
+                    name="starter"
+                    className="sr-only"
+                    value={kind}
+                    checked={starter === kind}
+                    onChange={() => setStarter(kind)}
+                  />
+                  <strong>
+                    {kind === 'welcome' ? 'Welcome series' : 'Build your own'}
+                  </strong>
+                  <small>
+                    {kind === 'welcome'
+                      ? 'Three emails over the first week.'
+                      : 'Start with a trigger and add your own steps.'}
+                  </small>
+                </label>
+              ))}
+            </fieldset>
+            <Select
+              label="Who enters"
+              value={selected?.id ?? ''}
+              onChange={setAudience}
+              disabled={!lists.length}
+              hint="Readers enter when they confirm their subscription."
+            >
+              {lists.map((a) => (
+                <Option key={a.id} value={a.id}>
+                  {a.name}
+                </Option>
+              ))}
+            </Select>
+            {audiences.error && (
+              <LoadError error={audiences.error} retry={audiences.refresh} />
+            )}
+          </div>
+          <div className="automation-preview" aria-label="Sequence preview">
+            <span>
+              <Zap />
+              {trigger(selected?.name)}
+            </span>
+            {starter === 'welcome' ? (
+              welcomeSeries.map((note) => (
+                <Fragment key={note.subject}>
+                  {note.waitDays > 0 && (
+                    <small>
+                      <Clock3 />
+                      Wait {duration(note.waitDays * 1440)}
+                    </small>
+                  )}
+                  <span>
+                    <Mail />
+                    {note.subject}
+                  </span>
+                </Fragment>
+              ))
+            ) : (
+              <small>Add emails and waits here</small>
+            )}
+            <small>
+              <Flag />
+              End
+            </small>
+          </div>
+        </div>
         <Feedback error={action.error} />
-        <div className="actions">
+        <div className="automation-footer">
           <Button onClick={onClose}>Cancel</Button>
-          <AddButton
+          <Button
+            variant="primary"
             type="submit"
-            disabled={action.busy || !audiences.data?.length}
+            disabled={action.busy || !selected}
           >
-            Create draft flow
-          </AddButton>
+            Create automation
+          </Button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+function ActionMenu({
+  label,
+  icon,
+  children,
+  disabled,
+}: {
+  label: string;
+  icon?: ReactNode;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <MenuTrigger>
+      <MenuButton
+        className={'automation-menu-trigger' + (icon ? ' add-step' : '')}
+        aria-label={label}
+        isDisabled={disabled}
+      >
+        {icon || <MoreHorizontal size={16} />}
+      </MenuButton>
+      <Popover className="control-popover automation-menu">
+        <Menu aria-label={label}>{children}</Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+function WaitEditor({
+  minutes,
+  busy,
+  onSave,
+}: {
+  minutes: number;
+  busy: boolean;
+  onSave: (minutes: number) => Promise<unknown>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [unit, setUnit] = useState(1);
+  const [length, setLength] = useState('');
+  if (!editing)
+    return (
+      <button
+        type="button"
+        className="automation-wait"
+        disabled={busy}
+        onClick={() => {
+          const scale =
+            minutes % 1440 === 0 ? 1440 : minutes % 60 === 0 ? 60 : 1;
+          setUnit(scale);
+          setLength(String(minutes / scale));
+          setEditing(true);
+        }}
+      >
+        <Clock3 size={14} />
+        Wait {duration(minutes)}
+      </button>
+    );
+  return (
+    <form
+      className="automation-wait-form"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setEditing(false);
+      }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await onSave(Number(length) * unit)) setEditing(false);
+      }}
+    >
+      <input
+        aria-label="Wait length"
+        type="number"
+        min={1}
+        max={Math.floor(525600 / unit)}
+        required
+        autoFocus
+        value={length}
+        onChange={(e) => setLength(e.target.value)}
+      />
+      <select
+        aria-label="Time unit"
+        value={unit}
+        onChange={(e) => setUnit(Number(e.target.value))}
+      >
+        <option value={1}>Minutes</option>
+        <option value={60}>Hours</option>
+        <option value={1440}>Days</option>
+      </select>
+      <Button type="submit" disabled={busy}>
+        Save
+      </Button>
+      <Button variant="quiet" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
   );
 }
 
@@ -202,558 +368,414 @@ export function FlowEditor({ id }: { id: string }) {
   const { api, request } = useWorkspaceApi();
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
-  const activity = useData(() => api<FlowEvent[]>(address + '/activity'), id);
+  const flow = result.data;
   const audiences = useStudioData('audiences');
   const action = useAction();
-  const [flow, setFlow] = useState<StudioFlow>();
-  const [name, setName] = useState('');
-  const [audience, setAudience] = useState('');
-  const [insert, setInsert] = useState<{ afterId: string | null }>();
+  const [name, setName] = useState<string | null>(null);
   const [remove, setRemove] = useState<Step>();
   const [archive, setArchive] = useState(false);
-  const [wait, setWait] = useState<Step>();
-  const refresh = () => {
-    result.refresh();
-    activity.refresh();
-  };
-
-  useEffect(() => {
-    if (!result.data) return;
-    setFlow(result.data);
-    setName(result.data.name);
-    setAudience(result.data.audienceId);
-  }, [result.data]);
-  usePageTitle(flow?.name || 'Flow');
-
-  if (result.error && !flow)
-    return <LoadError error={result.error} retry={result.refresh} />;
-  if (!flow) return <Pending label="Opening flow…" />;
+  const [activity, setActivity] = useState(false);
+  usePageTitle(flow?.name || 'Automation');
+  if (!flow)
+    return result.error ? (
+      <LoadError error={result.error} retry={result.refresh} />
+    ) : (
+      <Pending label="Opening automation…" />
+    );
   const frozen = flow.status === 'archived';
-  const emails = flow.steps.filter((step) => step.kind === 'email');
-  const outstanding =
-    flow.waiting ??
-    Math.max(0, flow.enrolled - flow.completed - (flow.exited ?? 0));
-
-  async function patch(values: Partial<StudioFlow>) {
-    const changed = await request<StudioFlow>(address, 'PATCH', {
-      ...values,
-      revision: flow?.revision,
-    });
-    setFlow(changed);
-    setName(changed.name);
-    setAudience(changed.audienceId);
-    activity.refresh();
-    return changed;
+  const emails = flow.steps.filter((s) => s.kind === 'email');
+  const enabled = emails.filter((s) => s.ready);
+  const block = enabled.length
+    ? ''
+    : emails.length
+      ? 'Set an email live before turning this on.'
+      : 'Add an email before turning this on.';
+  const list = audiences.data?.find((a) => a.id === flow.audienceId);
+  async function write(path: string, method: string, body: object) {
+    try {
+      const changed = await request<StudioFlow>(path, method, {
+        ...body,
+        revision: flow?.revision,
+      });
+      result.setData(changed);
+      return changed;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) result.refresh();
+      throw error;
+    }
   }
-
-  function shift(index: number, direction: number) {
-    if (!flow) return;
-    const steps = [...flow.steps];
-    const [step] = steps.splice(index, 1);
-    steps.splice(index + direction, 0, step);
-    void action.run(
-      () => patch({ steps }),
-      outstanding > 0
-        ? 'Step order updated. Booked waits keep their deadlines.'
-        : 'Step order updated.',
+  const patch = (body: object) => write(address, 'PATCH', body);
+  const update = (body: object) => action.run(() => patch(body));
+  const steps = flow.steps;
+  function add(afterId: string | null) {
+    if (frozen) return null;
+    const insert = (kind: string) =>
+      void action.run(() =>
+        write(address + '/steps', 'POST', { afterId, kind }),
+      );
+    return (
+      <div className="automation-connector">
+        <ActionMenu
+          label="Add a step here"
+          icon={<Plus size={14} />}
+          disabled={action.busy}
+        >
+          <MenuItem onAction={() => insert('email')}>Email</MenuItem>
+          <MenuItem onAction={() => insert('delay')}>Wait</MenuItem>
+        </ActionMenu>
+      </div>
     );
   }
-
+  function move(index: number, delta: number) {
+    const changed = [...steps];
+    const [step] = changed.splice(index, 1);
+    changed.splice(index + delta, 0, step);
+    void update({ steps: changed });
+  }
+  function toggle(step: Step) {
+    void update({
+      steps: steps.map((s) =>
+        s.id === step.id ? { ...s, ready: !s.ready } : s,
+      ),
+    });
+  }
+  function options(step: Step, index: number) {
+    if (frozen) return null;
+    return (
+      <ActionMenu label="Step options" disabled={action.busy}>
+        {step.kind === 'email' && step.ready && (
+          <MenuItem onAction={() => toggle(step)}>Set to draft</MenuItem>
+        )}
+        {index > 0 && (
+          <MenuItem onAction={() => move(index, -1)}>Move up</MenuItem>
+        )}
+        {index < steps.length - 2 && (
+          <MenuItem onAction={() => move(index, 1)}>Move down</MenuItem>
+        )}
+        <MenuItem onAction={() => setRemove(step)}>Remove</MenuItem>
+      </ActionMenu>
+    );
+  }
+  const rename = () => {
+    const next = name?.trim();
+    setName(null);
+    if (next && next !== flow.name) void update({ name: next });
+  };
+  let elapsed = 0;
   return (
-    <>
-      <Link className="text-link back-link" href="/studio/automations">
-        <ArrowLeft size={16} aria-hidden="true" />
-        Back to automations
-      </Link>
-      <PageHeading
-        title={flow.name}
-        actions={
-          <div className="row-actions">
-            <Chip state={flow.status} />
-            <Button onClick={refresh}>Refresh flow</Button>
-            {flow.status === 'live' && (
-              <Button
-                onClick={() =>
-                  void action.run(
-                    () => patch({ status: 'paused' }),
-                    'Flow paused.',
-                  )
-                }
-                disabled={action.busy}
-              >
-                <Pause size={16} aria-hidden="true" />
-                Pause
-              </Button>
-            )}
-            {['paused', 'draft'].includes(flow.status) && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  void action.run(
-                    () => patch({ status: 'live' }),
-                    'Flow is live.',
-                  )
-                }
-                disabled={action.busy}
-              >
-                <Play size={16} aria-hidden="true" />
-                {flow.status === 'paused' ? 'Resume' : 'Activate flow'}
-              </Button>
-            )}
-            {frozen ? (
-              <Button
-                onClick={() =>
-                  void action.run(
-                    () => patch({ status: 'draft' }),
-                    'Flow restored as a draft.',
-                  )
-                }
-                disabled={action.busy}
-              >
-                <RotateCcw size={16} aria-hidden="true" />
-                Restore to draft
-              </Button>
-            ) : (
-              <Button
-                variant="quiet"
-                onClick={() => setArchive(true)}
-                disabled={action.busy}
-              >
-                <Archive size={16} aria-hidden="true" />
-                Archive
-              </Button>
-            )}
-          </div>
-        }
-      />
-      <Feedback error={action.error || result.error} note={action.note} />
-      <Stats
-        values={[
-          { label: 'Enrolled', value: flow.enrolled ?? 0 },
-          { label: 'Waiting', value: outstanding },
-          { label: 'Completed', value: flow.completed ?? 0 },
-          { label: 'Exited', value: flow.exited ?? 0 },
-        ]}
-      />
-      <div className="flow-grid">
-        <section
-          className="panel flow-sequence"
-          aria-labelledby="sequence-heading"
+    <div className="automation-page">
+      <header className="automation-toolbar">
+        <Link
+          className="icon-button"
+          aria-label="Back to automations"
+          href="/studio/automations"
         >
-          <div className="section-heading">
-            <div>
-              <h2 id="sequence-heading">Sequence</h2>
-              <p>
-                {emails.filter((item) => item.ready).length} of {emails.length}{' '}
-                emails ready
-              </p>
-            </div>
-          </div>
-          <article className="flow-node">
-            <span className="row-icon">
-              <Zap size={17} aria-hidden="true" />
-            </span>
-            <div>
-              <h3>Reader confirms</h3>
-              <p>Triggers on eligible confirmations in this audience.</p>
-            </div>
-          </article>
-          {!frozen && (
-            <div className="flow-insert">
-              <Button
-                variant="quiet"
-                aria-label="Insert step after confirmation trigger"
-                onClick={() => setInsert({ afterId: null })}
-              >
-                <Plus size={15} aria-hidden="true" />
-                Insert step
-              </Button>
-            </div>
-          )}
-          {flow.steps.map((step, index) => (
-            <div key={step.id}>
-              <article className="flow-node">
-                <span className="row-icon">
-                  {step.kind === 'email' ? (
-                    <Mail size={17} aria-hidden="true" />
-                  ) : step.kind === 'delay' ? (
-                    <Clock3 size={17} aria-hidden="true" />
-                  ) : (
-                    <span className="node-terminal" />
-                  )}
-                </span>
-                <div className="flow-node-text">
-                  {step.kind === 'email' && step.issueId ? (
-                    <StepEmail step={step} />
-                  ) : (
-                    <>
-                      <h3>
-                        {step.kind === 'delay'
-                          ? 'Wait ' + duration(step.minutes ?? 1)
-                          : 'End'}
-                      </h3>
-                      {step.kind === 'end' && (
-                        <p>Marks the enrollment complete.</p>
-                      )}
-                    </>
-                  )}
-                  {step.kind !== 'end' && (
-                    <small className="muted">
-                      {step.waiting ?? 0} waiting · {step.sent ?? 0} sent ·{' '}
-                      {step.skipped ?? 0} skipped
-                    </small>
-                  )}
-                </div>
-                {!frozen && step.kind !== 'end' && (
-                  <div className="row-actions">
-                    {step.kind === 'email' && (
-                      <Button
-                        variant="quiet"
-                        onClick={() =>
-                          void action.run(
-                            () =>
-                              patch({
-                                steps: flow.steps.map((item) =>
-                                  item.id === step.id
-                                    ? { ...item, ready: !item.ready }
-                                    : item,
-                                ),
-                              }),
-                            step.ready
-                              ? 'Email is a draft. Copies awaiting handoff will be skipped.'
-                              : 'Email marked ready.',
-                          )
-                        }
-                        disabled={action.busy}
-                      >
-                        {step.ready ? 'Make draft' : 'Mark ready'}
-                      </Button>
-                    )}
-                    {step.kind === 'delay' && (
-                      <Button variant="quiet" onClick={() => setWait(step)}>
-                        Edit wait
-                      </Button>
-                    )}
-                    <IconButton
-                      label={'Move step ' + (index + 1) + ' up'}
-                      disabled={action.busy || index === 0}
-                      onClick={() => shift(index, -1)}
-                    >
-                      <ArrowUp size={15} />
-                    </IconButton>
-                    <IconButton
-                      label={'Move step ' + (index + 1) + ' down'}
-                      disabled={
-                        action.busy ||
-                        !flow.steps[index + 1] ||
-                        flow.steps[index + 1].kind === 'end'
-                      }
-                      onClick={() => shift(index, 1)}
-                    >
-                      <ArrowDown size={15} />
-                    </IconButton>
-                    <IconButton
-                      label={'Remove step ' + (index + 1)}
-                      onClick={() => setRemove(step)}
-                    >
-                      <Trash2 size={15} />
-                    </IconButton>
-                  </div>
-                )}
-              </article>
-              {!frozen && step.kind !== 'end' && (
-                <div className="flow-insert">
-                  <Button
-                    variant="quiet"
-                    aria-label={'Insert step after step ' + (index + 1)}
-                    onClick={() => setInsert({ afterId: step.id })}
-                  >
-                    <Plus size={15} aria-hidden="true" />
-                    Insert step
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
-          {!flow.steps.some((step) => step.kind === 'end') && (
-            <article className="flow-node">
-              <span className="row-icon">
-                <span className="node-terminal" />
-              </span>
-              <h3>End</h3>
-            </article>
-          )}
-        </section>
-        <section className="panel stack" aria-label="Flow settings">
-          <h2>Flow settings</h2>
-          <form
-            className="stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void action.run(
-                () => patch({ name, audienceId: audience }),
-                'Flow settings saved.',
-              );
-            }}
-          >
-            <Field label="Flow name">
-              <input
-                value={name}
-                required
-                maxLength={100}
-                disabled={frozen}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <Select
-              label="Audience"
-              hint={
-                flow.enrolled > 0
-                  ? 'The audience is locked after the first enrollment.'
-                  : undefined
-              }
-              value={audience}
-              disabled={frozen || flow.enrolled > 0}
-              onChange={setAudience}
+          <ArrowLeft size={18} />
+        </Link>
+        {name === null ? (
+          <h1>
+            <button
+              className="automation-title"
+              disabled={frozen || action.busy}
+              onClick={() => setName(flow.name)}
             >
-              {audiences.data?.map((item) => (
-                <Option value={item.id} key={item.id}>
-                  {item.name}
-                </Option>
-              ))}
-            </Select>
-            <div>
-              <Button type="submit" disabled={frozen || action.busy}>
-                Save flow settings
-              </Button>
-            </div>
-          </form>
-        </section>
-      </div>
-      <section className="panel stack">
-        <div className="section-heading">
-          <h2>Enrollment activity</h2>
-          <Button onClick={activity.refresh}>Refresh activity</Button>
-        </div>
-        {activity.error && (
-          <LoadError error={activity.error} retry={activity.refresh} />
-        )}
-        {activity.loading && !activity.data && (
-          <Pending label="Loading activity…" />
-        )}
-        {activity.data?.length ? (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Reader</th>
-                  <th>Action</th>
-                  <th>Step</th>
-                  <th>When</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activity.data.map((item) => (
-                  <tr key={item.id}>
-                    <td>{item.email}</td>
-                    <td>
-                      {item.action}
-                      {item.detail && (
-                        <small className="block-text">{item.detail}</small>
-                      )}
-                    </td>
-                    <td>
-                      {item.stepId
-                        ? flow.steps.findIndex(
-                            (step) => step.id === item.stepId,
-                          ) + 1 || 'Removed'
-                        : '—'}
-                    </td>
-                    <td>{dateLabel(item.at, true)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              {flow.name}
+              {!frozen && <Pencil size={13} />}
+            </button>
+          </h1>
         ) : (
-          activity.data && (
-            <p className="muted">No enrollments have reached this flow yet.</p>
-          )
+          <input
+            className="automation-name"
+            autoFocus
+            aria-label="Automation name"
+            maxLength={100}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={rename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') setName(null);
+            }}
+          />
         )}
+        <Chip state={flow.status} />
+        <div className="automation-tools">
+          {!frozen && (
+            <Button
+              variant={flow.status === 'live' ? 'secondary' : 'primary'}
+              disabled={
+                action.busy ||
+                (flow.status !== 'live' &&
+                  (!!block || enabled.some((s) => s.emailProblem)))
+              }
+              onClick={() =>
+                void update({
+                  status: flow.status === 'live' ? 'paused' : 'live',
+                })
+              }
+            >
+              {flow.status !== 'live' && <Play size={14} />}
+              {flow.status === 'live'
+                ? 'Pause'
+                : flow.status === 'paused'
+                  ? 'Resume'
+                  : 'Turn on'}
+            </Button>
+          )}
+          <ActionMenu label="More" disabled={action.busy}>
+            <MenuItem onAction={() => setActivity(true)}>
+              Enrollment activity
+            </MenuItem>
+            <MenuItem onAction={result.refresh}>Refresh</MenuItem>
+            {frozen ? (
+              <MenuItem onAction={() => void update({ status: 'draft' })}>
+                Restore to draft
+              </MenuItem>
+            ) : (
+              <MenuItem onAction={() => setArchive(true)}>Archive</MenuItem>
+            )}
+          </ActionMenu>
+        </div>
+      </header>
+      <section className="automation-sequence" aria-label="Sequence">
+        <Feedback error={action.error || result.error} />
+        {flow.status === 'live' && (
+          <p className="automation-notice">
+            Changes apply immediately. Readers already waiting keep their
+            scheduled time.
+          </p>
+        )}
+        {block && !frozen && <p className="automation-notice">{block}</p>}
+        <article className="automation-card">
+          <span className="automation-symbol">
+            <Zap size={17} />
+          </span>
+          <div>
+            <small>Trigger</small>
+            <strong>{trigger(list?.name)}</strong>
+            {!frozen && !flow.enrolled && (audiences.data?.length ?? 0) > 1 && (
+              <Select
+                aria-label="List"
+                disabled={action.busy}
+                value={flow.audienceId}
+                onChange={(audienceId) => void update({ audienceId })}
+              >
+                {audiences.data?.map((a) => (
+                  <Option key={a.id} value={a.id}>
+                    {a.name}
+                  </Option>
+                ))}
+              </Select>
+            )}
+            <small>
+              Each reader enters once, when they confirm.
+              {flow.enrolled > 0 && ' The audience is fixed after enrollment.'}
+            </small>
+            {audiences.error && (
+              <LoadError error={audiences.error} retry={audiences.refresh} />
+            )}
+          </div>
+        </article>
+        {add(null)}
+        {steps.map((step, index) => {
+          if (step.kind === 'end') return null;
+          if (step.kind === 'delay') elapsed += step.minutes ?? 0;
+          return (
+            <Fragment key={step.id}>
+              {step.kind === 'delay' ? (
+                <article className="automation-wait-row">
+                  {frozen ? (
+                    <span className="automation-wait">
+                      <Clock3 size={14} />
+                      Wait {duration(step.minutes ?? 1)}
+                    </span>
+                  ) : (
+                    <WaitEditor
+                      minutes={step.minutes ?? 1}
+                      busy={action.busy}
+                      onSave={(minutes) =>
+                        update({
+                          steps: steps.map((s) =>
+                            s.id === step.id ? { ...s, minutes } : s,
+                          ),
+                        })
+                      }
+                    />
+                  )}
+                  {options(step, index)}
+                </article>
+              ) : (
+                <>
+                  <article className="automation-card">
+                    <span className="automation-symbol mail">
+                      <Mail size={17} />
+                    </span>
+                    <div>
+                      <div className="automation-card-title">
+                        <strong>{step.emailSubject || 'Untitled email'}</strong>
+                        {!step.ready && <Chip state="draft" />}
+                        {options(step, index)}
+                      </div>
+                      <small
+                        className={
+                          step.ready
+                            ? step.emailProblem
+                              ? 'automation-problem'
+                              : 'automation-ready'
+                            : ''
+                        }
+                      >
+                        {!step.ready
+                          ? 'Skipped until you set it live.'
+                          : step.emailProblem || (
+                              <>
+                                <Check size={13} /> Ready to send
+                              </>
+                            )}
+                      </small>
+                      {(!!step.sent || !!step.waiting || !!step.skipped) && (
+                        <small>
+                          {step.sent ?? 0} sent · {step.waiting ?? 0} waiting
+                          {step.skipped
+                            ? ' · ' + step.skipped + ' skipped'
+                            : ''}
+                        </small>
+                      )}
+                      <div className="row-actions">
+                        {step.issueId && (
+                          <Link
+                            className="button button--secondary"
+                            href={issuePath(step.issueId)}
+                          >
+                            <Pencil size={14} />
+                            Edit email
+                          </Link>
+                        )}
+                        {!frozen && !step.ready && (
+                          <Button
+                            variant="primary"
+                            disabled={action.busy}
+                            onClick={() => toggle(step)}
+                          >
+                            Set live
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                  <small className="automation-day">
+                    <Zap size={12} />
+                    {elapsed === 0
+                      ? 'Day 0, when they subscribe'
+                      : elapsed % 1440 === 0
+                        ? 'Day ' + elapsed / 1440
+                        : duration(elapsed) + ' after they subscribe'}
+                  </small>
+                </>
+              )}
+              {add(step.id)}
+            </Fragment>
+          );
+        })}
+        <span className="automation-end">
+          <Flag size={13} />
+          End
+        </span>
       </section>
-      {insert && (
-        <StepModal
-          onClose={() => setInsert(undefined)}
-          onSubmit={async (values) => {
-            const changed = await request<StudioFlow>(
-              address + '/steps',
-              'POST',
-              { ...values, ...insert, revision: flow.revision },
-            );
-            if (changed.steps) setFlow(changed);
-            refresh();
-          }}
-        />
-      )}
-      {wait && (
-        <StepModal
-          initial={wait.minutes ?? 1}
-          onClose={() => setWait(undefined)}
-          onSubmit={async ({ minutes }) => {
-            await patch({
-              steps: flow.steps.map((step) =>
-                step.id === wait.id ? { ...step, minutes } : step,
-              ),
-            });
-          }}
-        />
-      )}
+      {activity && <Activity flow={flow} onClose={() => setActivity(false)} />}
       {remove && (
         <Confirm
           title="Remove this step?"
           action="Remove step"
           onClose={() => setRemove(undefined)}
-          onConfirm={async () => {
-            await patch({
-              steps: flow.steps.filter((step) => step.id !== remove.id),
-            });
-          }}
+          onConfirm={() =>
+            patch({ steps: steps.filter((s) => s.id !== remove.id) })
+          }
         >
-          <p>Enrollments waiting on this step move forward in the sequence.</p>
+          <p>
+            {remove.kind === 'email' && 'Its email will also be removed. '}
+            Readers waiting here move to the next step.
+          </p>
         </Confirm>
       )}
       {archive && (
         <Confirm
-          title="Archive this flow?"
-          action="Archive flow"
+          title="Archive this automation?"
+          action="Archive"
           onClose={() => setArchive(false)}
           onConfirm={() => patch({ status: 'archived' })}
         >
           <p>
-            Waiting readers exit this flow. You can restore it as a draft later.
+            Waiting readers exit the automation. You can restore it as a draft
+            later.
           </p>
         </Confirm>
       )}
-    </>
-  );
-}
-
-function duration(minutes: number) {
-  if (minutes % 1440 === 0)
-    return minutes / 1440 + (minutes === 1440 ? ' day' : ' days');
-  if (minutes % 60 === 0)
-    return minutes / 60 + (minutes === 60 ? ' hour' : ' hours');
-  return minutes + (minutes === 1 ? ' minute' : ' minutes');
-}
-
-function StepEmail({ step }: { step: Step }) {
-  const { getIssue } = useWorkspaceApi();
-  const issue = useData<Issue>(
-    () => getIssue(step.issueId ?? ''),
-    step.issueId,
-  );
-  return (
-    <div className="step-email">
-      <Link className="table-link" href={issuePath(step.issueId ?? '')}>
-        {issue.data?.subject || 'Flow email'}{' '}
-        <ArrowRight size={14} aria-hidden="true" />
-      </Link>
-      <Chip state={step.ready ? 'ready' : 'draft'} />
     </div>
   );
 }
 
-function StepModal({
-  initial,
+function Activity({
+  flow,
   onClose,
-  onSubmit,
 }: {
-  initial?: number;
+  flow: StudioFlow;
   onClose: () => void;
-  onSubmit: (value: {
-    kind: 'email' | 'delay';
-    minutes?: number;
-  }) => Promise<unknown>;
 }) {
-  const action = useAction();
-  const [kind, setKind] = useState<'email' | 'delay'>(
-    initial !== undefined ? 'delay' : 'email',
+  const { api } = useWorkspaceApi();
+  const events = useData(
+    () => api<FlowEvent[]>(pathFor(flow.id) + '/activity'),
+    flow.id,
   );
-  const [unit, setUnit] = useState(
-    initial && initial % 1440 === 0
-      ? 1440
-      : initial && initial % 60 === 0
-        ? 60
-        : 1,
-  );
-  const [length, setLength] = useState(initial ? String(initial / unit) : '1');
   return (
-    <Modal
-      title={initial !== undefined ? 'Edit wait' : 'Insert a step'}
-      onClose={onClose}
-    >
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void action.run(async () => {
-            const minutes = Number(length) * unit;
-            if (
-              kind === 'delay' &&
-              (!Number.isSafeInteger(minutes) ||
-                minutes < 1 ||
-                minutes > 525600)
-            )
-              throw new Error('Choose a wait from one minute to 365 days.');
-            await onSubmit({
-              kind,
-              minutes: kind === 'delay' ? minutes : undefined,
-            });
-            onClose();
-          });
-        }}
-      >
-        {initial === undefined && (
-          <Select
-            label="Step type"
-            value={kind}
-            onChange={(choice) => setKind(choice as 'email' | 'delay')}
-          >
-            <Option value="email">Email</Option>
-            <Option value="delay">Wait</Option>
-          </Select>
-        )}
-        {kind === 'delay' && (
-          <div className="form-grid">
-            <Field label="Wait length">
-              <NumberInput
-                label="Wait length"
-                required
-                min={1}
-
-                value={length}
-                onValueChange={setLength}
-              />
-            </Field>
-            <Select
-              label="Time unit"
-              value={unit}
-              onChange={(choice) => setUnit(Number(choice))}
-            >
-              <Option value={1}>Minutes</Option>
-              <Option value={60}>Hours</Option>
-              <Option value={1440}>Days</Option>
-            </Select>
-          </div>
-        )}
-        <Feedback error={action.error} />
-        <div className="actions">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={action.busy}>
-            {initial !== undefined ? 'Save wait' : 'Insert step'}
-          </Button>
+    <Modal title="Enrollment activity" wide onClose={onClose}>
+      <Stats
+        values={[
+          { label: 'Enrolled', value: flow.enrolled },
+          { label: 'Waiting', value: flow.waiting },
+          { label: 'Completed', value: flow.completed },
+          { label: 'Exited', value: flow.exited },
+        ]}
+      />
+      {events.error && (
+        <LoadError error={events.error} retry={events.refresh} />
+      )}
+      {events.loading && <Pending label="Loading activity…" />}
+      {events.data?.length === 0 && (
+        <p>No readers have entered this automation.</p>
+      )}
+      {!!events.data?.length && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Reader</th>
+                <th>Action</th>
+                <th>Step</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.data.map((event) => (
+                <tr key={event.id}>
+                  <td>{event.email}</td>
+                  <td>
+                    {event.action}
+                    <small className="block-text">{event.detail}</small>
+                  </td>
+                  <td>
+                    {event.stepId
+                      ? flow.steps.findIndex((s) => s.id === event.stepId) +
+                          1 || 'Removed'
+                      : '—'}
+                  </td>
+                  <td>{dateLabel(event.at, true)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      </form>
+      )}
     </Modal>
   );
 }

@@ -443,7 +443,17 @@ test('inserting after the confirmation trigger and appending before End have dis
     first.steps.slice(0, -1).map((step) => step.id),
   );
   assert.equal(appended.steps.at(-2).kind, 'email');
-  assert.equal(appended.steps.at(-2).ready, false);
+  assert.equal(appended.steps.at(-2).ready, true);
+  assert.equal(
+    appended.steps.at(-2).emailProblem,
+    'Add a subject to this email.',
+  );
+  await api(
+    '/api/flows/' + flow.id,
+    { status: 'live', revision: appended.revision },
+    'PATCH',
+    409,
+  );
   assert.equal(appended.steps.at(-1).id, first.steps.at(-1).id);
 });
 
