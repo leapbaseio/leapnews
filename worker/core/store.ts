@@ -1,4 +1,4 @@
-import { liveMail } from '../provider/resend';
+import { liveMail, senderDomainAllowed } from '../provider/resend';
 import type {
   Content,
   Issue,
@@ -239,6 +239,12 @@ export function senderReadiness(
         detail: 'Set a sender on your verified Resend domain.',
       } as const;
     }
+    if (!senderDomainAllowed(sender.email))
+      return {
+        status: 'unverified',
+        sender,
+        detail: 'This sender domain is not assigned to this workspace.',
+      } as const;
     return {
       status: 'ready',
       sender,

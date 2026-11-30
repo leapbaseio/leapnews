@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import type { GitHubSource, Issue } from '../../shared/model';
 import { githubSourcesConfig, readGitHubCommits } from '../provider/github';
 import {
@@ -387,11 +388,15 @@ async function attachedImage(input: unknown, images: R2Bucket) {
   if (input == null) return null;
   const value = object(input);
   const url = field(value.url, 90);
-  const match =
-    /^\/media\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg|gif|webp|avif))$/.exec(
-      url,
-    );
-  if (!match || !(await images.head(match[1])))
+  const prefix = publicPath('/media/');
+  const key = url.slice(prefix.length);
+  if (
+    !url.startsWith(prefix) ||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg|gif|webp|avif)$/.test(
+      key,
+    ) ||
+    !(await images.head(key))
+  )
     throw new CoreError('Choose an uploaded image from this studio.');
   return { url, alt: field(value.alt, 400) };
 }

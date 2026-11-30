@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import { liveMail } from '../provider/resend';
 import { dispatchNotice } from '../provider/confirmations';
 import { webhookSigningSecret } from '../provider/tracking';
@@ -347,11 +348,13 @@ async function sendConfirmations(
   if (!members.length) return totals;
   const settings = await getSettings(db);
   const readiness = senderReadiness(settings);
-  const live = Boolean(liveMail());
+  const live = liveMail();
   const setupError =
-    live && !(await webhookSigningSecret(db))
-      ? 'Configure the Resend webhook under Settings before sending confirmations.'
-      : null;
+    live && !live.RESEND_API_KEY
+      ? 'Configure the Resend API key before sending confirmations.'
+      : live && !(await webhookSigningSecret(db))
+        ? 'Configure the Resend webhook under Settings before sending confirmations.'
+        : null;
   if (readiness.status !== 'ready' || setupError) {
     await db
       .prepare(
@@ -388,13 +391,15 @@ async function sendConfirmations(
         ? member.confirmation_token
         : token();
     const id = crypto.randomUUID();
-    const action = new URL('/confirm/' + value, origin).toString();
+    const action = new URL(publicPath('/confirm/' + value), origin).toString();
     const html = `<p>Confirm that you want to receive ${escapeHtml(settings.publication)}.</p><p><a href="${escapeHtml(action)}">Confirm subscription</a></p><p>This link expires seven days after a notice is sent.</p>`;
     const headers = JSON.stringify({
       'List-Unsubscribe':
         '<' +
         new URL(
-          '/unsubscribe/' + encodeURIComponent(member.unsubscribe_token),
+          publicPath(
+            '/unsubscribe/' + encodeURIComponent(member.unsubscribe_token),
+          ),
           origin,
         ).href +
         '>',
@@ -437,7 +442,7 @@ async function sendConfirmations(
         title,
         now,
         sender.email,
-        Number(live),
+        Number(!!live),
         live ? 'queued' : 'accepted',
         live ? now : null,
         input,
