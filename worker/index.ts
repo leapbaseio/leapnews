@@ -35,6 +35,24 @@ function unavailableIntegration(path: string, config: Bindings) {
   );
 }
 
+// Asset responses and Better Auth responses carry their own headers. Apply studio
+// privacy to the final response while preserving SAMEORIGIN on template previews.
+app.use('*', async (c, next) => {
+  await next();
+  const { kind, path } = workspaceRoute(c.req.raw);
+  if (
+    kind === 'public' ||
+    (kind === 'legacy' &&
+      (/^\/(brand|images|assets)\//.test(path) || path === '/api/health'))
+  )
+    return;
+  c.header('Cache-Control', 'private, no-store');
+  if (!c.res.headers.has('X-Frame-Options'))
+    c.header('X-Frame-Options', 'DENY');
+  if (studioAuthPublic(path) || path === '/api/studio/sign-out')
+    c.header('Referrer-Policy', 'no-referrer');
+});
+
 app.use('*', async (c, next) => {
   const installationConfig = liveMail();
   const url = new URL(c.req.url);
@@ -58,14 +76,7 @@ app.use('*', async (c, next) => {
     return next();
 
   const isPublic = kind === 'public';
-  if (!isPublic) {
-    c.header('Cache-Control', 'private, no-store');
-    c.header('X-Frame-Options', 'DENY');
-  }
-  if (studioAuthPublic(path) || path === '/api/studio/sign-out') {
-    c.header('Referrer-Policy', 'no-referrer');
-    return next();
-  }
+  if (studioAuthPublic(path) || path === '/api/studio/sign-out') return next();
 
   const installation = c.env;
   const api = path.startsWith('/api/');
