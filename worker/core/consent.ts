@@ -1,5 +1,5 @@
 import { publicPath } from '../workspace';
-import { liveMail } from '../provider/resend';
+import { formatPublicationSender, liveMail } from '../provider/resend';
 import { dispatchNotice } from '../provider/confirmations';
 import { webhookSigningSecret } from '../provider/tracking';
 import type { Audience, Member, MemberState } from '../../shared/model';
@@ -404,7 +404,7 @@ async function sendConfirmations(
         ).href +
         '>',
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      From: `${sender.name} <${sender.email}>`,
+      From: formatPublicationSender(sender.name, sender.email),
       To: member.email,
       Subject: title,
     });
