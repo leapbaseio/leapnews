@@ -7,6 +7,7 @@ import {
   MenuTrigger,
   Popover,
 } from 'react-aria-components';
+import { mastheadRows, promoteMasthead, type MastheadField } from './masthead';
 import { BlockInspector } from './editor-block-details';
 import {
   useEffect,
@@ -96,12 +97,6 @@ function preserveInlinePointer(event: PointerEvent<HTMLButtonElement>) {
     event.preventDefault();
 }
 
-const mastheadFields = [
-  { key: 'eyebrow', label: 'Edition label', preset: 'eyebrow' },
-  { key: 'title', label: 'Message heading', preset: 'display' },
-  { key: 'deck', label: 'Introduction', preset: 'deck' },
-] as const;
-type MastheadField = (typeof mastheadFields)[number];
 const presets = [
   'body',
   'heading',
@@ -127,30 +122,7 @@ export function Blocks({
   const [focusedField, setFocusedField] = useState<MastheadField['key']>();
   const theme = themeFor(issue, mobile);
   const displayId = primaryDisplayId(content);
-  // Older issues store their opening lines separately. Preserve their representation for
-  // ordinary typing and promote them to movable blocks only on a structural edit.
-  const [mastheadIds] = useState(() =>
-    Object.fromEntries(mastheadFields.map((f) => [f.key, crypto.randomUUID()])),
-  );
-  const masthead = (value: Content, keepEmpty?: MastheadField['key']) =>
-    mastheadFields
-      .filter((f) => value[f.key] || f.key === keepEmpty)
-      .map((field) => ({
-        field,
-        block: {
-          id: mastheadIds[field.key],
-          kind: 'heading',
-          preset: field.preset,
-          text: value[field.key],
-        } as Block,
-      }));
-  const promote = (value: Content): Content => ({
-    eyebrow: '',
-    title: '',
-    deck: '',
-    blocks: [...masthead(value).map((entry) => entry.block), ...value.blocks],
-  });
-  const opening = masthead(
+  const opening = mastheadRows(
     content,
     focusedField ??
       (!readOnly && !content.blocks.length && !content.eyebrow && !content.deck
@@ -165,8 +137,10 @@ export function Blocks({
   const update = (id: string, change: (block: Block) => Block, key?: string) =>
     onChange(
       (latest) => {
-        const value = masthead(latest).some((entry) => entry.block.id === id)
-          ? promote(latest)
+        const value = mastheadRows(latest).some(
+          (entry) => entry.block.id === id,
+        )
+          ? promoteMasthead(latest)
           : latest;
         return {
           ...value,
@@ -194,8 +168,10 @@ export function Blocks({
     if (kind === 'heading') block.preset = 'heading';
     if (kind === 'spacer') block.padding = 24;
     onChange((latest) => {
-      const value = masthead(latest).some((entry) => entry.block.id === before)
-        ? promote(latest)
+      const value = mastheadRows(latest).some(
+        (entry) => entry.block.id === before,
+      )
+        ? promoteMasthead(latest)
         : latest;
       const items = [...value.blocks];
       const index = items.findIndex((item) => item.id === before);
@@ -210,11 +186,11 @@ export function Blocks({
   };
   const move = (id: string, direction: number) =>
     onChange((latest) => {
-      const opening = masthead(latest);
+      const opening = mastheadRows(latest);
       const needsPromotion =
         opening.some((entry) => entry.block.id === id) ||
         (direction < 0 && latest.blocks[0]?.id === id && opening.length > 0);
-      const value = needsPromotion ? promote(latest) : latest;
+      const value = needsPromotion ? promoteMasthead(latest) : latest;
       const items = [...value.blocks];
       const index = items.findIndex((block) => block.id === id);
       if (
@@ -229,7 +205,7 @@ export function Blocks({
     });
   const remove = (id: string) => {
     onChange((latest) => {
-      const field = masthead(latest).find(
+      const field = mastheadRows(latest).find(
         (entry) => entry.block.id === id,
       )?.field;
       return field
@@ -417,7 +393,7 @@ export function Blocks({
                             disabled={!!field && !canPromote}
                             label={'Ask assistant about ' + target}
                             onClick={() => {
-                              if (field) onChange(promote);
+                              if (field) onChange(promoteMasthead);
                               onAssist(block.id);
                             }}
                           >
@@ -679,7 +655,11 @@ export function Blocks({
           block={convert}
           theme={theme}
           primaryDisplay={
-            convert.id === displayId || convert.id === mastheadIds.title
+            convert.id === displayId ||
+            opening.some(
+              ({ field, block }) =>
+                field.key === 'title' && block.id === convert.id,
+            )
           }
           mobile={mobile}
           onClose={() => setConvert(undefined)}

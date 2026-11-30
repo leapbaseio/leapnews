@@ -626,3 +626,53 @@ test('reorders an existing masthead, reopens it and previews the selected device
     frame('Desktop').getByRole('heading', { name: issue.subject }),
   ).toHaveCSS('font-size', issue.theme.titleSize + 'px');
 });
+
+test('keeps one copy of each opening line when stale editors move and rewrite it', async ({
+  page,
+  context,
+  request,
+}) => {
+  const created = await request.post('/api/w/default/issues', {
+    data: { templateId: 'letterpress' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const issue: Issue = await created.json();
+  const url = '/studio/w/default/mail/' + issue.id;
+  const second = await context.newPage();
+  const writer = await context.newPage();
+  const heading = (tab: Page) =>
+    tab.getByRole('textbox', { name: 'Message heading', exact: true });
+  for (const tab of [page, second, writer]) {
+    await tab.goto(url);
+    await expect(heading(tab)).toHaveValue(issue.content.title);
+  }
+  for (const tab of [page, second]) {
+    await heading(tab).focus();
+    await tab
+      .getByRole('button', { name: 'Move message heading down' })
+      .click();
+    await saveIssue(tab);
+  }
+  await expect(second.getByRole('article')).toHaveCount(
+    issue.content.blocks.length + 3,
+  );
+  await heading(writer).fill('The updated print edition');
+  await saveIssue(writer);
+  await writer.reload();
+  await expect(
+    writer
+      .getByRole('heading', { name: 'The updated print edition', level: 1 })
+      .first(),
+  ).toBeVisible();
+  const saved = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + issue.id,
+  );
+  expect(saved.content.title).toBe('');
+  expect(saved.content.blocks.slice(0, 3).map((block) => block.text)).toEqual([
+    issue.content.eyebrow,
+    issue.content.deck,
+    'The updated print edition',
+  ]);
+  expect(saved.content.blocks.slice(3)).toEqual(issue.content.blocks);
+});
