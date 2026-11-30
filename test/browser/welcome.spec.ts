@@ -448,7 +448,9 @@ test('starts a blank automation and only requires explicit opt-in for email adde
   const edit = page.getByRole('link', { name: 'Edit email' }).last();
   const otherTab = await page.context().newPage();
   await otherTab.goto((await edit.getAttribute('href'))!);
-  await otherTab.getByLabel('Message heading').fill('A new live step');
+  await otherTab
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill('A new live step');
   await saveIssue(otherTab);
   await otherTab.close();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
