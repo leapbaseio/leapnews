@@ -144,13 +144,13 @@ export default {
     const { results } = await env.DB.prepare(
       'SELECT id FROM organization ORDER BY id',
     ).all<{ id: string }>();
-    const now = new Date().toISOString();
     const failed: string[] = [];
     for (const { id } of results) {
       try {
         await withWorkspace(env, id, async (bindings) => {
           if (!bindings.RESEND_API_KEY) return;
           await prepareRuntime(bindings, true);
+          const now = new Date().toISOString();
           if (await webhookSigningSecret(bindings.DB))
             await processNotices(bindings.DB, now);
           await runDueWork(bindings.DB, now, 30);
