@@ -93,12 +93,16 @@ test('old subscriber actions and media still belong to the original publication 
   );
   const form = new FormData();
   form.set('file', new Blob([png], { type: 'image/png' }), 'proof.png');
+  const multipart = new Response(form);
   const uploaded = await publicFetch(north + '/images', {
     method: 'POST',
-    headers: { cookie: auth },
-    body: form,
+    headers: {
+      cookie: auth,
+      'content-type': multipart.headers.get('content-type'),
+    },
+    body: await multipart.arrayBuffer(),
   });
-  assert.equal(uploaded.status, 201);
+  assert.equal(uploaded.status, 201, await uploaded.clone().text());
   const { url } = await uploaded.json();
   assert.match(url, /^\/p\/north\/media\//);
   assert.deepEqual(
