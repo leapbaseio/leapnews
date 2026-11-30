@@ -172,7 +172,8 @@ async function handoff(
   const tags = tag ? [{ name: 'delivery', value: tag }] : [];
   if (workspace !== 'default')
     tags.push({ name: 'workspace', value: workspace });
-  const providerKey = workspace === 'default' ? key : workspace + ':' + key;
+  const providerKey =
+    workspace === 'default' ? key : 'workspace-' + workspace + ':' + key;
   const headers = Object.fromEntries(
     Object.entries(allHeaders).filter(([name]) =>
       name.startsWith('List-Unsubscribe'),
