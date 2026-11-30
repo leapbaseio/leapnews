@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Monitor,
   Redo2,
@@ -16,7 +15,8 @@ import { Assistant } from './editor-assistant';
 import { Blocks } from './editor-blocks';
 import { Design } from './editor-design';
 import { SendDialog } from './delivery';
-import { flowPath, issuePath, usePageTitle } from './publication';
+import { issuePath } from './publication';
+import { usePageDetail } from './breadcrumbs';
 import {
   Button,
   Feedback,
@@ -85,8 +85,13 @@ function IssueEditor({
     !!settings.data?.assistantProvider &&
     settings.data.assistantEnabled !== false &&
     !!settings.data.assistantAvailable;
-  const back = issue.flowId ? flowPath(issue.flowId) : '/studio/mail';
-  usePageTitle(issue.subject || 'Untitled issue');
+  usePageDetail({
+    title: issue.subject || 'Untitled issue',
+    flowId: issue.flowId,
+    flowName: issue.flowName,
+    beforeLeave:
+      !readOnly && draft.saveState !== 'saved' ? draft.flush : undefined,
+  });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if (
@@ -121,33 +126,6 @@ function IssueEditor({
       <header className="issue-bar">
         <div className="issue-identity">
           {navigation}
-          <Link
-            href={back}
-            className="icon-button"
-            aria-label={issue.flowId ? 'Back to flow' : 'All campaigns'}
-            title={issue.flowId ? 'Back to flow' : 'All campaigns'}
-            onClick={(event) => {
-              if (
-                readOnly ||
-                draft.saveState === 'saved' ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.altKey ||
-                event.shiftKey
-              )
-                return;
-              event.preventDefault();
-              void draft
-                .flush()
-                .then(() => navigate(back))
-                .catch(() => undefined);
-            }}
-          >
-            <ArrowLeft size={16} />
-          </Link>
-          <span className="issue-kind">{issue.flowId ? 'Flow' : 'Mail'}</span>
-          <h1 title={issue.subject}>{issue.subject || 'Untitled issue'}</h1>
           <span className="save-state" role="status">
             {
               {

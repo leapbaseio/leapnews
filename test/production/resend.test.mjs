@@ -789,6 +789,16 @@ test('live setup provisions signed events, installs layouts, and excludes simula
   });
   const initial = await read('/api/tracking');
   assert.equal(initial.source, null);
+  const flow = await read('/api/flows', {
+    name: 'Sender setup check',
+    audienceId: (await read('/api/audiences'))[0].id,
+    starter: 'welcome',
+  });
+  const flowPath = '/api/flows/' + flow.id;
+  const activate = () =>
+    post(flowPath, { status: 'live', revision: flow.revision }, 'PATCH');
+  assert.match(flow.steps[0].emailProblem, /Resend webhook/i);
+  assert.equal((await activate()).status, 409);
   assert.equal(initial.endpoint, origin + '/api/resend/webhook');
   assert.equal(
     (
@@ -818,6 +828,7 @@ test('live setup provisions signed events, installs layouts, and excludes simula
     'diagnostics@example.net',
   ]);
   controls.domainStatus = 403;
+  assert.equal((await read(flowPath)).steps[0].emailProblem, null);
   const checks = await read(started.path + '/preflight');
   assert.equal(
     checks.checks.find((row) => row.label === 'Sender and domain').status,
@@ -842,6 +853,8 @@ test('live setup provisions signed events, installs layouts, and excludes simula
       .bind(past, started.issue.id),
   ]);
   controls.domainStatus = 503;
+  assert.match((await read(flowPath)).steps[0].emailProblem, /503/);
+  assert.equal((await activate()).status, 409);
   await f.cron();
   const waiting = await read(started.path);
   assert.equal(waiting.status, 'scheduled');

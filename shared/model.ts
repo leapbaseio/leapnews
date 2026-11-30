@@ -69,6 +69,7 @@ export interface Issue {
   updatedAt: string;
   scheduledSenderEmail?: string;
   flowId?: string | null;
+  flowName?: string;
   inactivityDays?: number;
   deliveryDetail?: string | null;
   deliveryPartial?: boolean;

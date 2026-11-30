@@ -1,11 +1,12 @@
 import { SearchInput } from './input-controls';
 import { Select, Option } from './select';
 import { lazy, Suspense, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Clock3, Send } from 'lucide-react';
+import { ArrowRight, Clock3, Send } from 'lucide-react';
 import type { Issue } from '../shared/model';
 import { dateLabel, localDateTime, localPath, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
-import { CampaignStatus, issuePath, usePageTitle } from './publication';
+import { CampaignStatus, issuePath } from './publication';
+import { usePageDetail } from './breadcrumbs';
 import {
   Button,
   Chip,
@@ -404,7 +405,11 @@ export function Report({ id }: { id: string }) {
   const [query, setQuery] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
   const [retryFrom, setRetryFrom] = useState('');
-  usePageTitle('Delivery results');
+  usePageDetail({
+    title: issue.data ? issue.data.subject || 'Untitled issue' : '',
+    flowId: issue.data?.flowId,
+    flowName: issue.data?.flowName,
+  });
   const counts = report.data?.counts;
   const values = [
     ['total', 'Recipients'],
@@ -447,10 +452,6 @@ export function Report({ id }: { id: string }) {
   if (filter !== 'all') outcomes.add(filter);
   return (
     <>
-      <Link className="text-link back-link" href={issuePath(id)}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        Back to issue
-      </Link>
       <PageHeading
         title={issue.data?.subject || 'Delivery results'}
         actions={

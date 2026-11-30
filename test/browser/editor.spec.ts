@@ -26,6 +26,84 @@ async function openBlock(page: Page, kind: string) {
     .click();
 }
 
+test('stays in the editor when a breadcrumb cannot save, then returns to the parent on retry', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const issueUrl = page.url();
+  const apiPath = '/api/w/default/issues/' + id;
+  const subject = 'Draft before leaving ' + runId;
+  const parent = page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Campaigns' });
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Save temporarily unavailable.' },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(subject);
+  await parent.click();
+  await expect(
+    page.getByText('Save temporarily unavailable.', { exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(issueUrl);
+  await page.unroute('**' + apiPath);
+  await parent.click();
+  await expect(page).toHaveURL('/studio/w/default/mail');
+  expect((await readApi<Issue>(page.request, apiPath)).subject).toBe(subject);
+});
+
+test('an old breadcrumb click cannot redirect after leaving and reopening the same editor', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const url = page.url();
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const apiPath = '/api/w/default/issues/' + id;
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      started.resolve();
+      await hold.promise;
+    }
+    await route.continue();
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(apiPath) &&
+      response.request().method() === 'PATCH',
+  );
+  try {
+    await page
+      .getByRole('textbox', { name: 'Message heading', exact: true })
+      .fill('Waiting to leave');
+    await page
+      .getByRole('navigation', { name: 'Breadcrumb' })
+      .getByRole('link', { name: 'Campaigns' })
+      .click();
+    await started.promise;
+    await openSection(page, 'Templates');
+    await page.goBack();
+    await expect(
+      page.getByRole('textbox', { name: 'Message heading', exact: true }),
+    ).toBeVisible();
+  } finally {
+    hold.resolve();
+  }
+  await (await saved).finished();
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(url);
+});
+
 test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
   request,
