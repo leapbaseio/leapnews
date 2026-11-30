@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useInteractOutside } from 'react-aria/useInteractOutside';
 import { Button as MenuButton } from 'react-aria-components/Button';
 import {
   MenuTrigger,
@@ -9,6 +10,7 @@ import {
 import {
   Check,
   Clock3,
+  Cog,
   Flag,
   Mail,
   MoreHorizontal,
@@ -280,25 +282,42 @@ function NewFlow({
 
 function ActionMenu({
   label,
-  icon,
+  trigger,
+  buttonClass = 'automation-menu-trigger',
   children,
   disabled,
 }: {
   label: string;
-  icon?: ReactNode;
+  trigger?: ReactNode;
+  buttonClass?: string;
   children: ReactNode;
   disabled?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const popover = useRef<HTMLDivElement>(null);
+  useInteractOutside({
+    ref: popover,
+    isDisabled: !open,
+    onInteractOutside: () => {
+      // A tap opens the trigger on release. Finish that press before dismissing.
+      requestAnimationFrame(() => setOpen(false));
+    },
+  });
   return (
-    <MenuTrigger>
+    <MenuTrigger isOpen={open} onOpenChange={setOpen}>
       <MenuButton
-        className={'automation-menu-trigger' + (icon ? ' add-step' : '')}
+        className={buttonClass}
         aria-label={label}
         isDisabled={disabled}
       >
-        {icon || <MoreHorizontal size={16} />}
+        {trigger ?? <MoreHorizontal size={16} aria-hidden="true" />}
       </MenuButton>
-      <Popover className="control-popover automation-menu">
+      <Popover
+        ref={popover}
+        isNonModal
+        placement="bottom end"
+        className="control-popover automation-menu"
+      >
         <Menu aria-label={label}>{children}</Menu>
       </Popover>
     </MenuTrigger>
@@ -434,7 +453,8 @@ export function FlowEditor({ id }: { id: string }) {
       <div className="automation-connector">
         <ActionMenu
           label="Add a step here"
-          icon={<Plus size={14} />}
+          buttonClass="automation-menu-trigger add-step"
+          trigger={<Plus size={14} aria-hidden="true" />}
           disabled={action.busy}
         >
           <MenuItem onAction={() => insert('email')}>Email</MenuItem>
@@ -483,16 +503,7 @@ export function FlowEditor({ id }: { id: string }) {
     <div className="automation-page">
       <header className="automation-toolbar">
         {name === null ? (
-          <h1>
-            <button
-              className="automation-title"
-              disabled={frozen || action.busy}
-              onClick={() => setName(flow.name)}
-            >
-              {flow.name}
-              {!frozen && <Pencil size={13} />}
-            </button>
-          </h1>
+          <h1>{flow.name}</h1>
         ) : (
           <input
             className="automation-name"
@@ -533,16 +544,22 @@ export function FlowEditor({ id }: { id: string }) {
                   : 'Turn on'}
             </Button>
           )}
-          <ActionMenu label="More" disabled={action.busy}>
-            <MenuItem
-              onAction={() => {
-                refresh();
-                setActivity(true);
-              }}
-            >
-              Enrollment activity
-            </MenuItem>
-            <MenuItem onAction={result.refresh}>Refresh</MenuItem>
+          <ActionMenu
+            label="Actions"
+            buttonClass="button button--secondary"
+            trigger={
+              <>
+                <Cog size={16} aria-hidden="true" />
+                Actions
+              </>
+            }
+            disabled={action.busy}
+          >
+            {!frozen && (
+              <MenuItem onAction={() => setName(flow.name)}>
+                Edit title
+              </MenuItem>
+            )}
             {frozen ? (
               <MenuItem onAction={() => void update({ status: 'draft' })}>
                 Restore to draft
@@ -593,6 +610,18 @@ export function FlowEditor({ id }: { id: string }) {
               Each reader enters once, when they confirm.
               {flow.enrolled > 0 && ' The audience is fixed after enrollment.'}
             </small>
+            {flow.enrolled > 0 && (
+              <div className="row-actions">
+                <Button
+                  onClick={() => {
+                    refresh();
+                    setActivity(true);
+                  }}
+                >
+                  View enrollment activity
+                </Button>
+              </div>
+            )}
             {audiences.error && (
               <LoadError error={audiences.error} retry={audiences.refresh} />
             )}

@@ -111,9 +111,37 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     draft.getByText('When someone subscribes to ' + listName),
   ).toBeVisible();
   await draft.getByRole('button', { name: 'Create automation' }).click();
-  await page
-    .getByRole('button', { name: 'Welcome series', exact: true })
-    .click();
+  const actions = page.getByRole('button', { name: 'Actions', exact: true });
+  await expect(
+    page.getByRole('heading', { name: 'Welcome series', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Welcome series', exact: true }),
+  ).toHaveCount(0);
+  const scrollbar = () =>
+    page.evaluate(() => ({
+      overflow: getComputedStyle(document.documentElement).overflowY,
+      width: window.innerWidth - document.documentElement.clientWidth,
+    }));
+  const beforeOpen = await scrollbar();
+  await actions.click();
+  const menu = page.getByRole('menu', { name: 'Actions' });
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Edit title',
+    'Archive',
+  ]);
+  expect(await scrollbar()).toEqual(beforeOpen);
+  await actions.click();
+  await expect(menu).toBeHidden();
+  await actions.click();
+  await page.locator('.topbar').click({ position: { x: 205, y: 5 } });
+  await expect(menu).toBeHidden();
+  await actions.click();
+  await page.keyboard.press('Escape');
+  await expect(actions).toBeFocused();
+  await actions.press('Enter');
+  await menu.getByRole('menuitem', { name: 'Edit title' }).press('Enter');
+  await expect(page.getByLabel('Automation name')).toBeFocused();
   const flowApi = '/api/w/default/flows/' + identifier(page);
   const snapshot = Promise.withResolvers<void>();
   const releaseRead = Promise.withResolvers<void>();
@@ -159,7 +187,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   const sequence = page.getByRole('region', { name: 'Sequence', exact: true });
   await expect(sequence.getByText('Day 7', { exact: true })).toBeVisible();
   await expect(
-    page.getByText('Enrollment activity', { exact: true }),
+    page.getByRole('button', { name: 'View enrollment activity', exact: true }),
   ).toHaveCount(0);
   await expect(sequence.getByText(/0 waiting/)).toHaveCount(0);
   await sequence
@@ -301,8 +329,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   expect(await subjects()).toContain(third);
   expect(await subjects()).toHaveLength(4);
   await page.goto(flowUrl);
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Enrollment activity' }).click();
+  await page.getByRole('button', { name: 'View enrollment activity' }).click();
   await expect(
     rowsFor(page, email).filter({ hasText: /complete/i }),
   ).toHaveCount(1);
@@ -422,7 +449,7 @@ test('starts a blank automation and only requires explicit opt-in for email adde
   await otherTab.close();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(setLive).toBeEnabled();
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await modal(page, 'Archive this automation?')
     .getByRole('button', { name: 'Archive', exact: true })
@@ -431,7 +458,8 @@ test('starts a blank automation and only requires explicit opt-in for email adde
   await expect(
     page.getByRole('button', { name: 'Add a step here' }),
   ).toHaveCount(0);
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions', exact: true }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Restore to draft']);
   await page
     .getByRole('menuitem', { name: 'Restore to draft', exact: true })
     .click();
