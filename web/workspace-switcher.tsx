@@ -1,5 +1,5 @@
 import type { StudioWorkspace } from '../shared/model';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Layers } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { studioSnapshot } from './studio-cache';
 import { Link } from './ui';
@@ -36,8 +36,20 @@ export function WorkspaceSwitcher({
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [open]);
 
+  const workspaceLabel = (
+    <>
+      <Layers className="workspace-icon" size={16} aria-hidden="true" />
+      <span className="workspace-publication">{publication}</span>
+    </>
+  );
   if (workspaces.length < 2)
-    return <span className="workspace-publication">{publication}</span>;
+    return (
+      <div className="workspace-switcher">
+        <div className="workspace-label" title={publication}>
+          {workspaceLabel}
+        </div>
+      </div>
+    );
 
   return (
     <div
@@ -61,10 +73,15 @@ export function WorkspaceSwitcher({
         aria-label={publication + ', switch workspace'}
         aria-expanded={open}
         aria-controls={menuId}
+        title={publication}
         onClick={() => setOpen(!open)}
       >
-        <span className="workspace-publication">{publication}</span>
-        <ChevronDown size={14} aria-hidden="true" />
+        {workspaceLabel}
+        <ChevronDown
+          className="workspace-chevron"
+          size={14}
+          aria-hidden="true"
+        />
       </button>
       <div className="workspace-options" id={menuId} ref={menu} hidden={!open}>
         {workspaces.map((membership) => {

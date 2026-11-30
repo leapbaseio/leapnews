@@ -29,7 +29,7 @@ export function StudioWordmark() {
     <span className="studio-wordmark">
       <img src="/brand/monogram.svg" alt="" width={28} height={26} />
       <span className="studio-wordmark-text">
-        <span>leapbase</span>
+        <span className="studio-wordmark-name">leapbase</span>
         <span className="studio-wordmark-divider" aria-hidden="true" />
         <span className="studio-wordmark-product">News</span>
       </span>

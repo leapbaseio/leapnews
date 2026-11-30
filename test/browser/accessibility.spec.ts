@@ -81,14 +81,37 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await expectAlignedHeader(page);
   await expect(page.locator('.topbar')).not.toContainText(/local simulation/i);
   const brandCenters = await page
-    .locator('.studio-wordmark-text > span')
-    .evaluateAll((parts) =>
-      parts.map((part) => {
-        const box = part.getBoundingClientRect();
-        return box.top + box.height / 2;
-      }),
-    );
-  expect(Math.max(...brandCenters) - Math.min(...brandCenters)).toBeLessThan(1);
+    .locator('.sidebar .studio-wordmark')
+    .evaluate((brand) => {
+      const measure = document.createElement('canvas').getContext('2d')!;
+      const centerOfLettering = (part: Element) => {
+        const style = getComputedStyle(part);
+        measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const metrics = measure.measureText(part.textContent!);
+        const text = document.createRange();
+        text.selectNodeContents(part);
+        const baseline =
+          text.getBoundingClientRect().top + metrics.fontBoundingBoxAscent;
+        return (
+          baseline +
+          (metrics.actualBoundingBoxDescent - metrics.actualBoundingBoxAscent) /
+            2
+        );
+      };
+      const divider = brand
+        .querySelector('.studio-wordmark-divider')!
+        .getBoundingClientRect();
+      const mark = brand.querySelector('img')!.getBoundingClientRect();
+      return [
+        mark.top + mark.height / 2,
+        centerOfLettering(brand.querySelector('.studio-wordmark-name')!),
+        divider.top + divider.height / 2,
+        centerOfLettering(brand.querySelector('.studio-wordmark-product')!),
+      ];
+    });
+  expect(Math.max(...brandCenters) - Math.min(...brandCenters)).toBeLessThan(
+    1.5,
+  );
   const header = await page.locator('.topbar').boundingBox();
   await page.screenshot({
     path: testInfo.outputPath('studio-header.png'),

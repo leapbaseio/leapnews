@@ -34,8 +34,9 @@ test('legacy Studio links open an accessible workspace and single memberships sh
   await expect(page).toHaveURL('/studio/w/north/mail');
   await expect(page.getByRole('heading', { name: 'Campaigns' })).toBeVisible();
   await expect(
-    page.locator('.topbar').getByText('North Journal'),
+    page.locator('.sidebar').getByText('North Journal'),
   ).toBeVisible();
+  await expect(page.locator('.topbar')).not.toContainText('North Journal');
   await expect(switcher(page, 'North Journal')).toHaveCount(0);
   await expect(
     navigation(page).getByRole('link', { name: 'Settings' }),
@@ -47,6 +48,41 @@ test('legacy Studio links open an accessible workspace and single memberships sh
   expect(
     (await page.goto('/studio/w/default/mail/issue-shelf'))?.status(),
   ).toBe(403);
+});
+
+test('keeps the sidebar switcher usable with the rail collapsed and on mobile', async ({
+  context,
+  page,
+}) => {
+  await memberships(context, 'both');
+  await page.goto('/studio/w/default/templates');
+  const sidebar = page.locator('.sidebar');
+  const option = sidebar.getByRole('link', {
+    name: 'North Journal',
+    exact: true,
+  });
+  const current = sidebar.getByRole('button', {
+    name: 'The Fieldnotes, switch workspace',
+  });
+  await expect(current).toBeVisible();
+  await expect(page.locator('.topbar')).not.toContainText('The Fieldnotes');
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await current.click();
+  await expect(option).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(current).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await current.click();
+  await expect(option).toBeInViewport();
+  await option.click();
+  await expect(page).toHaveURL('/studio/w/north/templates');
+  await expect(
+    sidebar.getByRole('button', { name: 'North Journal, switch workspace' }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
 });
 
 test('switching workspaces isolates late campaign reads, exports, previews, and signup links', async ({

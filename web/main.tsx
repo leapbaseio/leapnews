@@ -235,7 +235,12 @@ function Studio({
             <Menu size={16} />
             Menu
           </button>
-          <span className="rail-label">Workspace</span>
+          <WorkspaceSwitcher
+            route={route}
+            section={current?.path ?? '/studio/mail'}
+            publication={publication}
+            workspaces={workspaces}
+          />
           <nav id="workspace-nav" className="sidebar-nav" aria-label="Studio">
             {nav.map(({ path: itemPath, title, icon: Icon }) => (
               <Link
@@ -275,15 +280,6 @@ function Studio({
                   <PanelLeftClose size={17} />
                 )}
               </IconButton>
-              <WorkspaceSwitcher
-                route={route}
-                section={current?.path ?? '/studio/mail'}
-                publication={publication}
-                workspaces={workspaces}
-              />
-              <span className="breadcrumb-slash" aria-hidden="true">
-                /
-              </span>
               <strong>{active}</strong>
             </div>
             <div className="topbar-actions">
