@@ -2,7 +2,6 @@
 .automation-toolbar,
 .automation-tools,
 .automation-card-title,
-.automation-wait-row,
 .automation-footer {
   display: flex;
   align-items: center;
@@ -228,6 +227,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -358,8 +358,13 @@
   background: var(--sheet);
 }
 .automation-wait-row {
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(28px, 1fr) auto minmax(28px, 1fr);
+  align-items: center;
   gap: 4px;
+}
+.automation-wait-row > :first-child {
+  grid-column: 2;
 }
 .automation-wait,
 .automation-end {
@@ -384,6 +389,7 @@ button.automation-wait {
 .automation-wait-form {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   flex-wrap: wrap;
 }
