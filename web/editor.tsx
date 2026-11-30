@@ -468,8 +468,12 @@ function Preview({
   };
   const result = useData(
     () =>
-      request<{ html: string }>('/api/preview', 'POST', { issue, recipient }),
-    JSON.stringify(authored(issue)),
+      request<{ html: string }>('/api/preview', 'POST', {
+        issue,
+        recipient,
+        device,
+      }),
+    device + JSON.stringify(authored(issue)),
   );
   const frame = useRef<HTMLIFrameElement>(null);
   const observer = useRef<ResizeObserver | null>(null);

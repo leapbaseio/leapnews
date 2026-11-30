@@ -205,10 +205,18 @@ core.post('/api/preview', async (c) => {
       ? previewKeepLink
       : undefined;
   return c.json({
-    html: renderEmail(issue, await getSettings(c.env.DB), recipient, {
-      origin,
-      keep,
-    }),
+    html: renderEmail(
+      issue,
+      await getSettings(c.env.DB),
+      recipient,
+      {
+        origin,
+        keep,
+      },
+      input.device === 'desktop' || input.device === 'mobile'
+        ? input.device
+        : undefined,
+    ),
   });
 });
 core.get('/api/templates', async (c) => c.json(await listTemplates(c.env.DB)));
