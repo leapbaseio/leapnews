@@ -27,6 +27,16 @@ test('workspace migration preserves installed publication and identity records',
       VALUES('delivery-1','issue-shelf','fieldnotes-readers','sample-mira','broadcast','mira@example.test',
         'fixture-optout-mira','existing-keep','{}','accepted','receipt-1','2030-04-01');
     INSERT INTO provider_events VALUES('event-1','delivery-1','delivered','2030-04-01','2030-04-01','receive-1');
+    UPDATE issues SET status='scheduled',scheduled_at='2030-04-17' WHERE id='issue-print-table';
+    INSERT INTO issue_schedules(issue_id,job_id,audience_id,sender_email,origin,at)
+      VALUES('issue-print-table','booking-1','fieldnotes-readers','letters@example.org','https://news.example.org','2030-04-17');
+    INSERT INTO delivery_jobs(id,kind,ref,due_at) VALUES
+      ('booking-1','schedule','issue-print-table','2030-04-17');
+    INSERT INTO deliveries
+      (id,issue_id,audience_id,member_id,kind,email,unsubscribe_token,snapshot,status,attempts,resend_key,first_attempt_at,html,headers,created_at)
+      VALUES('delivery-2','issue-shelf','fieldnotes-readers','sample-theo','broadcast','theo@example.test',
+        'fixture-optout-theo','{}','uncertain',1,'existing-retry-key','2030-04-14','<p>Existing copy</p>','{"To":"theo@example.test"}','2030-04-14');
+    UPDATE delivery_jobs SET due_at='2030-04-15' WHERE id='delivery-delivery-2';
     UPDATE settings SET logo='/media/existing-logo.png' WHERE id=1;
   `);
   const tables = db

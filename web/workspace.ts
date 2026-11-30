@@ -1,13 +1,7 @@
 import { createContext, useContext } from 'react';
-import type { StudioOperator } from '../shared/model';
+import type { StudioWorkspace } from '../shared/model';
 
-export interface WorkspaceMembership {
-  id: string;
-  publication: string;
-  role: StudioOperator['role'];
-}
-
-export const WorkspaceContext = createContext<WorkspaceMembership | null>(null);
+export const WorkspaceContext = createContext<StudioWorkspace | null>(null);
 
 export function useWorkspace() {
   const workspace = useContext(WorkspaceContext);

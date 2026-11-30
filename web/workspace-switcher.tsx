@@ -1,12 +1,9 @@
+import type { StudioWorkspace } from '../shared/model';
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { studioSnapshot } from './studio-cache';
 import { Link } from './ui';
-import {
-  useWorkspace,
-  workspaceStudioPath,
-  type WorkspaceMembership,
-} from './workspace';
+import { useWorkspace, workspaceStudioPath } from './workspace';
 
 export function WorkspaceSwitcher({
   route,
@@ -17,7 +14,7 @@ export function WorkspaceSwitcher({
   route: string;
   section: string;
   publication: string;
-  workspaces: WorkspaceMembership[];
+  workspaces: StudioWorkspace[];
 }) {
   const { id } = useWorkspace();
   const [open, setOpen] = useState(false);

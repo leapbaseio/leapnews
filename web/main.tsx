@@ -1,3 +1,4 @@
+import type { StudioWorkspace } from '../shared/model';
 import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -27,7 +28,6 @@ import {
   useWorkspace,
   workspaceRoute,
   workspaceStudioPath,
-  type WorkspaceMembership,
 } from './workspace';
 import {
   readStudioPreference,
@@ -67,7 +67,7 @@ function App() {
   const path = url.pathname.replace(/\/$/, '') || '/';
   const scoped = workspaceRoute(path);
   const workspaces = useData(() =>
-    globalApi<WorkspaceMembership[]>('/api/studio/workspaces'),
+    globalApi<StudioWorkspace[]>('/api/studio/workspaces'),
   );
   const { data, refresh } = workspaces;
   const fallback = data?.find(({ id }) => id === 'default') ?? data?.[0];
@@ -159,7 +159,7 @@ function Studio({
   route: string;
   path: string;
   search: string;
-  workspaces: WorkspaceMembership[];
+  workspaces: StudioWorkspace[];
 }) {
   const main = useRef<HTMLElement>(null);
   const workspace = useWorkspace();
