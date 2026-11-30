@@ -243,3 +243,67 @@ test('a publication without a Resend key can edit drafts and cannot hand off mai
     0,
   );
 });
+
+test('enabling workspace sender limits preserves a frozen legacy handoff and rejects a second From address', async (t) => {
+  const f = await fixture(t, { workspace: true });
+  await f.read(
+    '/api/settings',
+    { senderName: 'Fieldnotes, Inc.', senderEmail: 'letters@example.org' },
+    'PATCH',
+  );
+  const [original, north] = await Promise.all([
+    campaign(f, 'default', f.db),
+    campaign(f, 'north', f.northDb),
+  ]);
+
+  // This payload was frozen and accepted by Resend before workspace sender lists existed.
+  // Locally the original response was lost, so the same provider key and bytes must be replayed.
+  const from = 'Fieldnotes, Inc. <letters@example.org>';
+  const subject = 'Prior edition';
+  const html = '<p>Original saved copy.</p>';
+  const headers = {
+    'List-Unsubscribe': '<https://newsletter.example.org/unsubscribe/original>',
+  };
+  const key = 'same-delivery';
+  const receipt = randomUUID();
+  const prior = {
+    from,
+    to: [reader],
+    subject,
+    html,
+    headers,
+    tags: [{ name: 'delivery', value: key }],
+  };
+  f.captured.set(key, { id: receipt, body: prior });
+  const stageRetry = (db, from) =>
+    db
+      .prepare(
+        "UPDATE deliveries SET status='uncertain',attempts=1,cycle_attempts=1,first_attempt_at=?,subject=?,html=?,headers=? WHERE id=?",
+      )
+      .bind(
+        new Date().toISOString(),
+        subject,
+        html,
+        JSON.stringify({ From: from, To: reader, ...headers }),
+        key,
+      )
+      .run();
+  await Promise.all([
+    stageRetry(f.db, from),
+    stageRetry(
+      f.northDb,
+      'letters@example.org, North Journal <letters@north.example.org>',
+    ),
+  ]);
+  await f.cron();
+  assert.deepEqual(f.attempts, [
+    { body: prior, key, providerKey: 'fixture-only' },
+  ]);
+  assert.equal(
+    (await f.read(original + '/report')).recipients[0].providerId,
+    receipt,
+  );
+  const rejected = (await f.read(north + '/report')).recipients[0];
+  assert.equal(rejected.providerId, null);
+  assert.match(rejected.detail, /not assigned/);
+});

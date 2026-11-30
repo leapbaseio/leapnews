@@ -112,6 +112,14 @@ function retryDelay(headers: Headers, now: number) {
   );
 }
 
+export function formatPublicationSender(name: string, email: string): string {
+  const displayName = name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  const quoted = /[,<>@"\\;:()\[\]]/.test(displayName)
+    ? '"' + displayName.replace(/["\\]/g, '\\$&') + '"'
+    : displayName;
+  return quoted + ' <' + email + '>';
+}
+
 export type Envelope = { subject: string; html: string; headers: string };
 export function sendViaResend(
   db: D1Database,
@@ -138,17 +146,16 @@ async function handoff(
   tag?: string,
 ): Promise<Handoff> {
   const {
-    From: sender,
+    From: from,
     To: to,
     ...allHeaders
   } = JSON.parse(envelope.headers) as Record<string, string>;
   const workspace = currentWorkspace()?.id ?? 'default';
-  let from = sender;
   if (studio) {
     if (
       workspace !== 'default' ||
-      !validEmail(sender) ||
-      liveMail()?.STUDIO_AUTH_FROM !== sender
+      !validEmail(from) ||
+      liveMail()?.STUDIO_AUTH_FROM !== from
     )
       return {
         state: 'failed',
@@ -159,15 +166,17 @@ async function handoff(
     liveMail()?.RESEND_SENDER_DOMAINS !== undefined
   ) {
     // The database stores the exact envelope used for retries. Authorize it again at handoff.
-    const parts = /^(.*) <([^<>]+)>$/.exec(sender);
-    if (!parts || !senderDomainAllowed(parts[2]))
+    // Old envelopes may use an unquoted display name such as "Fieldnotes, Inc.".
+    // An unquoted name must never introduce another email address or angle mailbox.
+    const parts =
+      /^(?:"(?:[^"\\\x00-\x1f\x7f]|\\["\\])*"|[^<>@\x00-\x1f\x7f]+) <([^<>\s]+)>$/.exec(
+        from,
+      );
+    if (!parts || !senderDomainAllowed(parts[1]))
       return {
         state: 'failed',
         detail: 'This sender domain is not assigned to this workspace.',
       };
-    // Quote a display name containing address-list syntax to keep a single From mailbox.
-    if (/[,<>@"\\;:()\[\]]/.test(parts[1]))
-      from = '"' + parts[1].replace(/["\\]/g, '\\$&') + '" <' + parts[2] + '>';
   }
   const tags = tag ? [{ name: 'delivery', value: tag }] : [];
   if (workspace !== 'default')

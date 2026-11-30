@@ -1,6 +1,7 @@
 import { publicPath } from '../workspace';
 import { renderEmail, renderSubject } from '../core/render';
 import {
+  formatPublicationSender,
   liveMail,
   publicationOrigin,
   reserveResendSlot,
@@ -37,7 +38,6 @@ export const faultModes = [
   'none',
 ] as const;
 type FaultMode = (typeof faultModes)[number];
-const escapeHeader = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 const receiptId = (id: string) => 'local-' + id;
 const actionUrl = (origin: string, path: string, token: string) =>
   new URL(publicPath(path + encodeURIComponent(token)), origin).href;
@@ -51,7 +51,7 @@ function renderPayload(
   capture = true,
 ) {
   const headers: Record<string, string> = {
-    From: `${escapeHeader(snapshot.sender.name)} <${snapshot.sender.email}>`,
+    From: formatPublicationSender(snapshot.sender.name, snapshot.sender.email),
     To: recipient.email,
     'List-Unsubscribe': `<${unsubscribe}>`,
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
