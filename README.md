@@ -8,13 +8,13 @@
 
 ## Self-host
 
-LeapNews uses Resend for sign-in codes, invitations, confirmations, test emails and newsletter delivery. Each teammate has a Better Auth account. The optional OpenAI assistant uses your API key. GitHub Sources uses a read-only GitHub App to retrieve real commits. Audience imports support CSV.
+LeapNews uses Resend for first-passkey setup codes, invitations, confirmations, test emails and newsletter delivery. Each teammate has a Better Auth account. The optional OpenAI assistant uses your API key. GitHub Sources uses a read-only GitHub App to retrieve real commits. Audience imports support CSV.
 
 Follow the [deployment guide](docs/production-mail.md) to create the Cloudflare resources, apply migrations, register the first owner and connect a verified sender. For another organization, follow the [workspace provisioning guide](docs/provisioning.md). Use Node.js 22.13 or newer.
 
 ## Run locally
 
-The local server uses the same sign-in and delivery as the hosted studio. Use a development Resend sender and an inbox you control. Put `RESEND_API_KEY`, `STUDIO_AUTH_FROM` and a random `BETTER_AUTH_SECRET` of at least 32 characters in a git-ignored `.dev.vars` file. The local origin defaults to `https://127.0.0.1:8846`.
+The local server uses the same sign-in and delivery as the hosted studio. Use a development Resend sender and an inbox you control. Put `RESEND_API_KEY`, `STUDIO_AUTH_FROM` and a random `BETTER_AUTH_SECRET` of at least 32 characters in a git-ignored `.dev.vars` file. The local origin defaults to `http://localhost:8846`.
 
 ```sh
 npm ci
@@ -23,7 +23,7 @@ node scripts/provision-workspace.mjs --config wrangler.jsonc --local --workspace
 npm start
 ```
 
-Replace the example owner address with your own. Open [studio sign-in](https://127.0.0.1:8846/sign-in) and enter the code sent to that address. Wrangler uses a local development certificate. The local D1 database and uploads are separate from the hosted publication. Cloudflare runs the scheduler automatically on hosted installations. A public HTTPS endpoint is required for Resend delivery events.
+Replace the example owner address with your own. Open [studio sign-in](http://localhost:8846/sign-in) and choose **Set up my first passkey**. Verify your email, create a passkey with your device, then use **Sign in with a passkey** on future visits. **Settings → Account → Passkeys** lets you add an optional backup on a second device or security key. Once enrolled, you need a registered passkey to sign in. Local passkeys belong to localhost. Enroll separately on the production hostname. The local D1 database and uploads are separate from the hosted publication. Cloudflare runs the scheduler automatically on hosted installations. A public HTTPS endpoint is required for Resend delivery events.
 
 ## Development
 

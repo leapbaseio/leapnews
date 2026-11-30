@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFile, readdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -34,6 +35,8 @@ export async function fixture(
     northResendKey = true,
     studioConnections = false,
     beforeWorkspaceMigration,
+    origin = 'https://newsletter.example.org',
+    assetService,
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'leapnews-resend-'));
@@ -94,11 +97,10 @@ export async function fixture(
   };
   const secret = 'whsec_' + randomBytes(32).toString('base64');
   const northSecret = 'whsec_' + randomBytes(32).toString('base64');
-  const origin = 'https://newsletter.example.org';
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       host: '127.0.0.1',
-      port: 0,
+      port: Number(new URL(origin).port),
       cf: false,
       workers: [
         {
@@ -121,13 +123,15 @@ export async function fixture(
           d1Databases: workspace ? ['DB', 'WS_NORTH_DB'] : ['DB'],
           r2Buckets: workspace ? ['IMAGES', 'WS_NORTH_IMAGES'] : ['IMAGES'],
           serviceBindings: {
-            ASSETS: () =>
-              new WorkerResponse('<!doctype html><title>Studio</title>', {
-                headers: {
-                  'Content-Type': 'text/html',
-                  'Cache-Control': 'public, max-age=0, must-revalidate',
-                },
-              }),
+            ASSETS:
+              assetService ??
+              (() =>
+                new WorkerResponse('<!doctype html><title>Studio</title>', {
+                  headers: {
+                    'Content-Type': 'text/html',
+                    'Cache-Control': 'public, max-age=0, must-revalidate',
+                  },
+                })),
           },
           bindings: {
             ...(mailMode && { MAIL_MODE: mailMode }),
@@ -295,7 +299,7 @@ export async function fixture(
               key = req.headers.get('Idempotency-Key');
             assert.ok(key);
             if (
-              body.subject === 'Your LeapNews sign-in code' ||
+              body.subject === 'Your LeapNews setup code' ||
               body.subject === 'You’re invited to the LeapNews studio'
             ) {
               controls.authMail.push(body);
@@ -400,7 +404,7 @@ export async function fixture(
       code: invitation.match(/<strong>([A-Z0-9]{12})<\/strong>/)[1],
     };
   };
-  const confirm = (token) => account('/api/studio/confirm', { token });
+  const verifyCode = (token) => account('/api/studio/confirm', { token });
   const sessionToken = (response) => {
     assert.equal(response.ok, true);
     const cookie = response.headers
@@ -409,9 +413,76 @@ export async function fixture(
     assert.match(cookie, /Secure/i);
     return cookie.split(';')[0];
   };
-  if (!authenticate) return { mf, db, origin, controls, attempts };
+  if (!authenticate) return { mf, db, origin, controls, attempts, owner, link };
   const issued = await account('/api/studio/sign-in', { email: owner });
   assert.equal(issued.status, 200, await issued.text());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route(origin + '/', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<title>Studio passkey test</title>',
+    }),
+  );
+  await page.goto(origin);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const deviceOptions = {
+    protocol: 'ctap2',
+    transport: 'internal',
+    hasResidentKey: true,
+    hasUserVerification: true,
+    isUserVerified: true,
+  };
+  const addDevice = () =>
+    cdp.send('WebAuthn.addVirtualAuthenticator', { options: deviceOptions });
+  const device = await addDevice();
+  async function ceremony(mode, cookie = '', name = 'First passkey') {
+    const path = '/api/studio/passkeys/' + mode;
+    const options = await account(path + '/options', {}, cookie);
+    assert.equal(options.status, 200, await options.clone().text());
+    const challenge = options.headers
+      .getSetCookie()
+      .map((item) => item.split(';')[0]);
+    const response = await page.evaluate(
+      async ({ mode, optionsJSON }) => {
+        if (mode === 'register')
+          return (
+            await navigator.credentials.create({
+              publicKey:
+                PublicKeyCredential.parseCreationOptionsFromJSON(optionsJSON),
+            })
+          ).toJSON();
+        return (
+          await navigator.credentials.get({
+            publicKey:
+              PublicKeyCredential.parseRequestOptionsFromJSON(optionsJSON),
+          })
+        ).toJSON();
+      },
+      { mode, optionsJSON: await options.json() },
+    );
+    return account(
+      path,
+      { response, name },
+      [cookie, ...challenge].filter(Boolean).join('; '),
+    );
+  }
+  const confirm = async (token) => {
+    const setup = await verifyCode(token);
+    if (!setup.ok) return setup;
+    const cookie = sessionToken(setup);
+    const locked = await mf.dispatchFetch(origin + '/api/studio/workspaces', {
+      headers: { cookie },
+    });
+    assert.equal(
+      locked.status,
+      401,
+      'Email verification alone cannot open the studio',
+    );
+    return ceremony('register', cookie);
+  };
   const auth = sessionToken(await confirm(link(owner).code));
   const post = (path, input, method = 'POST', headers = {}) =>
     mf.dispatchFetch(origin + path, {
@@ -449,6 +520,11 @@ export async function fixture(
     read,
     cron,
     account,
+    verifyCode,
+    ceremony,
+    cdp,
+    device,
+    addDevice,
     confirm,
     link,
     sessionToken,

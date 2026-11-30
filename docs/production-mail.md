@@ -16,14 +16,14 @@ cp wrangler.jsonc wrangler.production.local.jsonc
 
 Use your own resource names. If Wrangler offers to bind a new resource automatically, choose to configure the binding yourself. Edit the git-ignored `wrangler.production.local.jsonc` under `env.production`.
 
-| Setting                 | Value                                                                       |
-| ----------------------- | --------------------------------------------------------------------------- |
-| `name`                  | Your Cloudflare Worker name                                                 |
-| `d1_databases`          | The database name and returned ID for the `DB` binding                      |
-| `r2_buckets`            | The bucket name for the `IMAGES` binding                                    |
-| `routes[0].pattern`     | Your Cloudflare custom hostname, with `custom_domain` set to `true`         |
-| `vars.PUBLIC_ORIGIN`    | The same hostname as an HTTPS origin without a path                         |
-| `vars.STUDIO_AUTH_FROM` | An address on your Resend-verified domain for sign-in codes and invitations |
+| Setting                 | Value                                                                     |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `name`                  | Your Cloudflare Worker name                                               |
+| `d1_databases`          | The database name and returned ID for the `DB` binding                    |
+| `r2_buckets`            | The bucket name for the `IMAGES` binding                                  |
+| `routes[0].pattern`     | Your Cloudflare custom hostname, with `custom_domain` set to `true`       |
+| `vars.PUBLIC_ORIGIN`    | The same hostname as an HTTPS origin without a path                       |
+| `vars.STUDIO_AUTH_FROM` | An address on your Resend-verified domain for setup codes and invitations |
 
 This setup creates the original publication, named `default` in the installation registry. To add another publication, follow the [workspace provisioning guide](provisioning.md).
 
@@ -54,10 +54,10 @@ Enter secret values at the prompts. Use a randomly generated secret of at least 
 
 ## Finish setup in the studio
 
-1. Open `/sign-in` on your HTTPS origin. Request a code with the owner's email and enter the code from that mailbox.
+1. Open `/sign-in` on your HTTPS origin. Choose **Set up my first passkey**, verify the owner's email with the setup code, then create a passkey when the browser prompts. Existing owners and editors enroll on their existing accounts. Returning operators choose **Sign in with a passkey**.
 2. In **Settings**, replace the initial Fieldnotes publication details and sample senders with your own name, footer, and verified sender. Set the intended audience before sharing the public signup link.
 3. In **Settings → Integrations**, open **Manage** on Resend and choose **Connect Resend webhook** if your Resend key can manage webhooks. For manual setup, copy the endpoint and event list into Resend, then save its signing secret in the studio. You can instead set `RESEND_WEBHOOK_SECRET` as a Worker secret, which takes precedence. Protect D1 backups that contain a studio-managed signing secret.
-4. Use **Settings → Team** to invite teammates. Have each teammate request a sign-in code with the invited address.
+4. Use **Settings → Team** to invite teammates. First-time teammates use their emailed setup code to enroll. Teammates with a passkey sign in to join the workspace.
 5. Send a test from a campaign to your own mailbox. After confirming inbox arrival, use a test audience to verify that signed delivery events reach the studio and appear in the campaign report. Enable open and click tracking in Resend and the studio if you want engagement reporting.
 
 **Accepted** means Resend issued a receipt. **Delivered** means the Worker received a signed delivery event. Each workspace has its own request-rate gate for campaign copies, welcome emails, confirmations and tests. Each cron run per workspace processes up to 30 delivery and automation jobs and up to 20 confirmation notices, so larger campaigns drain across several ticks. Resend throttling pauses subsequent handoffs for the provider’s wait. Quota exhaustion is reported as a definite failure. A campaign with failed or uncertain copies shows **Partial send** when some recipients were accepted.
@@ -137,7 +137,7 @@ delivery event.
 
 Existing Worker-managed connections display **Managed by your installation**
 and take precedence. When setting up a fresh installation, set
-`STUDIO_RESEND_API_KEY` for sign-in codes and invitations and leave the publication
+`STUDIO_RESEND_API_KEY` for setup codes and invitations and leave the publication
 `RESEND_API_KEY` unset if its owner will connect Resend in the studio. Existing
 installations can keep their sign-in fallback through `RESEND_API_KEY`. An explicit
 workspace sender-domain list remains authoritative for studio-managed sends.

@@ -39,7 +39,8 @@ import {
 import { AudiencePage } from './audience';
 import { Automations, FlowEditor, Report } from './delivery';
 import { SettingsPage } from './settings';
-import { StudioAccount, StudioSignIn } from './studio-accounts';
+import { StudioAccount } from './studio-accounts';
+import { StudioSignIn } from './studio-passkeys';
 import { globalApi, workspaceAccessEvent } from './api';
 import { retainWorkspaceReads } from './studio-cache';
 import { useStudioData } from './studio-data';
@@ -306,6 +307,7 @@ function Studio({
   else if (parts[1] === 'settings')
     content = (
       <SettingsPage
+        search={search}
         tab={id}
         workspaces={workspaces}
         theme={theme}
@@ -417,14 +419,12 @@ function Studio({
   );
 }
 
-const signInPath =
-  location.pathname === '/sign-in' || location.pathname === '/sign-in/confirm';
+const signInPath = [
+  '/sign-in',
+  '/sign-in/setup',
+  '/sign-in/confirm',
+  '/sign-in/passkey',
+].includes(location.pathname);
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {signInPath ? (
-      <StudioSignIn confirm={location.pathname === '/sign-in/confirm'} />
-    ) : (
-      <App />
-    )}
-  </StrictMode>,
+  <StrictMode>{signInPath ? <StudioSignIn /> : <App />}</StrictMode>,
 );

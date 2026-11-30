@@ -369,10 +369,9 @@ test('lists members first and keeps invitations and expired invites separate on 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  await page.getByText('Role history', { exact: true }).click();
   await expect(
-    page.getByText('Role history is unavailable on this server version.'),
-  ).toBeVisible();
+    team.getByRole('link', { name: 'View role history' }),
+  ).toHaveCount(0);
   await expect(page.getByText('Unknown API route.')).toHaveCount(0);
 });
 
@@ -426,6 +425,8 @@ test('promotes an active teammate from Team and shows the role history', async (
   const editor = section.getByRole('listitem').filter({ hasText: editorEmail });
   await expect(owner.getByText('Owner', { exact: true })).toBeVisible();
   await expect(owner.getByRole('button')).toHaveCount(0);
+  const historyLink = section.getByRole('link', { name: 'View role history' });
+  await expect(historyLink).toHaveCount(0);
   await editor.getByRole('button', { name: 'Make owner' }).click();
   const promotion = page.getByRole('dialog', {
     name: 'Make this teammate an owner?',
@@ -436,8 +437,14 @@ test('promotes an active teammate from Team and shows the role history', async (
   await promotion.getByRole('button', { name: 'Make owner' }).click();
   await expect(editor.getByText('Owner', { exact: true })).toBeVisible();
   await expect(owner.getByRole('button', { name: 'Step down' })).toBeVisible();
-  await page.getByText('Role history', { exact: true }).click();
+  await historyLink.click();
+  const history = page.getByRole('dialog', { name: 'Role history' });
   await expect(
-    page.getByText(/changed alex@example.test from Editor to Owner/),
+    history.getByText(/changed alex@example.test from Editor to Owner/),
   ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(history).toHaveCount(0);
+  await expect(historyLink).toBeFocused();
+  await page.reload();
+  await expect(historyLink).toBeVisible();
 });

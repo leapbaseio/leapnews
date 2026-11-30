@@ -4,6 +4,7 @@ import {
   useEditTrigger,
 } from './settings-ui';
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { PasskeySettings } from './studio-passkeys';
 import { ChevronDown, LogOut, Moon, Plus, Sun, UserRound } from 'lucide-react';
 import type {
   StudioOperator,
@@ -30,95 +31,14 @@ import {
   Field,
   Link,
   LoadError,
+  Modal,
   Pending,
-  StudioWordmark,
   useAction,
   useData,
+  useWorkspaceNavigate,
 } from './ui';
 
 type Teammate = StudioOperator & { status: 'active' | 'invited' | 'expired' };
-
-export function StudioSignIn({ confirm }: { confirm: boolean }) {
-  const action = useAction();
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  return (
-    <main className="studio-sign-in">
-      <StudioWordmark />
-      <section className="panel stack">
-        <h1>{confirm ? 'Confirm studio sign-in' : 'Sign in to LeapNews'}</h1>
-        <Feedback error={action.error} note={action.note} />
-        {confirm ? (
-          <>
-            <form
-              className="stack"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void action.run(async () => {
-                  await globalRequest('/api/studio/confirm', 'POST', {
-                    token: code.trim().toUpperCase(),
-                  });
-                  location.replace('/studio');
-                });
-              }}
-            >
-              <Field
-                label="Sign-in code"
-                hint="Enter the one-time code from your email."
-              >
-                <input
-                  autoComplete="one-time-code"
-                  required
-                  minLength={12}
-                  maxLength={12}
-                  value={code}
-                  onChange={(event) => setCode(event.target.value)}
-                />
-              </Field>
-              <div>
-                <Button type="submit" variant="primary" disabled={action.busy}>
-                  {action.busy ? 'Signing in…' : 'Continue to studio'}
-                </Button>
-              </div>
-            </form>
-            <a className="text-link" href="/sign-in">
-              Request a new code
-            </a>
-          </>
-        ) : (
-          <form
-            className="stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void action.run(async () => {
-                await globalRequest('/api/studio/sign-in', 'POST', { email });
-              }, 'If this email has studio access, a sign-in code is on its way.');
-            }}
-          >
-            <Field label="Work email">
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                maxLength={254}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-            <div>
-              <Button type="submit" variant="primary" disabled={action.busy}>
-                {action.busy ? 'Sending…' : 'Send sign-in code'}
-              </Button>
-            </div>
-            <a className="text-link" href="/sign-in/confirm">
-              Enter a sign-in code
-            </a>
-          </form>
-        )}
-      </section>
-    </main>
-  );
-}
 
 function AccountAvatar({ operator }: { operator: StudioOperator }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
@@ -322,6 +242,13 @@ export function StudioProfile({
   };
   return (
     <SettingsSection title="Your profile">
+      <div className="settings-account-access">
+        <dl className="field settings-account-email">
+          <dt>Sign-in email</dt>
+          <dd>{operator.email}</dd>
+        </dl>
+        <PasskeySettings />
+      </div>
       <form
         className="settings-account-profile"
         aria-label="Account settings"
@@ -349,10 +276,6 @@ export function StudioProfile({
       >
         <fieldset className="plain-fieldset" disabled={job.busy}>
           <div className="settings-edit stack">
-            <dl className="field settings-account-email">
-              <dt>Sign-in email</dt>
-              <dd>{operator.email}</dd>
-            </dl>
             <div
               className="field settings-profile-photo"
               role="group"
@@ -473,23 +396,30 @@ export function StudioProfile({
 const roleName = (role: StudioOperator['role']) =>
   role === 'owner' ? 'Owner' : 'Editor';
 
-export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
+const teamPath = '/studio/settings/team';
+
+export function StudioTeam({
+  operatorEmail,
+  showHistory,
+}: {
+  operatorEmail?: string;
+  showHistory: boolean;
+}) {
   const { request } = useWorkspaceApi();
   const { id } = useWorkspace();
   const team = useData(() => request<Teammate[]>('/api/studio/team', 'GET'));
-  const [showHistory, setShowHistory] = useState(false);
+  const navigate = useWorkspaceNavigate();
   const history = useData(async () => {
-    if (!showHistory) return;
     try {
       return await request<WorkspaceRoleChange[]>(
         '/api/studio/team/role-history',
         'GET',
       );
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
+      if (error instanceof ApiError && error.status === 404) return [];
       throw error;
     }
-  }, String(showHistory));
+  }, id);
   const action = useAction();
   const [inviting, setInviting] = useState(false);
   const inviteTrigger = useEditTrigger(inviting);
@@ -506,7 +436,7 @@ export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
   const stepDown = !!changeRole && nextRole === 'editor' && isSelf(changeRole);
   const afterAccessChange = (member: Teammate) => {
     team.refresh();
-    if (showHistory) history.refresh();
+    history.refresh();
     if (isSelf(member)) {
       invalidateStudioRead(id, 'settings');
       window.dispatchEvent(new Event(workspaceAccessEvent));
@@ -638,52 +568,48 @@ export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
         {team.error && <LoadError error={team.error} retry={team.refresh} />}
         {team.loading && !team.data && <Pending label="Loading team…" />}
         <ul className="settings-members">{members.map(memberRow)}</ul>
+        {history.error && (
+          <LoadError error={history.error} retry={history.refresh} />
+        )}
+        {!!history.data?.length && (
+          <footer className="settings-history-link">
+            <Link
+              className="text-link"
+              href={teamPath + '?view=role-history'}
+              replace
+              aria-haspopup="dialog"
+            >
+              View role history
+            </Link>
+          </footer>
+        )}
       </SettingsSection>
       {!!invitations.length && (
         <SettingsSection title="Invitations">
           <ul className="settings-members">{invitations.map(memberRow)}</ul>
         </SettingsSection>
       )}
-      <details
-        className="settings-section settings-role-history"
-        onToggle={(event) => setShowHistory(event.currentTarget.open)}
-      >
-        <summary>Role history</summary>
-        {showHistory && (
-          <>
-            {history.error && (
-              <LoadError error={history.error} retry={history.refresh} />
-            )}
-            {history.loading && !history.data && (
-              <Pending label="Loading role history…" />
-            )}
-            {history.data === null && (
-              <p className="muted">
-                Role history is unavailable on this server version.
-              </p>
-            )}
-            {history.data?.length === 0 && (
-              <p className="muted">No role changes yet.</p>
-            )}
-            {!!history.data?.length && (
-              <ol className="settings-members">
-                {history.data.map((entry) => (
-                  <li key={entry.id} className="settings-list-row">
-                    <span>
-                      {entry.nextRole
-                        ? `${entry.actorEmail} changed ${entry.memberEmail} from ${roleName(entry.previousRole)} to ${roleName(entry.nextRole)}.`
-                        : `${entry.actorEmail} removed ${entry.memberEmail} (${roleName(entry.previousRole)}).`}
-                    </span>
-                    <time dateTime={entry.changedAt} className="muted">
-                      {dateLabel(entry.changedAt, true)}
-                    </time>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </>
-        )}
-      </details>
+      {showHistory && !!history.data?.length && (
+        <Modal
+          title="Role history"
+          onClose={() => navigate(teamPath, { replace: true })}
+        >
+          <ol className="settings-members">
+            {history.data.map((entry) => (
+              <li key={entry.id} className="settings-list-row">
+                <span>
+                  {entry.nextRole
+                    ? `${entry.actorEmail} changed ${entry.memberEmail} from ${roleName(entry.previousRole)} to ${roleName(entry.nextRole)}.`
+                    : `${entry.actorEmail} removed ${entry.memberEmail} (${roleName(entry.previousRole)}).`}
+                </span>
+                <time dateTime={entry.changedAt} className="muted">
+                  {dateLabel(entry.changedAt, true)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </Modal>
+      )}
       {changeRole && (
         <Confirm
           title={

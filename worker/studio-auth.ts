@@ -1,179 +1,35 @@
-import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
-import { organization } from 'better-auth/plugins/organization';
-import { memberAc, ownerAc } from 'better-auth/plugins/organization/access';
-import { magicLink } from 'better-auth/plugins/magic-link';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings, StudioOperator } from './env';
 import type { StudioWorkspace, WorkspaceRoleChange } from '../shared/model';
 import { workspaceBindings } from './workspace';
-import { escapeHtml } from './core/render';
 import { formData, uploadedImage } from './core/images';
 import { CoreError, normalizeEmail, validEmail } from './core/values';
+import { publicationOrigin } from './provider/resend';
 import {
-  publicationOrigin,
-  reserveResendSlot,
-  sendStudioMail,
-} from './provider/resend';
+  enrolled,
+  enrollmentGrant,
+  permitted,
+  studioAuth,
+  claimInvitations,
+  underLimit,
+  keyFor,
+  setupMinutes,
+  publicationName,
+  sendSetupMail,
+} from './studio-identity';
+import { passkeyRoutes, passkeyEntryPoints } from './studio-passkeys';
 
-const accessWindow = 24 * 60 * 60 * 1000;
-const linkMinutes = 15;
-const codeAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const authPages = new Set(['/sign-in', '/sign-in/confirm']);
+const authPages = new Set([
+  '/sign-in',
+  '/sign-in/setup',
+  '/sign-in/confirm',
+  '/sign-in/passkey',
+]);
 const entryPoints = new Set(['/api/studio/sign-in', '/api/studio/confirm']);
 export const studioAuthPublic = (path: string) =>
-  authPages.has(path) || entryPoints.has(path);
-
-function permitted(db: D1Database, email: string) {
-  return db
-    .prepare(
-      `SELECT 1 FROM member JOIN user ON user.id=member.userId WHERE user.email=? COLLATE NOCASE
-     UNION ALL
-     SELECT 1 FROM invitation WHERE email=? AND status='pending' AND expiresAt>? LIMIT 1`,
-    )
-    .bind(email, email, new Date().toISOString())
-    .first();
-}
-
-// Accept invitations for this verified mailbox in one D1 transaction. Multiple
-// tabs may arrive together. The session's activeOrganizationId is never needed.
-async function claimInvitations(
-  db: D1Database,
-  account: { id: string; email: string },
-) {
-  const now = new Date().toISOString();
-  const pending = "email=? AND status='pending' AND expiresAt>?";
-  if (
-    !(await db
-      .prepare(`SELECT 1 FROM invitation WHERE ${pending} LIMIT 1`)
-      .bind(account.email, now)
-      .first())
-  )
-    return;
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO member(id,organizationId,userId,role,createdAt)
-      SELECT lower(hex(randomblob(16))),organizationId,?,role,? FROM invitation WHERE ${pending}
-      ON CONFLICT(organizationId,userId) DO NOTHING`,
-      )
-      .bind(account.id, now, account.email, now),
-    db
-      .prepare(`UPDATE invitation SET status='accepted' WHERE ${pending}`)
-      .bind(account.email, now),
-  ]);
-}
-
-async function publicationName(env: Bindings, id: string): Promise<string> {
-  const name = await workspaceBindings(env, id)
-    .DB.prepare('SELECT publication FROM settings WHERE id=1')
-    .first<string>('publication');
-  if (!name)
-    throw new HTTPException(503, {
-      message: 'Publication settings are unavailable.',
-    });
-  return name;
-}
-
-function studioAuth(env: Bindings) {
-  const secret = env.BETTER_AUTH_SECRET;
-  if (!secret || secret.length < 32)
-    throw new HTTPException(503, { message: 'Studio sign-in is unavailable.' });
-  const origin = publicationOrigin('');
-  return betterAuth({
-    appName: 'LeapNews',
-    baseURL: origin,
-    secret,
-    database: env.DB,
-    telemetry: { enabled: false },
-    logger: { disabled: true },
-    trustedOrigins: [origin],
-    advanced: { useSecureCookies: true },
-    session: { expiresIn: 8 * 3600, disableSessionRefresh: true },
-    databaseHooks: {
-      user: {
-        create: {
-          before: async (user) =>
-            (await permitted(env.DB, user.email)) ? undefined : false,
-        },
-      },
-      session: {
-        create: {
-          before: async (session) => {
-            const user = await env.DB.prepare(
-              'SELECT email FROM user WHERE id=?',
-            )
-              .bind(session.userId)
-              .first<{ email: string }>();
-            return user && (await permitted(env.DB, user.email))
-              ? undefined
-              : false;
-          },
-        },
-      },
-    },
-    plugins: [
-      organization({
-        allowUserToCreateOrganization: false,
-        roles: { owner: ownerAc, editor: memberAc },
-        invitationExpiresIn: accessWindow / 1000,
-        requireEmailVerificationOnInvitation: true,
-      }),
-      magicLink({
-        expiresIn: linkMinutes * 60,
-        storeToken: 'hashed',
-        generateToken: async () =>
-          [...crypto.getRandomValues(new Uint8Array(12))]
-            .map((byte) => codeAlphabet[byte & 31])
-            .join(''),
-        sendMagicLink: async ({ email, token, metadata }) => {
-          if (!(await permitted(env.DB, email)))
-            throw new Error('Studio access is unavailable.');
-          const sender = env.STUDIO_AUTH_FROM;
-          if (!sender || !validEmail(sender))
-            throw new Error('Studio email sender is unavailable.');
-          const invite = metadata?.invitation === true;
-          const verify = new URL('/sign-in/confirm', origin);
-          const subject = invite
-            ? 'You’re invited to the LeapNews studio'
-            : 'Your LeapNews sign-in code';
-          const action = invite ? 'Join the studio' : 'Open sign-in';
-          const publication = invite
-            ? await publicationName(env, String(metadata?.workspaceId))
-            : '';
-          const html =
-            '<p>' +
-            (invite
-              ? 'You’ve been invited to manage ' + escapeHtml(publication) + '.'
-              : 'Use this code to sign in to the newsletter studio.') +
-            '</p><p>Your sign-in code is <strong>' +
-            escapeHtml(token) +
-            '</strong>.</p><p><a href="' +
-            escapeHtml(verify.href) +
-            '">' +
-            action +
-            '</a></p><p>The code expires in ' +
-            linkMinutes +
-            ' minutes. You can request a new code from the studio sign-in page while your invitation is active.</p>';
-          if (await reserveResendSlot(env.DB))
-            throw new Error('Studio email is temporarily busy.');
-          const result = await sendStudioMail(
-            env.DB,
-            {
-              subject,
-              html,
-              headers: JSON.stringify({ From: sender, To: email }),
-            },
-            crypto.randomUUID(),
-          );
-          if (result.state !== 'accepted')
-            throw new Error('Studio email is temporarily unavailable.');
-        },
-      }),
-    ],
-  });
-}
+  authPages.has(path) || entryPoints.has(path) || passkeyEntryPoints.has(path);
 
 export async function signedInOperator(
   env: Bindings,
@@ -182,7 +38,8 @@ export async function signedInOperator(
 ): Promise<StudioOperator | null> {
   if (!headers.has('Cookie')) return null;
   const session = await studioAuth(env).api.getSession({ headers });
-  if (!session?.user.emailVerified) return null;
+  if (!session?.user.emailVerified || !session.session.studioPasskey)
+    return null;
   await claimInvitations(env.DB, session.user);
   const membership = await env.DB.prepare(
     `SELECT role FROM member WHERE userId=? ${workspaceId === undefined ? '' : 'AND organizationId=?'}
@@ -198,36 +55,6 @@ export async function signedInOperator(
       ...(photoKey(session.user.image) && { photo: session.user.image! }),
     }
   );
-}
-
-async function underLimit(
-  db: D1Database,
-  scope: string,
-  max: number,
-  window: number,
-) {
-  const now = Date.now();
-  const result = await db
-    .prepare(
-      `INSERT INTO studio_signin_limits(scope,attempts,expires_at) VALUES(?,1,?)
-    ON CONFLICT(scope) DO UPDATE SET
-      attempts=CASE WHEN expires_at<=? THEN 1 ELSE attempts+1 END,
-      expires_at=CASE WHEN expires_at<=? THEN excluded.expires_at ELSE expires_at END
-    WHERE expires_at<=? OR attempts<?`,
-    )
-    .bind(scope, now + window, now, now, now, max)
-    .run();
-  return !!result.meta.changes;
-}
-
-async function keyFor(value: string) {
-  const hash = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(value),
-  );
-  return Array.from(new Uint8Array(hash), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
 }
 
 function owner(operator: StudioOperator) {
@@ -313,6 +140,23 @@ studioAccounts.use('/api/studio/*', async (c, next) => {
   await next();
 });
 
+studioAccounts.get('/sign-in', async (c, next) => {
+  if (c.req.header('Cookie')) {
+    const current = await studioAuth(c.env).api.getSession({
+      headers: c.req.raw.headers,
+    });
+    if (
+      current &&
+      !current.session.studioPasskey &&
+      (await enrollmentGrant(c.env.DB, current.session.id, current.user.id))
+    )
+      return c.redirect('/sign-in/passkey');
+  }
+  await next();
+});
+
+studioAccounts.route('/api/studio/passkeys', passkeyRoutes);
+
 studioAccounts.post('/api/studio/sign-in', async (c) => {
   const auth = studioAuth(c.env);
   const input = await c.req.json();
@@ -335,6 +179,7 @@ studioAccounts.post('/api/studio/sign-in', async (c) => {
     .run();
   if (
     (await permitted(db, email)) &&
+    !(await enrolled(db, email)) &&
     (await underLimit(db, 'email:' + (await keyFor(email)), 1, 60_000)) &&
     (await underLimit(db, 'sign-in', 20, 60_000))
   ) {
@@ -345,7 +190,7 @@ studioAccounts.post('/api/studio/sign-in', async (c) => {
       });
     } catch {
       return c.json(
-        { error: 'The sign-in email could not be sent. Try again shortly.' },
+        { error: 'The setup email could not be sent. Try again shortly.' },
         503,
       );
     }
@@ -378,6 +223,37 @@ studioAccounts.post('/api/studio/confirm', async (c) => {
   });
   if (!response.ok || !response.headers.has('Set-Cookie'))
     return c.json(invalid, 400);
+  const { session, user } = (await response.json()) as {
+    session: { id: string };
+    user: { id: string };
+  };
+  // A session created before this migration cannot become an enrollment grant.
+  const grant = await c.env.DB.prepare(
+    `INSERT INTO studio_passkey_setup(userId,sessionId,expiresAt)
+    SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM passkey WHERE userId=?)
+    ON CONFLICT(userId) DO UPDATE SET sessionId=excluded.sessionId, expiresAt=excluded.expiresAt
+    WHERE studio_passkey_setup.expiresAt<=? RETURNING sessionId`,
+  )
+    .bind(
+      user.id,
+      session.id,
+      Date.now() + setupMinutes * 60_000,
+      user.id,
+      Date.now(),
+    )
+    .first();
+  if (!grant) {
+    await c.env.DB.prepare('DELETE FROM session WHERE id=?')
+      .bind(session.id)
+      .run();
+    return c.json(
+      {
+        error:
+          'Use your existing passkey, or finish setup in the browser where you entered your code.',
+      },
+      409,
+    );
+  }
   const headers = new Headers({ 'Cache-Control': 'private, no-store' });
   for (const cookie of response.headers.getSetCookie())
     headers.append('Set-Cookie', cookie);
@@ -572,10 +448,18 @@ studioAccounts.post('/api/studio/team', async (c) => {
     throw error;
   }
   try {
-    await studioAuth(c.env).api.signInMagicLink({
-      body: { email, metadata: { invitation: true, workspaceId } },
-      headers: c.req.raw.headers,
-    });
+    if (await enrolled(db, email)) {
+      await sendSetupMail(
+        c.env,
+        email,
+        null,
+        await publicationName(c.env, workspaceId),
+      );
+    } else
+      await studioAuth(c.env).api.signInMagicLink({
+        body: { email, metadata: { invitation: true, workspaceId } },
+        headers: c.req.raw.headers,
+      });
   } catch {
     return c.json(
       {
