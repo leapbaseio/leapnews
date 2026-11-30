@@ -1,6 +1,11 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import publication from '../../worker/app';
+import {
+  workspaceRoute,
+  workspaceRouterOptions,
+} from '../../worker/workspace-route';
+import { withWorkspace, workspaceBindings } from '../../worker/workspace';
 import type { AppEnv } from '../../worker/env';
 import {
   runJob,
@@ -21,10 +26,45 @@ import {
 import { importCrm, listCrm } from './crm';
 import { CoreError, object } from '../../worker/core/values';
 
-const app = new Hono<AppEnv>();
+const app = new Hono<AppEnv>(workspaceRouterOptions);
 app.use('*', async (c, next) => {
   if (new URL(c.req.url).hostname !== '127.0.0.1') return c.notFound();
-  await next();
+  const { id, path, kind } = workspaceRoute(c.req.raw);
+  if (kind === 'invalid' || !['default', 'north'].includes(id))
+    return c.notFound();
+  const member = c.req
+    .header('Cookie')
+    ?.match(/(?:^|;\s*)leapnews_fixture_memberships=(both|north)(?:;|$)/)?.[1];
+  const ids =
+    member === 'both'
+      ? ['default', 'north']
+      : [member === 'north' ? 'north' : 'default'];
+  if (path === '/api/studio/workspaces') {
+    return c.json(
+      await Promise.all(
+        ids.map(async (id) => ({
+          id,
+          role: 'owner',
+          publication: await workspaceBindings(c.env, id)
+            .DB.prepare('SELECT publication FROM settings WHERE id=1')
+            .first<string>('publication'),
+        })),
+      ),
+    );
+  }
+  if (
+    (kind === 'studio' ||
+      kind === 'api' ||
+      (kind === 'legacy' && path.startsWith('/api/'))) &&
+    !ids.includes(id)
+  )
+    return c.json({ error: 'You do not have access to this workspace.' }, 403);
+  return withWorkspace(c.env, id, async (bindings) => {
+    c.env = bindings;
+    c.set('workspaceId', id);
+    c.set('operator', { email: 'owner@example.test', role: 'owner' });
+    await next();
+  });
 });
 app.onError((err, c) => {
   if (err instanceof HTTPException || err instanceof CoreError)

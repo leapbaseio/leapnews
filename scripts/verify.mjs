@@ -55,6 +55,18 @@ try {
     'test/fixtures/publication.sql',
     ...extra,
   ]);
+  if (group === 'browser') {
+    await run([wrangler, 'd1', 'migrations', 'apply', 'WS_NORTH_DB', ...extra]);
+    await run([
+      wrangler,
+      'd1',
+      'execute',
+      'WS_NORTH_DB',
+      '--command',
+      "UPDATE settings SET publication='North Journal' WHERE id=1",
+      ...extra,
+    ]);
+  }
   const port = await unusedPort();
   env.PILOT_URL = 'http://127.0.0.1:' + port;
   worker = spawn(
