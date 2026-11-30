@@ -123,6 +123,22 @@ export type StudioWorkspace = {
   publication: string;
   role: StudioOperator['role'];
 };
+export type ConnectionTestStatus =
+  'sending' | 'accepted' | 'delivered' | 'failed' | 'unconfirmed';
+export type ProviderConnections = {
+  available: boolean;
+  openai: {
+    source: 'installation' | 'studio' | null;
+    model: string;
+    needsReconnect?: boolean;
+  };
+  resend: {
+    source: 'installation' | 'studio' | null;
+    domain?: string | null;
+    needsReconnect?: boolean;
+    test: ConnectionTestStatus | null;
+  };
+};
 export interface Settings {
   mailMode?: 'capture' | 'resend';
   publication: string;

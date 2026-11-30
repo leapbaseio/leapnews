@@ -292,10 +292,20 @@ core.get('/api/tracking', async (c) =>
     ? c.json(await trackingSetup(c.env.DB, new URL(c.req.url).origin))
     : c.notFound(),
 );
-core.post('/api/tracking', async (c) =>
-  c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin)),
-);
+core.post('/api/tracking', async (c) => {
+  if (c.get('operator')?.role !== 'owner')
+    return c.json(
+      { error: 'Only the workspace owner can set up delivery reporting.' },
+      403,
+    );
+  return c.json(await configureTracking(c.env.DB, new URL(c.req.url).origin));
+});
 core.put('/api/tracking/secret', async (c) => {
+  if (c.get('operator')?.role !== 'owner')
+    return c.json(
+      { error: 'Only the workspace owner can set up delivery reporting.' },
+      403,
+    );
   const input = object(await c.req.json());
   return c.json(
     await configureTracking(c.env.DB, new URL(c.req.url).origin, {

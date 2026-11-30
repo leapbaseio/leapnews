@@ -53,7 +53,11 @@ app.use('*', async (c, next) => {
 
   const { id, kind, path } = workspaceRoute(c.req.raw);
   if (kind === 'invalid' || fixtureRoute.test(path)) return c.notFound();
-  if (kind === 'legacy' && unavailableIntegration(path, installationConfig))
+  if (
+    kind === 'legacy' &&
+    !installationConfig.INTEGRATION_ENCRYPTION_KEY &&
+    unavailableIntegration(path, installationConfig)
+  )
     return c.notFound();
   if (kind === 'legacy' && installationAsset(path)) return next();
 

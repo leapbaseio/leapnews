@@ -10,6 +10,11 @@ export interface Bindings {
   GITHUB_SOURCES_PRIVATE_KEY?: string;
   MAIL_MODE?: string;
   RESEND_API_KEY?: string;
+  STUDIO_RESEND_API_KEY?: string;
+  INTEGRATION_ENCRYPTION_KEY?: string;
+  STUDIO_OPENAI_CONNECTION?: boolean;
+  STUDIO_RESEND_CONNECTION?: boolean;
+  STUDIO_RESEND_DOMAIN_LIMIT?: string;
   RESEND_SENDER_DOMAINS?: string;
   RESEND_WEBHOOK_SECRET?: string;
   PUBLIC_ORIGIN?: string;

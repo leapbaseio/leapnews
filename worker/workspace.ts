@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { HTTPException } from 'hono/http-exception';
 import type { Bindings } from './env';
+import { studioProviderBindings } from './provider/studio-connections';
 
 export const workspaceIdPattern = /^[a-z][a-z0-9]{0,30}$/;
 const providers = [
@@ -20,10 +21,9 @@ export function workspaceBindings(env: Bindings, id: string): Bindings {
     // A shared Resend team can expose every verified domain to a full API key.
     // Keep the original single-publication behavior until another mail key is bound.
     if (
+      env.RESEND_API_KEY &&
       env.RESEND_SENDER_DOMAINS === undefined &&
-      Object.keys(env).some((key) =>
-        /^WS_[A-Z][A-Z0-9]*_RESEND_API_KEY$/.test(key),
-      )
+      Object.keys(env).some((key) => /^WS_[A-Z][A-Z0-9]*_DB$/.test(key))
     )
       return { ...env, RESEND_SENDER_DOMAINS: '' };
     return env;
@@ -43,6 +43,7 @@ export function workspaceBindings(env: Bindings, id: string): Bindings {
     ASSETS: env.ASSETS,
     PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
     MAIL_MODE: env.MAIL_MODE,
+    INTEGRATION_ENCRYPTION_KEY: env.INTEGRATION_ENCRYPTION_KEY,
   };
   for (const key of providers) {
     const value = bindings[prefix + key];
@@ -56,12 +57,20 @@ const context = new AsyncLocalStorage<Workspace>();
 
 export const currentWorkspace = () => context.getStore();
 
-export function withWorkspace<T>(
+export async function withWorkspace<T>(
   env: Bindings,
   id: string,
   callback: (bindings: Bindings) => T,
+): Promise<T> {
+  const bindings = await studioProviderBindings(workspaceBindings(env, id), id);
+  return withWorkspaceBindings(id, bindings, callback);
+}
+
+export function withWorkspaceBindings<T>(
+  id: string,
+  bindings: Bindings,
+  callback: (bindings: Bindings) => T,
 ): T {
-  const bindings = workspaceBindings(env, id);
   return context.run({ id, bindings }, () => callback(bindings));
 }
 

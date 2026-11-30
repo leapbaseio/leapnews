@@ -1,4 +1,9 @@
-import { publicPath } from '../workspace';
+import { currentWorkspace, publicPath } from '../workspace';
+import {
+  decryptProviderKey,
+  encryptProviderKey,
+  hasEncryptionKey,
+} from './studio-connections';
 import { HTTPException } from 'hono/http-exception';
 import {
   liveMail,
@@ -28,12 +33,18 @@ const configureHint =
 export async function webhookSigningSecret(db: D1Database) {
   const config = liveMail();
   if (!config) return null;
-  return (
-    config.RESEND_WEBHOOK_SECRET ||
-    (await db
-      .prepare('SELECT signing_secret FROM resend_tracking WHERE id=1')
-      .first<string>('signing_secret'))
-  );
+  if (config.RESEND_WEBHOOK_SECRET) return config.RESEND_WEBHOOK_SECRET;
+  const value = await db
+    .prepare('SELECT signing_secret FROM resend_tracking WHERE id=1')
+    .first<string>('signing_secret');
+  return value?.startsWith('enc:v1:')
+    ? decryptProviderKey(
+        config,
+        currentWorkspace()?.id ?? 'default',
+        'resend-webhook',
+        value.slice(7),
+      )
+    : value;
 }
 
 export async function requireWebhook(db: D1Database) {
@@ -165,6 +176,15 @@ export async function configureTracking(
         message:
           'Resend did not return a webhook signing secret. Use manual setup.',
       });
+    const storedSecret = hasEncryptionKey(config)
+      ? 'enc:v1:' +
+        (await encryptProviderKey(
+          config,
+          currentWorkspace()?.id ?? 'default',
+          'resend-webhook',
+          secret,
+        ))
+      : secret;
     const [, stored] = await db.batch([
       db
         .prepare(
@@ -176,7 +196,7 @@ export async function configureTracking(
         .prepare(
           'UPDATE resend_tracking SET signing_secret=? WHERE id=1 AND setup_lease=?',
         )
-        .bind(secret, lease),
+        .bind(storedSecret, lease),
     ]);
     if (!stored.meta.changes)
       throw new HTTPException(409, {

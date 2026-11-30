@@ -14,12 +14,12 @@ import {
 export type EditorialOperation =
   'draft' | 'rewrite' | 'design' | 'subject' | 'preheader' | 'image' | 'answer';
 
-const defaultModel = 'gpt-6.1-terra';
+export const defaultOpenAIModel = 'gpt-6.1-terra';
 
 export function openAIConfig(bindings: Bindings | undefined) {
   const key = bindings?.OPENAI_API_KEY?.trim();
   return key
-    ? { key, model: bindings?.OPENAI_MODEL?.trim() || defaultModel }
+    ? { key, model: bindings?.OPENAI_MODEL?.trim() || defaultOpenAIModel }
     : null;
 }
 
@@ -313,6 +313,60 @@ function providerProblem(status: number) {
   return 'The OpenAI assistant is temporarily unavailable. Try again shortly.';
 }
 
+export async function verifyOpenAIConnection(config: {
+  key: string;
+  model: string;
+}) {
+  let response: Response;
+  try {
+    response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: 'Bearer ' + config.key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: config.model,
+        input: 'Return a JSON object with ok set to true.',
+        store: false,
+        max_output_tokens: 256,
+        ...(config.model === defaultOpenAIModel && {
+          reasoning: { effort: 'low' },
+        }),
+        text: {
+          format: {
+            type: 'json_schema',
+            name: 'connection_test',
+            strict: true,
+            schema: {
+              type: 'object',
+              properties: { ok: { type: 'boolean' } },
+              required: ['ok'],
+              additionalProperties: false,
+            },
+          },
+        },
+      }),
+    });
+  } catch {
+    throw new CoreError('Could not reach OpenAI. Try again shortly.', 503);
+  }
+  if (!response.ok)
+    throw new CoreError(
+      response.status === 401 || response.status === 403
+        ? 'OpenAI rejected this key or its project permissions.'
+        : response.status === 400 || response.status === 404
+          ? 'Check the model ID and the project’s access to Structured Outputs.'
+          : providerProblem(response.status),
+      503,
+    );
+  const data = await response.json<{ status?: string }>().catch(() => null);
+  if (data?.status !== 'completed')
+    throw new CoreError('OpenAI did not complete the connection test.', 503);
+}
+
 export async function proposeWithOpenAI(
   config: NonNullable<ReturnType<typeof openAIConfig>>,
   { prompt, mode, issue, targets, history, repositoryCommits }: EditContext,
@@ -355,7 +409,7 @@ export async function proposeWithOpenAI(
         input,
         store: false,
         max_output_tokens: 6000,
-        ...(config.model === defaultModel
+        ...(config.model === defaultOpenAIModel
           ? { reasoning: { effort: 'low' } }
           : {}),
         text: {

@@ -115,3 +115,29 @@ Run `npm run build` and `npm test` to verify the studio and its Worker. The prod
 Before upgrading, create a [D1 restore point or export](https://developers.cloudflare.com/d1/reference/time-travel/) for the installation and each publication database. Back up uploaded media from each workspace’s R2 bucket separately. Record the currently deployed version and keep the private Wrangler configuration. Apply the new revision’s migrations, rebuild, and deploy using the same production configuration. After deploying, verify sign-in, a media preview, and signed mail delivery on the updated publication.
 
 [Resend email API](https://resend.com/docs/api-reference/emails/send-email) · [Resend limits](https://resend.com/docs/api-reference/rate-limit) · [Signed webhook requests](https://resend.com/docs/webhooks/verify-webhooks-requests) · [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+## Workspace-managed provider connections
+
+An installation administrator can enable provider setup in the studio by applying
+migration `0014_studio_connections.sql` to each publication database and setting
+`INTEGRATION_ENCRYPTION_KEY` as a Worker secret. Generate a random 32-byte key
+encoded as 64 hexadecimal characters. Keep it with your deployment credentials.
+The key protects studio-managed credentials in backups and is separate from Better
+Auth's sign-in secret. Reconnect workspace providers and re-enter their webhook
+secrets if the encryption key is lost.
+
+In **Settings → Integrations**, workspace owners can connect an OpenAI project
+key and validate the selected model. To connect Resend, verify the sender domain
+in Resend, create a sending key restricted to that domain, then enter the key and
+sender address in the studio. LeapNews sends a test to the owner's verified
+sign-in email. Configure delivery reporting with the workspace webhook shown in
+**Advanced setup** when the sending key lacks webhook access. An accepted test
+shows that Resend queued the mail. **Delivery confirmed** requires a signed
+delivery event.
+
+Existing Worker-managed connections display **Managed by your installation**
+and take precedence. When setting up a fresh installation, set
+`STUDIO_RESEND_API_KEY` for sign-in codes and invitations and leave the publication
+`RESEND_API_KEY` unset if its owner will connect Resend in the studio. Existing
+installations can keep their sign-in fallback through `RESEND_API_KEY`. An explicit
+workspace sender-domain list remains authoritative for studio-managed sends.

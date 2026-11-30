@@ -36,8 +36,11 @@ export function senderDomainAllowed(email: string) {
   return validEmail(email) && domainAllowed(email.split('@')[1]);
 }
 
-export function providerFetch(path: string, options: RequestInit = {}) {
-  const key = liveMail()?.RESEND_API_KEY;
+export function providerFetch(
+  path: string,
+  options: RequestInit = {},
+  key = liveMail()?.RESEND_API_KEY,
+) {
   if (!key)
     throw new HTTPException(503, {
       message: 'Configure the Resend API key on the Worker.',
@@ -198,14 +201,20 @@ async function handoff(
   };
   let response: Response;
   try {
-    response = await providerFetch('/emails', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': providerKey,
+    response = await providerFetch(
+      '/emails',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': providerKey,
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      studio
+        ? liveMail()?.STUDIO_RESEND_API_KEY || liveMail()?.RESEND_API_KEY
+        : undefined,
+    );
   } catch {
     return {
       state: 'uncertain',

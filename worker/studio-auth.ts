@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings, StudioOperator } from './env';
 import type { StudioWorkspace } from '../shared/model';
-import { workspaceBindings, withWorkspace } from './workspace';
+import { workspaceBindings } from './workspace';
 import { escapeHtml } from './core/render';
 import { normalizeEmail, validEmail } from './core/values';
 import {
@@ -436,12 +436,10 @@ studioAccounts.post('/api/studio/team', async (c) => {
     throw error;
   }
   try {
-    await withWorkspace(c.env, 'default', () =>
-      studioAuth(c.env).api.signInMagicLink({
-        body: { email, metadata: { invitation: true, workspaceId } },
-        headers: c.req.raw.headers,
-      }),
-    );
+    await studioAuth(c.env).api.signInMagicLink({
+      body: { email, metadata: { invitation: true, workspaceId } },
+      headers: c.req.raw.headers,
+    });
   } catch {
     return c.json(
       {
