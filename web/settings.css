@@ -69,6 +69,14 @@
   margin: 0;
   padding: 0;
 }
+.settings-role-history > summary {
+  cursor: pointer;
+  font-weight: 550;
+  padding-block: 14px;
+}
+.settings-role-history > p {
+  margin: 0 0 14px;
+}
 .settings-layout .row-actions {
   flex-wrap: wrap;
 }

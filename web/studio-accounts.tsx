@@ -8,6 +8,7 @@ import { ChevronDown, LogOut, Moon, Plus, Sun, UserRound } from 'lucide-react';
 import type {
   StudioOperator,
   StudioWorkspace,
+  WorkspaceRoleChange,
 } from '../shared/model';
 import {
   ApiError,
@@ -472,14 +473,45 @@ export function StudioProfile({
 const roleName = (role: StudioOperator['role']) =>
   role === 'owner' ? 'Owner' : 'Editor';
 
-export function StudioTeam() {
+export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
   const { request } = useWorkspaceApi();
+  const { id } = useWorkspace();
   const team = useData(() => request<Teammate[]>('/api/studio/team', 'GET'));
+  const [showHistory, setShowHistory] = useState(false);
+  const history = useData(async () => {
+    if (!showHistory) return;
+    try {
+      return await request<WorkspaceRoleChange[]>(
+        '/api/studio/team/role-history',
+        'GET',
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
+  }, String(showHistory));
   const action = useAction();
   const [inviting, setInviting] = useState(false);
   const inviteTrigger = useEditTrigger(inviting);
   const [email, setEmail] = useState('');
   const [remove, setRemove] = useState<Teammate>();
+  const [changeRole, setChangeRole] = useState<Teammate>();
+  const members =
+    team.data?.filter((member) => member.status === 'active') ?? [];
+  const verifiedOwners = members.filter(
+    (member) => member.role === 'owner',
+  ).length;
+  const isSelf = (member: Teammate) => member.email === operatorEmail;
+  const nextRole = changeRole?.role === 'editor' ? 'owner' : 'editor';
+  const stepDown = !!changeRole && nextRole === 'editor' && isSelf(changeRole);
+  const afterAccessChange = (member: Teammate) => {
+    team.refresh();
+    if (showHistory) history.refresh();
+    if (isSelf(member)) {
+      invalidateStudioRead(id, 'settings');
+      window.dispatchEvent(new Event(workspaceAccessEvent));
+    }
+  };
   const invite = (address: string, fromForm = false) =>
     void action.run(async () => {
       try {
@@ -500,15 +532,27 @@ export function StudioTeam() {
       <div className="row-actions">
         <Chip state={member.status}>
           {member.status === 'active'
-            ? member.role === 'owner'
-              ? 'Owner'
-              : 'Editor'
+            ? roleName(member.role)
             : member.status === 'expired'
               ? 'Expired'
               : 'Pending'}
         </Chip>
-        {member.role === 'editor' && (
+        {(member.role === 'editor' ||
+          (member.status === 'active' && verifiedOwners > 1)) && (
           <>
+            {member.status === 'active' && (
+              <Button
+                variant="quiet"
+                disabled={action.busy}
+                onClick={() => setChangeRole(member)}
+              >
+                {member.role === 'editor'
+                  ? 'Make owner'
+                  : isSelf(member)
+                    ? 'Step down'
+                    : 'Make editor'}
+              </Button>
+            )}
             {member.status !== 'active' && (
               <Button
                 variant="quiet"
@@ -561,10 +605,7 @@ export function StudioTeam() {
               invite(email, true);
             }}
           >
-            <Field
-              label="Teammate email"
-              hint="Editors can manage this publication and send newsletters. Invitations expire after 24 hours."
-            >
+            <Field label="Teammate email">
               <input
                 autoFocus
                 type="email"
@@ -576,6 +617,7 @@ export function StudioTeam() {
               />
             </Field>
             <div className="row-actions">
+              <Chip state="editor">Editor</Chip>
               <Button type="submit" variant="primary" disabled={action.busy}>
                 Send invitation
               </Button>
@@ -595,16 +637,88 @@ export function StudioTeam() {
         <Feedback error={action.error} note={action.note} />
         {team.error && <LoadError error={team.error} retry={team.refresh} />}
         {team.loading && !team.data && <Pending label="Loading team…" />}
-        <ul className="settings-members">
-          {team.data
-            ?.filter((member) => member.status === 'active')
-            .map(memberRow)}
-        </ul>
+        <ul className="settings-members">{members.map(memberRow)}</ul>
       </SettingsSection>
       {!!invitations.length && (
         <SettingsSection title="Invitations">
           <ul className="settings-members">{invitations.map(memberRow)}</ul>
         </SettingsSection>
+      )}
+      <details
+        className="settings-section settings-role-history"
+        onToggle={(event) => setShowHistory(event.currentTarget.open)}
+      >
+        <summary>Role history</summary>
+        {showHistory && (
+          <>
+            {history.error && (
+              <LoadError error={history.error} retry={history.refresh} />
+            )}
+            {history.loading && !history.data && (
+              <Pending label="Loading role history…" />
+            )}
+            {history.data === null && (
+              <p className="muted">
+                Role history is unavailable on this server version.
+              </p>
+            )}
+            {history.data?.length === 0 && (
+              <p className="muted">No role changes yet.</p>
+            )}
+            {!!history.data?.length && (
+              <ol className="settings-members">
+                {history.data.map((entry) => (
+                  <li key={entry.id} className="settings-list-row">
+                    <span>
+                      {entry.nextRole
+                        ? `${entry.actorEmail} changed ${entry.memberEmail} from ${roleName(entry.previousRole)} to ${roleName(entry.nextRole)}.`
+                        : `${entry.actorEmail} removed ${entry.memberEmail} (${roleName(entry.previousRole)}).`}
+                    </span>
+                    <time dateTime={entry.changedAt} className="muted">
+                      {dateLabel(entry.changedAt, true)}
+                    </time>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+      </details>
+      {changeRole && (
+        <Confirm
+          title={
+            nextRole === 'owner'
+              ? 'Make this teammate an owner?'
+              : stepDown
+                ? 'Step down as owner?'
+                : 'Make this teammate an editor?'
+          }
+          action={
+            nextRole === 'owner'
+              ? 'Make owner'
+              : stepDown
+                ? 'Step down'
+                : 'Make editor'
+          }
+          variant={nextRole === 'owner' ? 'primary' : 'danger'}
+          onClose={() => setChangeRole(undefined)}
+          onConfirm={async () => {
+            await request(
+              '/api/studio/team/' + localPath(changeRole.email),
+              'PATCH',
+              { role: nextRole },
+            );
+            afterAccessChange(changeRole);
+          }}
+        >
+          <p>
+            {nextRole === 'owner'
+              ? `${changeRole.email} will be able to manage teammates and provider connections.`
+              : stepDown
+                ? 'You’ll keep Editor access to this publication.'
+                : `${changeRole.email} will keep Editor access to this publication.`}
+          </p>
+        </Confirm>
       )}
       {remove && (
         <Confirm
@@ -619,10 +733,10 @@ export function StudioTeam() {
           onClose={() => setRemove(undefined)}
           onConfirm={async () => {
             await request(
-              '/api/studio/team/' + encodeURIComponent(remove.email),
+              '/api/studio/team/' + localPath(remove.email),
               'DELETE',
             );
-            team.refresh();
+            afterAccessChange(remove);
           }}
         >
           <p>

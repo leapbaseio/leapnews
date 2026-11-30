@@ -338,6 +338,9 @@ test('lists members first and keeps invitations and expired invites separate on 
     }
     return route.fulfill({ json: members });
   });
+  await page.route('**/api/w/default/studio/team/role-history', (route) =>
+    route.fulfill({ status: 404, json: { error: 'Unknown API route.' } }),
+  );
   await page.goto('/studio/w/default/settings/team');
   await expect(
     page
@@ -360,4 +363,75 @@ test('lists members first and keeps invitations and expired invites separate on 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  await page.getByText('Role history', { exact: true }).click();
+  await expect(
+    page.getByText('Role history is unavailable on this server version.'),
+  ).toBeVisible();
+  await expect(page.getByText('Unknown API route.')).toHaveCount(0);
+});
+
+test('promotes an active teammate from Team and shows the role history', async ({
+  page,
+}) => {
+  const ownerEmail = 'owner@example.test';
+  const editorEmail = 'alex@example.test';
+  const members = [
+    { email: ownerEmail, role: 'owner', status: 'active' },
+    { email: editorEmail, role: 'editor', status: 'active' },
+  ];
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), operator: members[0] },
+    });
+  });
+  await page.route('**/api/w/default/studio/team', (route) =>
+    route.fulfill({ json: members }),
+  );
+  await page.route('**/api/w/default/studio/team/*', (route) => {
+    if (route.request().method() === 'PATCH') {
+      expect(decodeURIComponent(new URL(route.request().url()).pathname)).toBe(
+        '/api/w/default/studio/team/' + editorEmail,
+      );
+      expect(route.request().postDataJSON()).toEqual({ role: 'owner' });
+      members[1].role = 'owner';
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json:
+        members[1].role === 'owner'
+          ? [
+              {
+                id: 'example-change',
+                actorEmail: ownerEmail,
+                memberEmail: editorEmail,
+                previousRole: 'editor',
+                nextRole: 'owner',
+                changedAt: '2026-11-30T12:00:00.000Z',
+              },
+            ]
+          : [],
+    });
+  });
+  await page.goto('/studio/w/default/settings/team');
+  const section = page.getByRole('region', { name: 'Members' });
+  const owner = section.getByRole('listitem').filter({ hasText: ownerEmail });
+  const editor = section.getByRole('listitem').filter({ hasText: editorEmail });
+  await expect(owner.getByText('Owner', { exact: true })).toBeVisible();
+  await expect(owner.getByRole('button')).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Make owner' }).click();
+  const promotion = page.getByRole('dialog', {
+    name: 'Make this teammate an owner?',
+  });
+  await expect(
+    promotion.getByText(/manage teammates and provider connections/),
+  ).toBeVisible();
+  await promotion.getByRole('button', { name: 'Make owner' }).click();
+  await expect(editor.getByText('Owner', { exact: true })).toBeVisible();
+  await expect(owner.getByRole('button', { name: 'Step down' })).toBeVisible();
+  await page.getByText('Role history', { exact: true }).click();
+  await expect(
+    page.getByText(/changed alex@example.test from Editor to Owner/),
+  ).toBeVisible();
 });

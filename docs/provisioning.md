@@ -11,7 +11,7 @@ npx wrangler d1 migrations apply DB --remote --config wrangler.production.local.
 node scripts/provision-workspace.mjs --config wrangler.production.local.jsonc --env production --remote --workspace default --owner owner@example.org
 ```
 
-The provisioning command can be repeated for the same owner. It exits with an error if someone else owns the workspace. An owner whose account is new signs in by verifying the code sent to their mailbox.
+The provisioning command can be repeated for an existing owner. Use **Settings → Team** to add co-owners after provisioning. An owner whose account is new signs in by verifying the code sent to their mailbox.
 
 ## Add another publication
 

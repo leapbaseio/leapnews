@@ -124,6 +124,14 @@ export type StudioWorkspace = {
   publication: string;
   role: StudioOperator['role'];
 };
+export type WorkspaceRoleChange = {
+  id: string;
+  actorEmail: string;
+  memberEmail: string;
+  previousRole: StudioOperator['role'];
+  nextRole: StudioOperator['role'] | null;
+  changedAt: string;
+};
 export type ConnectionTestStatus =
   'sending' | 'accepted' | 'delivered' | 'failed' | 'unconfirmed';
 export type ProviderConnections = {

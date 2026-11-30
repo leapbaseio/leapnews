@@ -6,7 +6,7 @@ import { magicLink } from 'better-auth/plugins/magic-link';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings, StudioOperator } from './env';
-import type { StudioWorkspace } from '../shared/model';
+import type { StudioWorkspace, WorkspaceRoleChange } from '../shared/model';
 import { workspaceBindings } from './workspace';
 import { escapeHtml } from './core/render';
 import { formData, uploadedImage } from './core/images';
@@ -237,6 +237,70 @@ function owner(operator: StudioOperator) {
     });
 }
 
+const workspaceOwner = `SELECT 1 FROM member JOIN user ON user.id=member.userId
+  WHERE organizationId=? AND user.email=? COLLATE NOCASE AND role='owner'
+    AND user.emailVerified=1`;
+
+async function requireCurrentOwner(
+  db: D1Database,
+  workspaceId: string,
+  actor: string,
+) {
+  if (!(await db.prepare(workspaceOwner).bind(workspaceId, actor).first()))
+    throw new HTTPException(403, {
+      message: 'Only a workspace owner can change team access.',
+    });
+}
+
+// Stage the audit entry and mutate its exact membership in the same D1 batch.
+// Recheck the actor's role inside that batch to serialize concurrent owner changes.
+function recordRoleChange(
+  db: D1Database,
+  id: string,
+  workspaceId: string,
+  actor: string,
+  email: string,
+  role: WorkspaceRoleChange['nextRole'],
+) {
+  return db
+    .prepare(
+      `INSERT INTO workspace_role_changes
+      (id,organization_id,member_id,actor_email,member_email,previous_role,next_role,changed_at)
+     SELECT ?,organizationId,member.id,?,user.email,member.role,?,?
+     FROM member JOIN user ON user.id=member.userId
+     WHERE organizationId=? AND user.email=? COLLATE NOCASE
+       AND (? IS NULL OR (user.emailVerified=1 AND member.role<>?))
+       AND EXISTS (${workspaceOwner})`,
+    )
+    .bind(
+      id,
+      actor,
+      role,
+      new Date().toISOString(),
+      workspaceId,
+      email,
+      role,
+      role,
+      workspaceId,
+      actor,
+    );
+}
+
+async function mutateTeam(db: D1Database, statements: D1PreparedStatement[]) {
+  try {
+    return await db.batch(statements);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('workspace_last_owner')
+    )
+      throw new HTTPException(409, {
+        message: 'This workspace must keep at least one verified owner.',
+      });
+    throw error;
+  }
+}
+
 export const studioAccounts = new Hono<AppEnv>();
 studioAccounts.use('/api/studio/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
@@ -440,6 +504,19 @@ studioAccounts.get('/api/studio/team', async (c) => {
   return c.json(results);
 });
 
+studioAccounts.get('/api/studio/team/role-history', async (c) => {
+  owner(c.get('operator'));
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, actor_email AS actorEmail, member_email AS memberEmail,
+      previous_role AS previousRole, next_role AS nextRole, changed_at AS changedAt
+     FROM workspace_role_changes WHERE organization_id=?
+     ORDER BY changed_at DESC, rowid DESC LIMIT 20`,
+  )
+    .bind(c.get('workspaceId'))
+    .all<WorkspaceRoleChange>();
+  return c.json(results);
+});
+
 studioAccounts.post('/api/studio/team', async (c) => {
   owner(c.get('operator'));
   const input = await c.req.json();
@@ -511,39 +588,77 @@ studioAccounts.post('/api/studio/team', async (c) => {
   return c.json({ ok: true }, 201);
 });
 
-studioAccounts.delete('/api/studio/team/:email', async (c) => {
-  owner(c.get('operator'));
+studioAccounts.patch('/api/studio/team/:email', async (c) => {
+  const operator = c.get('operator');
+  owner(operator);
   const email = normalizeEmail(c.req.param('email'));
+  const input = await c.req.json<{ role?: unknown }>().catch(() => null);
+  const role = input?.role;
+  if (role !== 'owner' && role !== 'editor')
+    return c.json({ error: 'Choose Owner or Editor.' }, 400);
+  if (!validEmail(email))
+    return c.json({ error: 'Enter a valid email address.' }, 400);
   const workspaceId = c.get('workspaceId');
   const { DB: db } = c.env;
-  const auth = studioAuth(c.env);
-  const headers = c.req.raw.headers;
-  const invitation = await db
-    .prepare(
-      "SELECT id FROM invitation WHERE organizationId=? AND email=? AND status='pending'",
-    )
-    .bind(workspaceId, email)
-    .first<string>('id');
-  if (invitation)
-    await auth.api.cancelInvitation({
-      headers,
-      body: { invitationId: invitation },
-    });
-  // An invite could have been accepted as the owner canceled it. Resolve the
-  // current membership after cancellation, then revoke any resulting editor seat.
-  const member = await db
-    .prepare(
-      "SELECT member.id FROM member JOIN user ON user.id=member.userId WHERE organizationId=? AND user.email=? COLLATE NOCASE AND role='editor'",
-    )
-    .bind(workspaceId, email)
-    .first<string>('id');
-  if (member)
-    await auth.api.removeMember({
-      headers,
-      body: { organizationId: workspaceId, memberIdOrEmail: member },
-    });
-  if (!member && !invitation)
+  const change = crypto.randomUUID();
+  const [recorded] = await mutateTeam(db, [
+    recordRoleChange(db, change, workspaceId, operator.email, email, role),
+    db
+      .prepare(
+        `UPDATE member SET role=? WHERE id=(
+        SELECT member_id FROM workspace_role_changes WHERE id=?
+      )`,
+      )
+      .bind(role, change),
+  ]);
+  if (!recorded.meta.changes) {
+    await requireCurrentOwner(db, workspaceId, operator.email);
+    const current = await db
+      .prepare(
+        `SELECT member.role FROM member JOIN user ON user.id=member.userId
+       WHERE organizationId=? AND user.email=? COLLATE NOCASE AND user.emailVerified=1`,
+      )
+      .bind(workspaceId, email)
+      .first<StudioOperator['role']>('role');
+    if (!current)
+      return c.json({ error: 'Only active teammates can change roles.' }, 404);
+    if (current !== role)
+      return c.json({ error: 'The teammate’s role changed. Try again.' }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+studioAccounts.delete('/api/studio/team/:email', async (c) => {
+  const operator = c.get('operator');
+  owner(operator);
+  const email = normalizeEmail(c.req.param('email'));
+  if (!validEmail(email))
+    return c.json({ error: 'Enter a valid email address.' }, 400);
+  const workspaceId = c.get('workspaceId');
+  const { DB: db } = c.env;
+  const change = crypto.randomUUID();
+  // Revoke invitations and seats inside the same transaction as invitation acceptance.
+  const [invitation, recorded] = await mutateTeam(db, [
+    db
+      .prepare(
+        `UPDATE invitation SET status='canceled'
+       WHERE organizationId=? AND email=? AND status='pending'
+         AND EXISTS (${workspaceOwner})`,
+      )
+      .bind(workspaceId, email, workspaceId, operator.email),
+    recordRoleChange(db, change, workspaceId, operator.email, email, null),
+    db
+      .prepare(
+        `DELETE FROM member WHERE id=(
+        SELECT member_id FROM workspace_role_changes WHERE id=?
+      )`,
+      )
+      .bind(change),
+  ]);
+  if (!invitation.meta.changes && !recorded.meta.changes) {
+    await requireCurrentOwner(db, workspaceId, operator.email);
     return c.json({ error: 'That teammate could not be removed.' }, 404);
+  }
   await db
     .prepare(
       `DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE email=? COLLATE NOCASE)

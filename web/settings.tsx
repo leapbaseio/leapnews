@@ -79,7 +79,9 @@ export function SettingsPage({
                 openSources={tab === 'sources'}
               />
             )}
-            {section === 'team' && <StudioTeam />}
+            {section === 'team' && (
+              <StudioTeam operatorEmail={settings.operator?.email} />
+            )}
             {section === 'profile' && settings.operator && (
               <StudioProfile
                 operator={settings.operator}

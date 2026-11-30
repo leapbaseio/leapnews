@@ -433,12 +433,14 @@ export function Confirm({
   title,
   children,
   action = 'Remove',
+  variant = 'danger',
   onClose,
   onConfirm,
 }: {
   title: string;
   children: ReactNode;
   action?: string;
+  variant?: 'primary' | 'danger';
   onClose: () => void;
   onConfirm: () => Promise<unknown>;
 }) {
@@ -451,7 +453,7 @@ export function Confirm({
         <div className="actions">
           <Button onClick={onClose}>Cancel</Button>
           <Button
-            variant="danger"
+            variant={variant}
             disabled={job.busy}
             onClick={() =>
               void job.run(async () => {
