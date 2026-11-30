@@ -50,6 +50,7 @@ test('workspace migration preserves installed publication and identity records',
   const snapshot = () =>
     Object.fromEntries(selects.map(([name, query]) => [name, query.all()]));
   const before = snapshot();
+  before.user[0].email = 'owner@example.org';
   db.exec(await readFile('migrations/0013_workspace_memberships.sql', 'utf8'));
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(

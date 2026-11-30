@@ -142,3 +142,26 @@ test('one verified identity receives scoped invitations, roles and revocation', 
     200,
   );
 });
+
+test('code sign-in reuses a migrated mixed-case owner account and its profile', async (t) => {
+  const { db, read } = await fixture(t, {
+    beforeWorkspaceMigration: async (database) => {
+      const now = new Date().toISOString();
+      await database
+        .prepare(
+          "INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt) VALUES('original-owner','Morgan','Owner@example.org',1,?,?)",
+        )
+        .bind(now, now)
+        .run();
+    },
+  });
+  assert.deepEqual(await read('/api/w/default/studio/session'), {
+    email: 'owner@example.org',
+    role: 'owner',
+    name: 'Morgan',
+  });
+  assert.deepEqual(
+    (await db.prepare('SELECT id,email FROM user').all()).results,
+    [{ id: 'original-owner', email: 'owner@example.org' }],
+  );
+});

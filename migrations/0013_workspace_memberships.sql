@@ -29,6 +29,10 @@ CREATE TABLE invitation (
 CREATE UNIQUE INDEX invitation_pending ON invitation(organizationId,email) WHERE status='pending';
 CREATE INDEX invitation_recipient ON invitation(email,status,expiresAt);
 
+-- Better Auth compares a normalized sign-in address to user.email exactly.
+-- Retain the user ID referenced by existing sessions and provider accounts.
+UPDATE user SET email=lower(email) WHERE email<>lower(email);
+
 -- Assign a member to every existing owner and joined editor. An owner provisioned
 -- before first sign-in gets an unverified user and must still verify their mailbox.
 INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt)
