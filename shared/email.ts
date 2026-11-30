@@ -469,7 +469,7 @@ export const themeColor = (
       : theme.accent;
 };
 const number = themeNumber;
-const buttonText = (theme: Theme) =>
+export const buttonText = (theme: Theme) =>
   theme.autoButtonText === false && validColor(theme.buttonText)
     ? theme.buttonText
     : readableForeground(theme.accent);

@@ -57,8 +57,9 @@ export async function addBlock(
   where = 'Append a block',
 ) {
   await page.getByRole('button', { name: where, exact: true }).click();
-  await modal(page, 'Add a block')
-    .getByRole('button', { name: kind, exact: true })
+  await page
+    .getByRole('menu', { name: where })
+    .getByRole('menuitem', { name: kind, exact: true })
     .click();
 }
 

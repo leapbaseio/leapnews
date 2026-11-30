@@ -186,19 +186,6 @@ textarea.canvas-masthead::placeholder {
 .canvas-keep {
   margin-block: 22px;
 }
-.canvas-inspector-heading {
-  display: grid;
-  gap: 7px;
-}
-.canvas-inspector-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-}
-.canvas-inspector-heading .row-actions {
-  gap: 3px;
-}
 .html-workspace {
   display: grid;
   gap: 13px;
@@ -220,8 +207,8 @@ textarea.canvas-masthead::placeholder {
   .canvas-workspace {
     scroll-margin-top: 64px;
   }
-  .canvas-block-tools button {
-    opacity: 1;
+  .canvas-block-tools {
+    gap: 0;
   }
   .canvas-insert .button {
     opacity: 1;
@@ -711,4 +698,85 @@ textarea.canvas-masthead::placeholder {
   .editor-envelope > label {
     grid-template-columns: 75px minmax(0, 1fr);
   }
+}
+
+.canvas-block-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 100%;
+}
+.canvas-block-tools button {
+  color: var(--ink);
+  background-color: var(--sheet);
+  height: 26px;
+  min-width: 24px;
+  width: auto;
+}
+.canvas-block-tools button:disabled {
+  color: var(--muted);
+}
+.canvas-insert .button {
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--ink);
+  background: var(--sheet);
+}
+.block-popover {
+  width: min(420px, calc(100vw - 24px));
+  overflow-y: auto;
+  padding: 14px;
+}
+.block-popover-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.insert-menu {
+  padding: 5px;
+  min-width: 140px;
+  overflow-y: auto;
+}
+.insert-menu [role='menuitem'] {
+  padding: 5px 10px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.insert-menu [data-focused] {
+  background: var(--hover);
+}
+.inline-cta input:first-child {
+  field-sizing: content;
+  min-width: 90px;
+  max-width: 100%;
+  font: inherit;
+  font-weight: bold;
+  border: 1px solid;
+  text-align: center;
+  padding: 10px 15px;
+}
+.inline-cta input + input {
+  width: min(185px, 100%);
+  height: 28px;
+  min-height: 28px;
+  margin: 4px;
+  font:
+    12px Geist,
+    sans-serif;
+}
+.inline-quote {
+  border-left: 2px solid currentColor;
+  padding-left: 12px;
+}
+.inline-quote textarea,
+.inline-quote input {
+  field-sizing: content;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  width: 100%;
 }

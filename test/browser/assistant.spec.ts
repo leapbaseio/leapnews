@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Issue } from '../../shared/model';
-import { connectedSettings, modal, readApi, saveIssue } from './support';
+import { connectedSettings, readApi, saveIssue } from './support';
 
 test('targets several blocks from the inspector and edits the draft from a chat with an attachment', async ({
   page,
@@ -31,9 +31,6 @@ test('targets several blocks from the inspector and edits the draft from a chat 
   expect(updated.ok()).toBeTruthy();
   await page.goto('/studio/w/default/mail/' + issue.id);
   await page
-    .getByRole('button', { name: 'Details for markdown text block 1' })
-    .click();
-  await modal(page, 'Block details')
     .getByRole('button', { name: 'Ask assistant about block 1' })
     .click();
   await expect(
@@ -41,9 +38,6 @@ test('targets several blocks from the inspector and edits the draft from a chat 
   ).toBeVisible();
   await page.getByRole('button', { name: 'Canvas', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Details for markdown text block 2' })
-    .click();
-  await modal(page, 'Block details')
     .getByRole('button', { name: 'Ask assistant about block 2' })
     .click();
   await page

@@ -1,3 +1,12 @@
+import {
+  Button as Trigger,
+  Dialog,
+  DialogTrigger,
+  Menu,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+} from 'react-aria-components';
 import { NumberField, ColorField } from './editor-fields';
 import { Select, Option } from './select';
 import {
@@ -21,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   blockStyle,
+  buttonText,
   emailPadding,
   keepBlock,
   pagePadding,
@@ -107,17 +117,12 @@ export function Blocks({
   onAssist,
 }: BlocksProps) {
   const { content } = issue;
-  const [insertAt, setInsertAt] = useState<number>();
   const [convert, setConvert] = useState<Block>();
   const [selectedId, setSelectedId] = useState<string>();
   const [inlineId, setInlineId] = useState<string>();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const theme = themeFor(issue, mobile);
   const displayId = primaryDisplayId(content);
-  const selectedIndex = content.blocks.findIndex(
-    (block) => block.id === selectedId,
-  );
-  const selected = content.blocks[selectedIndex];
   const headingField = (field: 'eyebrow' | 'title' | 'deck', text: string) =>
     onChange((latest) => ({ ...latest, [field]: text }), field);
   const update = (id: string, change: (block: Block) => Block, key?: string) =>
@@ -137,7 +142,7 @@ export function Blocks({
     setInlineId(inline ? block.id : undefined);
     setDetailsOpen(!inline);
   };
-  const insert = (kind: BlockKind) => {
+  const insert = (kind: BlockKind, index: number) => {
     const block: Block = { id: crypto.randomUUID(), kind, text: '' };
     if (kind === 'columns')
       block.columns = [
@@ -148,11 +153,14 @@ export function Blocks({
     if (kind === 'spacer') block.padding = 24;
     onChange((latest) => {
       const items = [...latest.blocks];
-      items.splice(insertAt ?? items.length, 0, block);
+      items.splice(index, 0, block);
       return { ...latest, blocks: items };
     });
-    setInsertAt(undefined);
-    select(block, kind === 'text' || kind === 'heading');
+    select(block, ['text', 'heading', 'quote', 'button'].includes(kind));
+    if (kind === 'html') {
+      setDetailsOpen(false);
+      setConvert(block);
+    }
   };
   const move = (id: string, direction: number) =>
     onChange((latest) => {
@@ -175,23 +183,6 @@ export function Blocks({
     }));
     setDetailsOpen(false);
   };
-  const inspector = selected && !readOnly && (
-    <BlockInspector
-      key={selected.id}
-      block={selected}
-      index={selectedIndex}
-      count={content.blocks.length}
-      onChange={(fields, key) => replace(selected.id, fields, key)}
-      onConvert={() => {
-        setDetailsOpen(false);
-        setConvert(selected);
-      }}
-      onAssist={onAssist && (() => onAssist(selected.id))}
-      onMove={(direction) => move(selected.id, direction)}
-      onRemove={() => remove(selected.id)}
-      onDismiss={detailsOpen ? undefined : () => setSelectedId(undefined)}
-    />
-  );
   const publication = settings?.publication || 'LeapNews';
   const logo = safeUrl(settings?.logo, undefined, true);
   const outer = pagePadding(theme, mobile, issue.mobileTheme);
@@ -283,7 +274,7 @@ export function Blocks({
                         ' ' +
                         (index + 1)
                       }
-                      onClick={() => setInsertAt(index)}
+                      onInsert={(kind) => insert(kind, index)}
                     />
                   )}
                   <article
@@ -294,22 +285,153 @@ export function Blocks({
                   >
                     {!readOnly && (
                       <header className="canvas-block-tools">
-                        <button
-                          type="button"
-                          aria-label={'Details for ' + name.toLowerCase()}
-                          aria-pressed={selectedId === block.id}
-                          onPointerDown={preserveInlinePointer}
-                          onClick={(event) => {
-                            event.currentTarget.focus({ preventScroll: true });
-                            select(block);
+                        <DialogTrigger
+                          isOpen={selectedId === block.id && detailsOpen}
+                          onOpenChange={(open) => {
+                            setSelectedId(block.id);
+                            setDetailsOpen(open);
                           }}
                         >
-                          <SlidersHorizontal size={13} aria-hidden="true" />
-                          {blockNames[block.kind]}
-                        </button>
+                          <Trigger
+                            aria-label={'Details for ' + name.toLowerCase()}
+                          >
+                            <SlidersHorizontal size={13} />
+                            {blockNames[block.kind]}
+                          </Trigger>
+                          <Popover
+                            placement="bottom end"
+                            className="control-popover block-popover"
+                          >
+                            <Dialog aria-label="Block details">
+                              {({ close }) => (
+                                <>
+                                  <div className="block-popover-title">
+                                    <strong>{blockNames[block.kind]}</strong>
+                                    <IconButton
+                                      label="Close dialog"
+                                      onClick={close}
+                                    >
+                                      <X size={15} />
+                                    </IconButton>
+                                  </div>
+                                  <BlockInspector
+                                    block={block}
+                                    onChange={(fields, key) =>
+                                      replace(block.id, fields, key)
+                                    }
+                                  />
+                                </>
+                              )}
+                            </Dialog>
+                          </Popover>
+                        </DialogTrigger>
+                        <IconButton
+                          label={
+                            block.kind === 'html'
+                              ? 'Edit HTML'
+                              : 'Convert ' +
+                                blockNames[block.kind].toLowerCase() +
+                                ' to HTML'
+                          }
+                          onClick={() => setConvert(block)}
+                        >
+                          <Code2 size={14} />
+                        </IconButton>
+                        {onAssist && (
+                          <IconButton
+                            label={'Ask assistant about block ' + (index + 1)}
+                            onClick={() => onAssist(block.id)}
+                          >
+                            <Sparkles size={14} />
+                          </IconButton>
+                        )}
+                        <IconButton
+                          label={'Move block ' + (index + 1) + ' up'}
+                          disabled={index === 0}
+                          onClick={() => move(block.id, -1)}
+                        >
+                          <ArrowUp size={14} />
+                        </IconButton>
+                        <IconButton
+                          label={'Move block ' + (index + 1) + ' down'}
+                          disabled={index + 1 === content.blocks.length}
+                          onClick={() => move(block.id, 1)}
+                        >
+                          <ArrowDown size={14} />
+                        </IconButton>
+                        <IconButton
+                          label={'Remove block ' + (index + 1)}
+                          onClick={() => remove(block.id)}
+                        >
+                          <Trash2 size={14} />
+                        </IconButton>
                       </header>
                     )}
-                    {inline && inlineId === block.id && !readOnly ? (
+                    {!readOnly && block.kind === 'button' ? (
+                      <div
+                        className="inline-cta"
+                        style={{ textAlign: block.align }}
+                      >
+                        <input
+                          aria-label="Button label"
+                          maxLength={40000}
+                          placeholder="Button label"
+                          style={{
+                            background: block.outline
+                              ? 'transparent'
+                              : theme.accent,
+                            borderColor: theme.accent,
+                            color: block.outline
+                              ? theme.accent
+                              : buttonText(theme),
+                            borderRadius: themeNumber(theme, 'buttonRadius'),
+                            width: block.fullWidth ? '100%' : undefined,
+                          }}
+                          value={block.text}
+                          onChange={(e) =>
+                            replace(block.id, { text: e.target.value }, 'text')
+                          }
+                        />
+                        <input
+                          aria-label="Button URL"
+                          placeholder="https://example.com"
+                          value={block.url ?? ''}
+                          onChange={(e) =>
+                            replace(block.id, { url: e.target.value }, 'url')
+                          }
+                        />
+                      </div>
+                    ) : !readOnly &&
+                      block.kind === 'quote' &&
+                      inlineId === block.id ? (
+                      <div
+                        className="inline-quote"
+                        style={inlineStyle(blockStyle(block))}
+                      >
+                        <textarea
+                          autoFocus
+                          aria-label="Quote"
+                          rows={1}
+                          placeholder="Quote"
+                          value={block.text}
+                          onChange={(e) =>
+                            replace(block.id, { text: e.target.value }, 'text')
+                          }
+                        />
+                        <input
+                          aria-label="Attribution"
+                          placeholder="Attribution"
+                          value={block.attribution ?? ''}
+                          onChange={(e) =>
+                            replace(
+                              block.id,
+                              { attribution: e.target.value },
+                              'attribution',
+                            )
+                          }
+                        />
+                      </div>
+                    ) : inline && inlineId === block.id && !readOnly ? (
                       <div style={inlineStyle(blockStyle(block))}>
                         <InlineCopy
                           block={block}
@@ -354,7 +476,9 @@ export function Blocks({
                               event.currentTarget.focus({
                                 preventScroll: true,
                               });
-                              select(block, inline);
+                              if (block.kind === 'html') setConvert(block);
+                              else
+                                select(block, inline || block.kind === 'quote');
                             }}
                           />
                         )}
@@ -367,7 +491,7 @@ export function Blocks({
             {!readOnly && content.blocks.length < 200 && (
               <InsertButton
                 label="Append a block"
-                onClick={() => setInsertAt(content.blocks.length)}
+                onInsert={(kind) => insert(kind, content.blocks.length)}
               />
             )}
             {!!issue.inactivityDays && (
@@ -399,23 +523,6 @@ export function Blocks({
           </div>
         </div>
       </section>
-      {detailsOpen && selected && inspector && (
-        <Modal title="Block details" onClose={() => setDetailsOpen(false)}>
-          {inspector}
-        </Modal>
-      )}
-      {insertAt !== undefined && (
-        <Modal title="Add a block" onClose={() => setInsertAt(undefined)}>
-          <div className="block-picker">
-            {Object.entries(blockNames).map(([kind, title]) => (
-              <Button key={kind} onClick={() => insert(kind as BlockKind)}>
-                <Plus size={15} aria-hidden="true" />
-                {title}
-              </Button>
-            ))}
-          </div>
-        </Modal>
-      )}
       {convert && (
         <Convert
           block={convert}
@@ -525,74 +632,13 @@ function CanvasMarkup({ html }: { html: string }) {
 
 function BlockInspector({
   block,
-  index,
-  count,
   onChange,
-  onConvert,
-  onAssist,
-  onMove,
-  onRemove,
-  onDismiss,
 }: {
   block: Block;
-  index: number;
-  count: number;
   onChange: (fields: Partial<Block>, key?: string) => void;
-  onConvert: () => void;
-  onAssist?: () => void;
-  onMove: (direction: number) => void;
-  onRemove: () => void;
-  onDismiss?: () => void;
 }) {
   return (
     <div className="stack">
-      <div className="canvas-inspector-heading">
-        <div className="canvas-inspector-title">
-          <h2>{blockNames[block.kind]}</h2>
-          {onDismiss && (
-            <IconButton label="Close block inspector" onClick={onDismiss}>
-              <X size={16} />
-            </IconButton>
-          )}
-        </div>
-        <div className="row-actions">
-          <IconButton
-            label={
-              block.kind === 'html'
-                ? 'Edit HTML'
-                : 'Convert ' + blockNames[block.kind].toLowerCase() + ' to HTML'
-            }
-            onClick={onConvert}
-          >
-            <Code2 size={16} />
-          </IconButton>
-          {onAssist && (
-            <IconButton
-              label={'Ask assistant about block ' + (index + 1)}
-              onClick={onAssist}
-            >
-              <Sparkles size={16} />
-            </IconButton>
-          )}
-          <IconButton
-            label={'Move block ' + (index + 1) + ' up'}
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-          >
-            <ArrowUp size={16} />
-          </IconButton>
-          <IconButton
-            label={'Move block ' + (index + 1) + ' down'}
-            disabled={index + 1 === count}
-            onClick={() => onMove(1)}
-          >
-            <ArrowDown size={16} />
-          </IconButton>
-          <IconButton label={'Remove block ' + (index + 1)} onClick={onRemove}>
-            <Trash2 size={16} />
-          </IconButton>
-        </div>
-      </div>
       <BlockFields block={block} readOnly={false} onChange={onChange} />
       <details className="disclosure">
         <summary>Block style</summary>
@@ -633,24 +679,30 @@ function BlockInspector({
 
 function InsertButton({
   label,
-  onClick,
+  onInsert,
 }: {
   label: string;
-  onClick: () => void;
+  onInsert: (kind: BlockKind) => void;
 }) {
   return (
     <div className="canvas-insert">
-      <Button
-        variant="quiet"
-        aria-label={label}
-        onPointerDown={preserveInlinePointer}
-        onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true });
-          onClick();
-        }}
-      >
-        <Plus size={16} aria-hidden="true" />
-      </Button>
+      <MenuTrigger>
+        <Trigger className="button" aria-label={label}>
+          <Plus size={16} />
+        </Trigger>
+        <Popover placement="bottom" className="control-popover insert-menu">
+          <Menu
+            aria-label="Add a block"
+            onAction={(id) => onInsert(id as BlockKind)}
+          >
+            {Object.entries(blockNames).map(([kind, title]) => (
+              <MenuItem key={kind} id={kind}>
+                {title}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Popover>
+      </MenuTrigger>
     </div>
   );
 }
@@ -716,16 +768,6 @@ function BlockFields({
   ];
   const latestColumns = useRef(columns);
   latestColumns.current = columns;
-  const text = (label: string, rows = 3) => (
-    <Field label={label}>
-      <textarea
-        value={block.text}
-        rows={rows}
-        readOnly={readOnly}
-        onChange={(event) => onChange({ text: event.target.value }, 'text')}
-      />
-    </Field>
-  );
   if (block.kind === 'divider') return <hr />;
   if (block.kind === 'spacer')
     return (
@@ -759,42 +801,9 @@ function BlockFields({
       </div>
     );
   if (block.kind === 'html') return null;
-  if (block.kind === 'quote')
-    return (
-      <div className="stack">
-        {text('Quote')}
-        <Field label="Attribution">
-          <input
-            value={block.attribution ?? ''}
-            readOnly={readOnly}
-            onChange={(event) =>
-              onChange({ attribution: event.target.value }, 'attribution')
-            }
-          />
-        </Field>
-      </div>
-    );
   if (block.kind === 'button')
     return (
       <div className="stack">
-        <div className="form-grid">
-          <Field label="Button label">
-            <input
-              value={block.text}
-              readOnly={readOnly}
-              onChange={(event) =>
-                onChange({ text: event.target.value }, 'text')
-              }
-            />
-          </Field>
-          <Field label="Button URL">
-            <input
-              value={block.url ?? ''}
-              readOnly={readOnly}
-              onChange={(event) => onChange({ url: event.target.value }, 'url')}
-            />
-          </Field>
-        </div>
         <div className="row-actions">
           <label className="check">
             <input

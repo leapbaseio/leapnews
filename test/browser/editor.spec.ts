@@ -84,7 +84,6 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await addBlock(page, 'Custom HTML', 'Insert block before heading 2');
-  await page.getByRole('button', { name: 'Edit HTML', exact: true }).click();
   const htmlEditor = modal(page, 'Edit block HTML');
   await htmlEditor
     .getByLabel('Editable HTML')
@@ -121,10 +120,11 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(
     page.getByText('Image uploaded.', { exact: true }),
   ).toBeVisible();
+  const imageUrl = await page.getByLabel('Image URL').inputValue();
+  await closeModal(modal(page, 'Block details'));
   const swatch = page.getByRole('img', { name: 'A lilac color swatch' });
   await expect(swatch).toBeVisible();
   await expect(swatch).toHaveJSProperty('naturalWidth', 2);
-  const imageUrl = await page.getByLabel('Image URL').inputValue();
   const stored = await request.get(imageUrl);
   expect(stored.ok()).toBeTruthy();
   expect(stored.headers()['content-type']).toBe('image/png');
@@ -154,6 +154,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     ).body(),
   ).toEqual(image);
 
+  await closeModal(modal(page, 'Block details'));
   await page.getByLabel('Background', { exact: true }).fill('#fffbeb');
   await page.getByLabel('Title size', { exact: true }).fill('52');
   await expect(
@@ -243,6 +244,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
   await openBlock(page, 'Image');
   await expect(page.getByLabel('Alt text')).toHaveValue('A lilac color swatch');
+  await closeModal(modal(page, 'Block details'));
   const original = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(original.theme.surface).toBe('#fffbeb');
   expect(original.mobileTheme).toEqual({ titleSize: 32 });
@@ -499,9 +501,6 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   });
 
   await canvas
-    .getByRole('button', { name: 'Details for markdown text block 2' })
-    .click();
-  await details
     .getByRole('button', { name: 'Convert markdown text to HTML' })
     .click();
   const conversion = modal(page, 'Convert block to HTML');
