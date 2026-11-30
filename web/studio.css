@@ -263,9 +263,6 @@ svg {
   padding: 32px clamp(30px, 4.6vw, 70px) 65px;
   margin: 0 auto;
 }
-.main--editor {
-  width: min(100%, 1510px);
-}
 /* Leave room for the sticky header when jumping to content. */
 .main,
 .main :where(:focus, :target, [id], [tabindex]) {

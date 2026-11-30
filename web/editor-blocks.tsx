@@ -280,7 +280,14 @@ export function Blocks({
               return (
                 <div
                   key={block.id}
-                  style={{ marginBottom: themeNumber(theme, 'spacing') }}
+                  style={{
+                    marginBottom:
+                      field?.key === 'eyebrow'
+                        ? 10
+                        : field?.key === 'title'
+                          ? 12
+                          : themeNumber(theme, 'spacing'),
+                  }}
                 >
                   {!readOnly &&
                     (field ? rows.length : content.blocks.length) < 200 && (

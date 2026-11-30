@@ -130,10 +130,14 @@ textarea.canvas-masthead::placeholder {
 }
 .canvas-block-tools {
   position: absolute;
-  top: -4px;
+  top: 0;
   right: 0;
-  z-index: 2;
+  z-index: 3;
   transform: translateY(-100%);
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 100%;
   opacity: 0;
   pointer-events: none;
 }
@@ -147,49 +151,53 @@ textarea.canvas-masthead::placeholder {
 .canvas-insert .button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 4px;
   color: var(--ink);
-  background: var(--control);
+  background: var(--sheet);
   border: 1px solid var(--rule-strong);
   border-radius: 5px;
-  min-height: 25px;
+  height: 26px;
+  min-height: 26px;
+  min-width: 24px;
+  width: auto;
   padding: 3px 6px;
   font:
     500 11px/1.3 Geist,
     Arial,
     sans-serif;
-  opacity: 0;
-}
-.canvas-block:hover .canvas-block-tools button,
-.canvas-block:focus-within .canvas-block-tools button,
-.canvas-block[data-selected='true'] .canvas-block-tools button,
-.canvas-insert:hover .button,
-.canvas-insert:focus-within .button,
-.canvas-email > .canvas-insert .button {
-  opacity: 1;
-}
-.canvas-block-tools button {
   -webkit-tap-highlight-color: transparent;
+}
+.canvas-block-tools button:disabled {
+  color: var(--muted);
 }
 .canvas-block-tools button:hover,
 .canvas-insert .button:hover {
   background: var(--hover);
 }
 .canvas-insert {
-  display: grid;
   position: relative;
+  display: grid;
   justify-items: center;
-  min-height: 16px;
+  height: 0;
 }
 .canvas-insert .button {
   position: absolute;
-  bottom: 2px;
+  bottom: 0;
   z-index: 2;
-  min-width: 25px;
-  justify-content: center;
+  width: 26px;
+  border-radius: 50%;
+  padding: 0;
+  opacity: 0;
+}
+.canvas-insert:hover .button,
+.canvas-insert:focus-within .button,
+.canvas-email > .canvas-insert .button {
+  opacity: 1;
 }
 .canvas-email > .canvas-insert {
-  margin-block: 32px 8px;
+  height: 26px;
+  margin-block: 16px 8px;
 }
 .canvas-keep {
   margin-block: 22px;
@@ -708,30 +716,6 @@ textarea.canvas-masthead::placeholder {
   }
 }
 
-.canvas-block-tools {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  max-width: 100%;
-}
-.canvas-block-tools button {
-  color: var(--ink);
-  background-color: var(--sheet);
-  height: 26px;
-  min-width: 24px;
-  width: auto;
-}
-.canvas-block-tools button:disabled {
-  color: var(--muted);
-}
-.canvas-insert .button {
-  border-radius: 50%;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  color: var(--ink);
-  background: var(--sheet);
-}
 .block-popover {
   width: min(420px, calc(100vw - 24px));
   overflow-y: auto;
