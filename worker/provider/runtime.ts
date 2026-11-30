@@ -1,4 +1,5 @@
 import { HTTPException } from 'hono/http-exception';
+import { currentWorkspace } from '../workspace';
 import type { Bindings } from '../env';
 import { liveMail, publicationOrigin } from './resend';
 
@@ -8,7 +9,10 @@ export async function prepareRuntime(
 ) {
   const config = liveMail();
   publicationOrigin('');
-  if (!config.RESEND_API_KEY) {
+  if (
+    !config.RESEND_API_KEY &&
+    (currentWorkspace()?.id ?? 'default') === 'default'
+  ) {
     throw new HTTPException(503, {
       message: 'Configure the Resend API key on the Worker.',
     });

@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import type { GitHubCommit } from '../../shared/model';
 import { CoreError } from '../core/values';
+import { currentWorkspace } from '../workspace';
 import type { Bindings } from '../env';
 
 interface GitHubSourcesConfig {
@@ -78,6 +79,7 @@ async function githubFetch(
 
 let cachedToken:
   | {
+      workspaceId: string;
       repo: string;
       appId: string;
       installationId: string;
@@ -87,8 +89,10 @@ let cachedToken:
   | undefined;
 
 async function installationToken(config: GitHubSourcesConfig): Promise<string> {
+  const workspaceId = currentWorkspace()?.id ?? 'default';
   if (
     cachedToken &&
+    cachedToken.workspaceId === workspaceId &&
     cachedToken.repo === config.repo &&
     cachedToken.appId === config.appId &&
     cachedToken.installationId === config.installationId &&
@@ -140,6 +144,7 @@ async function installationToken(config: GitHubSourcesConfig): Promise<string> {
     );
   }
   cachedToken = {
+    workspaceId,
     repo: config.repo,
     appId: config.appId,
     installationId: config.installationId,

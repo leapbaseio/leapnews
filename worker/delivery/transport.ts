@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import { renderEmail, renderSubject } from '../core/render';
 import {
   liveMail,
@@ -39,7 +40,7 @@ type FaultMode = (typeof faultModes)[number];
 const escapeHeader = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 const receiptId = (id: string) => 'local-' + id;
 const actionUrl = (origin: string, path: string, token: string) =>
-  new URL(path + encodeURIComponent(token), origin).href;
+  new URL(publicPath(path + encodeURIComponent(token)), origin).href;
 
 function renderPayload(
   snapshot: Snapshot,

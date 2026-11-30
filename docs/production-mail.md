@@ -1,6 +1,6 @@
 # Deploy LeapNews
 
-You’ll need Node.js 22.13 or newer, a Cloudflare account with Workers, D1 and R2 enabled, a domain in that Cloudflare account, and a Resend account with a verified sending domain. A live installation serves one publication and uses Cloudflare Cron Triggers to run due campaigns and welcome emails every minute.
+You’ll need Node.js 22.13 or newer, a Cloudflare account with Workers, D1 and R2 enabled, a domain in that Cloudflare account, and a Resend account with a verified sending domain. A live installation serves one or more publications. Cloudflare Cron Triggers run due campaigns, confirmations and welcome emails every minute in each configured workspace.
 
 ## Create the Cloudflare resources
 
@@ -24,6 +24,8 @@ Use your own resource names. If Wrangler offers to bind a new resource automatic
 | `routes[0].pattern`     | Your Cloudflare custom hostname, with `custom_domain` set to `true`         |
 | `vars.PUBLIC_ORIGIN`    | The same hostname as an HTTPS origin without a path                         |
 | `vars.STUDIO_AUTH_FROM` | An address on your Resend-verified domain for sign-in codes and invitations |
+
+This setup creates the original publication, named `default` in the installation registry. To add another publication, follow the [workspace provisioning guide](provisioning.md).
 
 ## Initialize the database and first owner
 
@@ -64,11 +66,21 @@ Enter secret values at the prompts. Use a randomly generated secret of at least 
 4. Use **Settings → Team** to invite teammates. Have each teammate request a sign-in code with the invited address.
 5. Send a test from a campaign to your own mailbox. After confirming inbox arrival, use a test audience to verify that signed delivery events reach the studio and appear in the campaign report. Enable open and click tracking in Resend and the studio if you want engagement reporting.
 
-**Accepted** means Resend issued a receipt. **Delivered** means the Worker received a signed delivery event. The Worker shares a request-rate gate across campaign copies, welcome emails, confirmations and tests on the same database. Each cron run processes up to 30 delivery and automation jobs and up to 20 confirmation notices, so larger campaigns drain across several ticks. Resend throttling pauses subsequent handoffs for the provider’s wait. Quota exhaustion is reported as a definite failure. A campaign with failed or uncertain copies shows **Partial send** when some recipients were accepted.
+**Accepted** means Resend issued a receipt. **Delivered** means the Worker received a signed delivery event. Each workspace has its own request-rate gate for campaign copies, welcome emails, confirmations and tests. Each cron run per workspace processes up to 30 delivery and automation jobs and up to 20 confirmation notices, so larger campaigns drain across several ticks. Resend throttling pauses subsequent handoffs for the provider’s wait. Quota exhaustion is reported as a definite failure. A campaign with failed or uncertain copies shows **Partial send** when some recipients were accepted.
+
+## Provider credentials for additional publications
+
+For workspace `north`, set `WS_NORTH_RESEND_API_KEY` and the Worker variable `WS_NORTH_RESEND_SENDER_DOMAINS`. Use a comma-separated list of exact verified domains, such as `north.example.org,events.north.example.org`. Assign each publication its own domains. When adding a workspace key, set `RESEND_SENDER_DOMAINS` for the original publication as well. An empty list blocks publication mail. An installation serving only the original publication can keep its existing Resend setup.
+
+The studio filters the provider’s domain list to the workspace assignment. The Worker checks the sender again when it hands a message to Resend, including queued jobs, retries and subscription confirmations. Resend also checks its own team and API-key permissions. Choose a key restricted to the assigned domains when available. The installation sends account codes and team invitations from `STUDIO_AUTH_FROM` using the original `RESEND_API_KEY`.
+
+Configure one webhook per workspace, using the endpoint shown in **Settings → Integrations**. For `north`, use `/p/north/api/resend/webhook` and its endpoint signing secret. Automatic setup stores the secret in that workspace’s D1. The optional Worker secret `WS_NORTH_RESEND_WEBHOOK_SECRET` overrides the stored secret. The original endpoint stays at `/api/resend/webhook`. If publications share a Resend team, its account-wide limits apply to their combined traffic.
+
+The same prefix applies to `OPENAI_API_KEY`, `OPENAI_MODEL` and the four `GITHUB_SOURCES_*` settings described below. Add each integration’s credentials to the workspaces that use it. Each publication stores its settings, source selection and assistant history in its own D1.
 
 ## Studio accounts
 
-The owner manages invitations in **Settings → Team**. Editors use their own email address and manage the same publication. They can draft, manage audiences, schedule, and send. The owner grants and removes studio access. Invitations expire after 24 hours. Sign-in codes expire after 15 minutes and can be used once. Removing an editor signs them out. Studio accounts use their own database tables. Readers join and leave mailing lists through the public subscription flow.
+The owner manages invitations and membership for the selected workspace in **Settings → Team**. Editors sign in with their own email address to draft, manage audiences, schedule, and send. An account with memberships in multiple publications can switch workspaces in the studio. Removing an editor revokes access to that publication. Other memberships continue to grant access to their publications. Invitations expire after 24 hours. Sign-in codes expire after 15 minutes and can be used once. The installation database holds studio accounts and sessions. Readers join and leave each publication through its public subscription flow.
 
 The **Retry eligible failures** action lets the operator apply a corrected sender to definitively rejected recipients. A retry uses the approved issue content and original recipient selection. Uncertain handoffs reuse the frozen payload and key within the provider’s deduplication window. Live handoff checks current consent and welcome-step readiness.
 
@@ -106,6 +118,6 @@ Run `npm run build` and `npm test` to verify the studio and its Worker. The prod
 
 ## Upgrade and back up
 
-Before upgrading, create a [D1 restore point or export](https://developers.cloudflare.com/d1/reference/time-travel/) and back up uploaded media from the R2 bucket separately. Record the currently deployed version and keep the private Wrangler configuration. Apply the new revision’s migrations, rebuild, and deploy using the same production configuration. After deploying, verify sign-in, a media preview, and signed mail delivery on the updated publication.
+Before upgrading, create a [D1 restore point or export](https://developers.cloudflare.com/d1/reference/time-travel/) for the installation and each publication database. Back up uploaded media from each workspace’s R2 bucket separately. Record the currently deployed version and keep the private Wrangler configuration. Apply the new revision’s migrations, rebuild, and deploy using the same production configuration. After deploying, verify sign-in, a media preview, and signed mail delivery on the updated publication.
 
 [Resend email API](https://resend.com/docs/api-reference/emails/send-email) · [Resend limits](https://resend.com/docs/api-reference/rate-limit) · [Signed webhook requests](https://resend.com/docs/webhooks/verify-webhooks-requests) · [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
