@@ -22,6 +22,7 @@ const app = new Hono<AppEnv>(workspaceRouterOptions);
 const globalPrivate = new Set([
   '/api/studio/workspaces',
   '/api/studio/profile',
+  '/api/studio/photo',
 ]);
 const fixtureRoute =
   /^\/api\/(?:lab|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$|^\/api\/provider\/events$|^\/studio\/lab(?:\/|$)/;

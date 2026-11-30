@@ -170,6 +170,14 @@ function Studio({
   const [theme, setTheme] = useState<StudioTheme>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   );
+  const changeTheme = (next: StudioTheme) => {
+    document.documentElement.dataset.theme = next;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', next === 'light' ? '#ffffff' : '#0d0d10');
+    writeStudioPreference('theme', next);
+    setTheme(next);
+  };
   const parts = path.split('/').filter(Boolean);
   const current = nav.find(
     ({ path: candidate }) =>
@@ -206,7 +214,15 @@ function Studio({
   else if (parts[1] === 'audience') content = <AudiencePage search={search} />;
   else if (parts[1] === 'automations')
     content = id ? <FlowEditor key={id} id={id} /> : <Automations />;
-  else if (parts[1] === 'settings') content = <SettingsPage tab={id} />;
+  else if (parts[1] === 'settings')
+    content = (
+      <SettingsPage
+        tab={id}
+        workspaces={workspaces}
+        theme={theme}
+        onTheme={changeTheme}
+      />
+    );
   else
     content = (
       <Empty title="Page unavailable">
@@ -287,17 +303,7 @@ function Studio({
                 <StudioAccount
                   operator={operator}
                   theme={theme}
-                  onTheme={(next) => {
-                    document.documentElement.dataset.theme = next;
-                    document
-                      .querySelector('meta[name="theme-color"]')
-                      ?.setAttribute(
-                        'content',
-                        next === 'light' ? '#ffffff' : '#0d0d10',
-                      );
-                    writeStudioPreference('theme', next);
-                    setTheme(next);
-                  }}
+                  onTheme={changeTheme}
                 />
               )}
             </div>

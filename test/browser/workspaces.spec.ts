@@ -85,6 +85,36 @@ test('keeps the sidebar switcher usable with the rail collapsed and on mobile', 
   ).toBeLessThanOrEqual(390);
 });
 
+test('switches to another workspace from the account card', async ({
+  context,
+  page,
+}) => {
+  await memberships(context, 'both');
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        operator: { email: 'owner@example.test', role: 'owner' },
+      },
+    });
+  });
+  await page.goto('/studio/w/default/settings/profile');
+  const workspaces = page.getByRole('region', { name: 'My workspaces' });
+  await expect(
+    workspaces
+      .getByRole('listitem')
+      .filter({ hasText: 'The Fieldnotes' })
+      .getByText('Current'),
+  ).toBeVisible();
+  await workspaces
+    .getByRole('link', { name: 'Switch to North Journal' })
+    .click();
+  await expect(page).toHaveURL('/studio/w/north/overview');
+  await expect(switcher(page, 'North Journal')).toBeVisible();
+});
+
 test('switching workspaces isolates late campaign reads, exports, previews, and signup links', async ({
   context,
   page,

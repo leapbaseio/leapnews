@@ -1,17 +1,31 @@
 import { useStudioData } from './studio-data';
+import type { StudioWorkspace } from '../shared/model';
 import { useWorkspace } from './workspace';
 import { Feedback, Link, LoadError, PageHeading, Pending } from './ui';
 import { StudioProfile, StudioTeam } from './studio-accounts';
 import { PublicationSettings } from './settings-publication';
+import { SendingSettings } from './settings-sending';
 import { Integrations } from './settings-integrations';
+import type { StudioTheme } from './studio-preferences';
 import './settings.css';
 
-export function SettingsPage({ tab }: { tab: string }) {
+export function SettingsPage({
+  tab,
+  workspaces,
+  theme,
+  onTheme,
+}: {
+  tab: string;
+  workspaces: StudioWorkspace[];
+  theme: StudioTheme;
+  onTheme: (theme: StudioTheme) => void;
+}) {
   const { role } = useWorkspace();
   const data = useStudioData('settings');
   const settings = data.data;
   const tabs = [
     'publication',
+    'sending',
     'integrations',
     ...(role === 'owner' ? ['team'] : []),
     ...(settings?.operator ? ['profile'] : []),
@@ -40,16 +54,24 @@ export function SettingsPage({ tab }: { tab: string }) {
                   }
                   aria-current={item === section ? 'page' : undefined}
                 >
-                  {item[0].toUpperCase() + item.slice(1)}
+                  {item === 'profile'
+                    ? 'Account'
+                    : item[0].toUpperCase() + item.slice(1)}
                 </Link>
               ))}
             </nav>
           </div>
           <div className="settings-layout">
             <Feedback error={data.error} />
-            {section === 'publication' && (
+            <div hidden={section !== 'publication'}>
               <PublicationSettings settings={settings} />
-            )}
+            </div>
+            <div hidden={section !== 'sending'}>
+              <SendingSettings
+                settings={settings}
+                active={section === 'sending'}
+              />
+            </div>
             {section === 'integrations' && (
               <Integrations
                 key={tab}
@@ -59,7 +81,12 @@ export function SettingsPage({ tab }: { tab: string }) {
             )}
             {section === 'team' && <StudioTeam />}
             {section === 'profile' && settings.operator && (
-              <StudioProfile operator={settings.operator} />
+              <StudioProfile
+                operator={settings.operator}
+                workspaces={workspaces}
+                theme={theme}
+                onTheme={onTheme}
+              />
             )}
           </div>
         </>

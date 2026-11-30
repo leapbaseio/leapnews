@@ -1,9 +1,19 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useDeferredValue, useId, useState, type ReactNode } from 'react';
 import { GitBranch, Mail, Plus, Sparkles, Trash2 } from 'lucide-react';
-import type { GitHubSource, GitHubCommit } from '../shared/model';
+import type {
+  GitHubSource,
+  GitHubCommit,
+  ProviderConnections,
+} from '../shared/model';
 import { dateLabel, localPath, useWorkspaceApi } from './api';
 import type { StudioSettings } from './studio-cache';
 import { useStudioData } from './studio-data';
+import { useWorkspace } from './workspace';
+import {
+  connectionPath,
+  OpenAIConnection,
+  ResendConnection,
+} from './settings-connections';
 import {
   Button,
   Chip,
@@ -18,16 +28,34 @@ import {
   useData,
 } from './ui';
 import { SearchInput } from './input-controls';
-import { useSaveSettings, SettingsSection } from './settings-ui';
+import {
+  useEditTrigger,
+  useSaveSettings,
+  SettingsSection,
+} from './settings-ui';
 
 type Provider = 'Resend' | 'OpenAI' | 'GitHub';
+type ProviderAction = 'Connect' | 'Reconnect' | 'Manage';
+
+function connectionAction(
+  connection: ProviderConnections['resend' | 'openai'] | undefined,
+  available: boolean | undefined,
+  configured: boolean,
+): ProviderAction | undefined {
+  if (available && connection?.needsReconnect) return 'Reconnect';
+  if (configured || connection?.source) return 'Manage';
+  if (available && connection) return 'Connect';
+}
 
 function ProviderRow({
   name,
   icon,
   status,
   state,
+  action,
   open,
+  editing = false,
+  busy,
   toggle,
   retry,
   children,
@@ -36,12 +64,17 @@ function ProviderRow({
   icon: ReactNode;
   status: string;
   state: string;
+  action?: ProviderAction;
   open: boolean;
+  editing?: boolean;
+  busy: boolean;
   toggle: () => void;
   retry?: () => void;
   children: ReactNode;
 }) {
   const id = useId();
+  const trigger = useEditTrigger(!open || editing);
+  const label = open ? (editing ? 'Cancel' : 'Close') : action;
   return (
     <div className="settings-provider">
       <div className="settings-list-row">
@@ -60,14 +93,18 @@ function ProviderRow({
               Retry
             </Button>
           )}
-          <Button
-            aria-label={(open ? 'Close ' : 'Manage ') + name}
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={toggle}
-          >
-            {open ? 'Close' : 'Manage'}
-          </Button>
+          {label && (
+            <Button
+              ref={trigger}
+              aria-label={label + ' ' + name}
+              aria-expanded={open}
+              aria-controls={id}
+              disabled={busy}
+              onClick={toggle}
+            >
+              {label}
+            </Button>
+          )}
         </div>
       </div>
       <div id={id} hidden={!open}>
@@ -125,26 +162,75 @@ export function Integrations({
   settings: StudioSettings;
   openSources: boolean;
 }) {
-  const [open, setOpen] = useState<Provider | null>(
-    openSources && settings.githubSourceRepo ? 'GitHub' : null,
+  const [panel, setPanel] = useState<{
+    name: Provider;
+    editing: boolean;
+  } | null>(
+    openSources && settings.githubSourceRepo
+      ? { name: 'GitHub', editing: false }
+      : null,
+  );
+  const { role } = useWorkspace();
+  const { api } = useWorkspaceApi();
+  const connections = useData(() =>
+    role === 'owner'
+      ? api<ProviderConnections>(connectionPath)
+      : Promise.resolve(undefined),
   );
   const configured = settings.transport === 'connected';
-  const domains = useStudioData(configured ? 'senderDomains' : null);
+  const managedResend = connections.data?.resend.source === 'studio';
+  const domains = useStudioData(
+    configured && !managedResend ? 'senderDomains' : null,
+  );
   const openAI = settings.assistantProvider === 'openai';
   const repo = settings.githubSourceRepo;
-  const toggle = (name: Provider) => setOpen(open === name ? null : name);
+  const githubEnabled = !!repo && settings.githubEnabled !== false;
+  const resendJob = useAction();
+  const openAIJob = useAction();
+  const open = panel?.name;
+  const editingResend = panel?.name === 'Resend' && panel.editing;
+  const editingOpenAI = panel?.name === 'OpenAI' && panel.editing;
+  const saving =
+    (editingResend && resendJob.busy) || (editingOpenAI && openAIJob.busy);
+  const resendAction = connectionAction(
+    connections.data?.resend,
+    connections.data?.available,
+    configured,
+  );
+  const openAIAction = connectionAction(
+    connections.data?.openai,
+    connections.data?.available,
+    openAI,
+  );
+  const toggle = (name: Provider, action?: ProviderAction) => {
+    const job =
+      name === 'Resend' ? resendJob : name === 'OpenAI' ? openAIJob : undefined;
+    job?.setError('');
+    job?.setNote('');
+    setPanel(open === name ? null : { name, editing: action !== 'Manage' });
+  };
+  const setupStatus =
+    role !== 'owner'
+      ? 'Owner setup required'
+      : connections.data && !connections.data.available
+        ? 'Installation setup required'
+        : 'Setup required';
   const domainCount = domains.data?.domains.length ?? 0;
   const resendStatus = !configured
     ? settings.transport === 'unavailable'
       ? 'Unavailable'
-      : 'Setup required'
-    : domains.error
-      ? 'Sender domains unavailable'
-      : !domains.data
-        ? 'Checking domains…'
-        : domainCount
-          ? 'Domains verified'
-          : 'No verified domains';
+      : resendAction === 'Reconnect'
+        ? 'Reconnect required'
+        : setupStatus
+    : managedResend
+      ? 'Connected'
+      : domains.error
+        ? 'Sender domains unavailable'
+        : !domains.data
+          ? 'Checking domains…'
+          : domainCount
+            ? 'Domains verified'
+            : 'No verified domains';
   return (
     <SettingsSection title="Connections">
       <ProviderRow
@@ -152,43 +238,61 @@ export function Integrations({
         icon={<Mail size={18} />}
         status={resendStatus}
         state={
-          domains.loading && configured && !domains.error && !domains.data
-            ? 'pending'
-            : configured && !domains.error && domainCount
-              ? 'verified'
-              : 'warning'
+          configured && managedResend
+            ? 'ready'
+            : domains.loading && configured && !domains.error && !domains.data
+              ? 'pending'
+              : configured && !domains.error && domainCount
+                ? 'verified'
+                : 'warning'
         }
+        action={resendAction}
         open={open === 'Resend'}
-        toggle={() => toggle('Resend')}
+        editing={editingResend}
+        busy={saving}
+        toggle={() => toggle('Resend', resendAction)}
         retry={domains.error ? domains.refresh : undefined}
       >
-        <div>
-          <h4>Sending domains</h4>
-          {domains.error ? (
-            <Feedback error={domains.error} />
-          ) : !configured ? (
-            <p className="muted">
-              Check the Resend configuration on the Worker.
-            </p>
-          ) : domains.data ? (
-            <p>
-              {domainCount
-                ? domains.data.domains.join(', ')
-                : 'Verify a sending domain in Resend.'}
-            </p>
-          ) : (
-            <Pending label="Checking sender domains…" />
-          )}
-        </div>
-        <div>
-          <h4>Engagement tracking</h4>
-          <PreferenceSwitch
-            label="Record engagement from Resend"
-            checked={settings.tracking}
-            field="tracking"
+        {configured && !editingResend && (
+          <>
+            {(
+              managedResend
+                ? connections.data?.resend.domain
+                : domains.data?.domains.length
+            ) ? (
+              <p>
+                <strong>
+                  Sending domain{!managedResend && domainCount > 1 ? 's' : ''}
+                </strong>
+                {' · '}
+                {managedResend
+                  ? connections.data?.resend.domain
+                  : domains.data?.domains.join(', ')}
+              </p>
+            ) : domains.error ? (
+              <Feedback error={domains.error} />
+            ) : null}
+            <PreferenceSwitch
+              label="Track opens and clicks"
+              checked={settings.tracking}
+              field="tracking"
+            />
+          </>
+        )}
+        {connections.data && (
+          <ResendConnection
+            connections={connections.data}
+            refresh={connections.refresh}
+            sender={settings.senderEmail}
+            editing={editingResend}
+            job={resendJob}
+            onEdit={() => setPanel({ name: 'Resend', editing: true })}
+            onConnected={() => setPanel({ name: 'Resend', editing: false })}
           />
-        </div>
-        <LiveTracking />
+        )}
+        {configured && !editingResend && (
+          <LiveTracking owner={role === 'owner'} />
+        )}
       </ProviderRow>
       <ProviderRow
         name="OpenAI"
@@ -198,16 +302,21 @@ export function Integrations({
             ? settings.assistantEnabled
               ? 'Enabled'
               : 'Off'
-            : 'Setup required'
+            : openAIAction === 'Reconnect'
+              ? 'Reconnect required'
+              : setupStatus
         }
         state={openAI && settings.assistantEnabled ? 'ready' : 'off'}
+        action={openAIAction}
         open={open === 'OpenAI'}
-        toggle={() => toggle('OpenAI')}
+        editing={editingOpenAI}
+        busy={saving}
+        toggle={() => toggle('OpenAI', openAIAction)}
       >
-        {openAI ? (
+        {openAI && !editingOpenAI && (
           <>
             <PreferenceSwitch
-              label="Enable the editorial assistant"
+              label="Enable editorial assistant"
               checked={!!settings.assistantEnabled}
               field="assistantEnabled"
             />
@@ -217,29 +326,48 @@ export function Integrations({
               </p>
             )}
           </>
-        ) : (
-          <p>
-            Set <code>OPENAI_API_KEY</code> on the Worker to enable the
-            editorial assistant.
-          </p>
+        )}
+        {connections.data && (
+          <OpenAIConnection
+            connections={connections.data}
+            refresh={connections.refresh}
+            editing={editingOpenAI}
+            job={openAIJob}
+            onEdit={() => setPanel({ name: 'OpenAI', editing: true })}
+            onConnected={() => setPanel({ name: 'OpenAI', editing: false })}
+            onDisconnected={() =>
+              setPanel((current) =>
+                current?.name === 'OpenAI' ? null : current,
+              )
+            }
+          />
         )}
       </ProviderRow>
-      {repo && (
-        <ProviderRow
-          name="GitHub"
-          icon={<GitBranch size={18} />}
-          status={settings.githubEnabled !== false ? 'Enabled' : 'Off'}
-          state={settings.githubEnabled !== false ? 'ready' : 'off'}
-          open={open === 'GitHub'}
-          toggle={() => toggle('GitHub')}
-        >
-          <PreferenceSwitch
-            label="Use GitHub Sources"
-            checked={settings.githubEnabled !== false}
-            field="githubEnabled"
-          />
-          <Sources enabled={settings.githubEnabled !== false} liveRepo={repo} />
-        </ProviderRow>
+      <ProviderRow
+        name="GitHub"
+        icon={<GitBranch size={18} />}
+        status={
+          repo ? (githubEnabled ? 'Enabled' : 'Off') : 'No repository assigned'
+        }
+        state={githubEnabled ? 'ready' : 'off'}
+        action={repo ? 'Manage' : undefined}
+        open={!!repo && open === 'GitHub'}
+        busy={saving}
+        toggle={() => toggle('GitHub', 'Manage')}
+      >
+        {repo && (
+          <>
+            <PreferenceSwitch
+              label="Use in assistant"
+              checked={githubEnabled}
+              field="githubEnabled"
+            />
+            <Sources enabled={githubEnabled} liveRepo={repo} />
+          </>
+        )}
+      </ProviderRow>
+      {role === 'owner' && connections.error && (
+        <LoadError error={connections.error} retry={connections.refresh} />
       )}
     </SettingsSection>
   );
@@ -251,7 +379,7 @@ interface TrackingSetup {
   events: string[];
 }
 
-function LiveTracking() {
+function LiveTracking({ owner }: { owner: boolean }) {
   const { api, request } = useWorkspaceApi();
   const setup = useData(() => api<TrackingSetup>('/api/tracking'));
   const action = useAction();
@@ -263,63 +391,69 @@ function LiveTracking() {
       else await request('/api/tracking', 'POST');
       setSecret('');
       setup.refresh();
-    }, 'Webhook signing is configured.');
+    }, 'Delivery reporting configured.');
   if (setup.error)
     return <LoadError error={setup.error} retry={setup.refresh} />;
   if (!setup.data) return <Pending label="Checking webhook setup…" />;
   const { source, endpoint, events } = setup.data;
   return (
     <div className="stack">
-      <p>
+      <div className="row-actions">
         <Chip state={source ? 'ready' : 'warning'}>
-          {source ? 'Signing configured' : 'Webhook setup required'}
+          {source
+            ? 'Delivery reporting configured'
+            : 'Delivery reporting needs setup'}
         </Chip>
-      </p>
-      {source === 'worker' ? (
-        <p>
-          The Worker supplies the signing secret for <code>{endpoint}</code>.
-        </p>
-      ) : (
-        <>
-          {source && (
-            <p>
-              The studio holds the signing secret for <code>{endpoint}</code>.
-            </p>
+        {!source && owner && (
+          <Button onClick={() => configure()} disabled={action.busy}>
+            Set up delivery reporting
+          </Button>
+        )}
+      </div>
+      {owner && (
+        <details className="disclosure">
+          <summary>Advanced setup</summary>
+          {source === 'worker' ? (
+            <p>Webhook managed by your installation.</p>
+          ) : (
+            <>
+              <p>
+                Create a webhook in{' '}
+                <a
+                  className="text-link"
+                  href="https://resend.com/webhooks"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Resend
+                </a>{' '}
+                with this URL and these events.
+              </p>
+              <code>{endpoint}</code>
+              <ul>
+                {events.map((event) => (
+                  <li key={event}>
+                    <code>{event}</code>
+                  </li>
+                ))}
+              </ul>
+              <Field label="Webhook signing secret">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={secret}
+                  onChange={(event) => setSecret(event.target.value)}
+                />
+              </Field>
+              <Button
+                onClick={() => configure(true)}
+                disabled={action.busy || !secret.trim()}
+              >
+                Save signing secret
+              </Button>
+            </>
           )}
-          <div>
-            <Button onClick={() => configure()} disabled={action.busy}>
-              {source ? 'Check Resend webhook' : 'Connect Resend webhook'}
-            </Button>
-          </div>
-          <details className="disclosure">
-            <summary>Manual webhook setup</summary>
-            <p>
-              In Resend, create a webhook for <code>{endpoint}</code> with these
-              events.
-            </p>
-            <ul>
-              {events.map((event) => (
-                <li key={event}>
-                  <code>{event}</code>
-                </li>
-              ))}
-            </ul>
-            <Field label="Webhook signing secret">
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={secret}
-                onChange={(event) => setSecret(event.target.value)}
-              />
-            </Field>
-            <Button
-              onClick={() => configure(true)}
-              disabled={action.busy || !secret.trim()}
-            >
-              Save signing secret
-            </Button>
-          </details>
-        </>
+        </details>
       )}
       <Feedback error={action.error} note={action.note} />
     </div>
@@ -341,17 +475,11 @@ function Sources({
   const action = useAction();
   const [remove, setRemove] = useState<GitHubSource>();
   const [branch, setBranch] = useState('');
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
   const repos = sources.data ?? [];
   const canAdd = !repos.length;
   return (
     <div className="stack">
       <div className="stack">
-        <p className="muted">
-          Use recent commits from the assigned repository when drafting with the
-          assistant.
-        </p>
         {sources.data && canAdd && (
           <form
             className="stack"
@@ -368,10 +496,7 @@ function Sources({
             }}
           >
             <div className="form-grid">
-              <Field
-                label="Repository"
-                hint="Repository assigned to the read-only GitHub App."
-              >
+              <Field label="Repository">
                 <input
                   value={liveRepo}
                   readOnly
@@ -379,9 +504,10 @@ function Sources({
                   placeholder="owner/repository"
                 />
               </Field>
-              <Field label="Branch" hint="Leave blank to read main.">
+              <Field label="Branch">
                 <input
                   value={branch}
+                  placeholder="main"
                   onChange={(event) => setBranch(event.target.value)}
                 />
               </Field>
@@ -401,9 +527,6 @@ function Sources({
         <Feedback error={action.error} note={action.note} />
       </div>
       <section className="stack">
-        <div className="section-heading">
-          <h4>Recent activity</h4>
-        </div>
         {sources.error && (
           <LoadError error={sources.error} retry={sources.refresh} />
         )}
@@ -413,28 +536,10 @@ function Sources({
         {sources.data?.length === 0 && (
           <Empty title="No repositories configured" />
         )}
-        {!!repos.length && (
-          <form
-            className="toolbar search-toolbar"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setSearch(query.trim());
-            }}
-          >
-            <Field
-              label="Search commit subjects"
-              hint="Search the 20 most recent commits."
-            >
-              <SearchInput value={query} onValueChange={setQuery} />
-            </Field>
-            <Button type="submit">Search activity</Button>
-          </form>
-        )}
         {repos.map((source) => (
           <Repository
             key={source.id}
             source={source}
-            query={search}
             enabled={enabled}
             onRemove={() => setRemove(source)}
           />
@@ -459,28 +564,30 @@ function Sources({
 
 function Repository({
   source,
-  query,
   enabled,
   onRemove,
 }: {
   source: GitHubSource;
-  query: string;
   enabled: boolean;
   onRemove: () => void;
 }) {
   const { api } = useWorkspaceApi();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const filter = useDeferredValue(query.trim().toLowerCase());
+  const active = open && enabled;
   const commits = useData(
     () =>
-      enabled
+      active
         ? api<GitHubCommit[]>(
-            '/api/sources/' +
-              localPath(source.id) +
-              '/commits?' +
-              new URLSearchParams({ q: query }),
+            '/api/sources/' + localPath(source.id) + '/commits',
           )
         : Promise.resolve([]),
-    source.id + ':' + query + ':' + enabled,
+    source.id + ':' + active,
   );
+  const visible =
+    commits.data?.filter(({ title }) => title.toLowerCase().includes(filter)) ??
+    [];
   return (
     <article className="repository stack">
       <div className="section-heading">
@@ -498,57 +605,67 @@ function Repository({
                   : source.status
             }
           />
-          {enabled && source.status === 'connected' && (
-            <Button
-              variant="quiet"
-              onClick={commits.refresh}
-              disabled={commits.loading}
-            >
-              Refresh commits
-            </Button>
-          )}
           <IconButton label={'Remove ' + source.repo} onClick={onRemove}>
             <Trash2 size={17} />
           </IconButton>
         </div>
       </div>
-      {commits.error && (
-        <LoadError error={commits.error} retry={commits.refresh} />
-      )}
-      {commits.loading && <Pending label="Loading commit subjects…" />}
-      {enabled &&
-        !commits.error &&
-        commits.data?.length === 0 &&
-        !commits.loading && (
-          <p className="muted">
-            {query
-              ? 'No commit subjects match this search.'
-              : 'No recent activity in this repository.'}
-          </p>
-        )}
-      {enabled && !!commits.data?.length && (
-        <ul className="commit-list">
-          {commits.data.map((commit) => (
-            <li key={commit.sha}>
-              <span>
-                {commit.url ? (
-                  <a
-                    className="text-link"
-                    href={commit.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {commit.title}
-                  </a>
-                ) : (
-                  commit.title
-                )}
-                <small>{dateLabel(commit.date)}</small>
-              </span>
-              <code>{commit.sha.slice(0, 8)}</code>
-            </li>
-          ))}
-        </ul>
+      {enabled && (
+        <details
+          className="disclosure"
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
+          <summary>View recent commits</summary>
+          {open && (
+            <div className="stack">
+              <div className="row-actions">
+                <Field label="Filter commits">
+                  <SearchInput value={query} onValueChange={setQuery} />
+                </Field>
+                <Button
+                  variant="quiet"
+                  onClick={commits.refresh}
+                  disabled={commits.loading}
+                >
+                  Refresh commits
+                </Button>
+              </div>
+              {commits.error && (
+                <LoadError error={commits.error} retry={commits.refresh} />
+              )}
+              {commits.loading && <Pending label="Loading commits…" />}
+              {!commits.loading && !commits.error && !visible.length && (
+                <p className="muted">
+                  {filter ? 'No matching commits.' : 'No recent commits.'}
+                </p>
+              )}
+              {!!visible.length && (
+                <ul className="commit-list">
+                  {visible.map((commit) => (
+                    <li key={commit.sha}>
+                      <span>
+                        {commit.url ? (
+                          <a
+                            className="text-link"
+                            href={commit.url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {commit.title}
+                          </a>
+                        ) : (
+                          commit.title
+                        )}
+                        <small>{dateLabel(commit.date)}</small>
+                      </span>
+                      <code>{commit.sha.slice(0, 8)}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </details>
       )}
     </article>
   );

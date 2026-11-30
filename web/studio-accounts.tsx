@@ -1,13 +1,25 @@
 import {
   SettingsSection,
-  SettingRow,
-  SettingsForm,
+  SettingsActions,
   useEditTrigger,
 } from './settings-ui';
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, LogOut, Moon, Plus, Sun } from 'lucide-react';
-import type { StudioOperator } from '../shared/model';
-import { globalRequest, useWorkspaceApi } from './api';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { ChevronDown, LogOut, Moon, Plus, Sun, UserRound } from 'lucide-react';
+import type {
+  StudioOperator,
+  StudioWorkspace,
+} from '../shared/model';
+import {
+  ApiError,
+  dateLabel,
+  globalApi,
+  globalRequest,
+  localPath,
+  useWorkspaceApi,
+  workspaceAccessEvent,
+} from './api';
+import { invalidateStudioRead } from './studio-cache';
+import { useWorkspace, workspaceStudioPath } from './workspace';
 import type { StudioTheme } from './studio-preferences';
 import {
   Button,
@@ -15,6 +27,7 @@ import {
   Confirm,
   Feedback,
   Field,
+  Link,
   LoadError,
   Pending,
   StudioWordmark,
@@ -107,8 +120,9 @@ export function StudioSignIn({ confirm }: { confirm: boolean }) {
 }
 
 function AccountAvatar({ operator }: { operator: StudioOperator }) {
-  const initials = (operator.name || operator.email)
-    .trim()
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const photo = operator.photo;
+  const initials = (operator.name?.trim() || operator.email.trim())
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => Array.from(part)[0])
@@ -116,8 +130,55 @@ function AccountAvatar({ operator }: { operator: StudioOperator }) {
     .toUpperCase();
   return (
     <span className="account-avatar" aria-hidden="true">
-      {initials}
+      {photo && photo !== failedPhoto ? (
+        <img src={photo} alt="" onError={() => setFailedPhoto(photo)} />
+      ) : (
+        initials
+      )}
     </span>
+  );
+}
+
+type ThemePreference = {
+  theme: StudioTheme;
+  onTheme: (next: StudioTheme) => void;
+};
+
+function ThemeSwitch({
+  theme,
+  onTheme,
+  labelled = false,
+  selectedButton,
+}: ThemePreference & {
+  labelled?: boolean;
+  selectedButton?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <div
+      className={
+        labelled ? 'theme-switch theme-switch--labelled' : 'theme-switch'
+      }
+    >
+      {(['light', 'dark'] as const).map((value) => {
+        const active = theme === value;
+        const Icon = value === 'light' ? Sun : Moon;
+        const label = value === 'light' ? 'Light' : 'Dark';
+        return (
+          <button
+            key={value}
+            type="button"
+            aria-label={label}
+            title={label}
+            aria-pressed={active}
+            ref={active ? selectedButton : undefined}
+            onClick={() => onTheme(value)}
+          >
+            <Icon size={15} aria-hidden="true" />
+            {labelled && <span>{label}</span>}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -125,10 +186,8 @@ export function StudioAccount({
   operator,
   theme,
   onTheme,
-}: {
+}: ThemePreference & {
   operator: StudioOperator;
-  theme: StudioTheme;
-  onTheme: (theme: StudioTheme) => void;
 }) {
   const [open, setOpen] = useState(false);
   const action = useAction();
@@ -187,27 +246,23 @@ export function StudioAccount({
           aria-label="Appearance"
         >
           <span>Appearance</span>
-          <div className="theme-switch">
-            {(['light', 'dark'] as const).map((value) => {
-              const active = theme === value;
-              const Icon = value === 'light' ? Sun : Moon;
-              const label = value === 'light' ? 'Light' : 'Dark';
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={active}
-                  ref={active ? selectedTheme : undefined}
-                  onClick={() => onTheme(value)}
-                >
-                  <Icon size={15} aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
+          <ThemeSwitch
+            theme={theme}
+            onTheme={onTheme}
+            selectedButton={selectedTheme}
+          />
         </div>
+        <Link
+          className="account-menu-action"
+          href="/studio/settings/profile"
+          onClick={() => {
+            setOpen(false);
+            button.current?.focus({ preventScroll: true });
+          }}
+        >
+          <UserRound size={16} aria-hidden="true" />
+          Profile
+        </Link>
         <button
           type="button"
           className="account-menu-action"
@@ -228,61 +283,194 @@ export function StudioAccount({
   );
 }
 
-export function StudioProfile({ operator }: { operator: StudioOperator }) {
+export function StudioProfile({
+  operator,
+  workspaces,
+  theme,
+  onTheme,
+}: ThemePreference & {
+  operator: StudioOperator;
+  workspaces: StudioWorkspace[];
+}) {
+  const workspace = useWorkspace();
   const [draft, setDraft] = useState<string>();
-  const trigger = useEditTrigger(draft !== undefined);
-  const saved = operator.name ?? '';
+  const [file, setFile] = useState<File>();
+  const [remove, setRemove] = useState(false);
+  const [preview, setPreview] = useState('');
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photoLabel = useId();
+  const appearanceLabel = useId();
+  const workspacesTitle = useId();
+  const job = useAction();
+  const name = draft ?? operator.name ?? '';
+  const hasPhoto = !!file || (!!operator.photo && !remove);
+  const dirty = name.trim() !== (operator.name || '') || !!file || remove;
+  useEffect(() => {
+    if (!file) {
+      setPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const reset = () => {
+    setDraft(undefined);
+    setFile(undefined);
+    setRemove(false);
+  };
   return (
-    <SettingsSection title="Personal profile">
-      <div className="settings-list-row">
-        <div className="settings-person">
-          <AccountAvatar operator={operator} />
-          <div className="settings-list-copy">
-            <span>Sign-in email</span>
-            <strong>{operator.email}</strong>
-          </div>
-        </div>
-      </div>
-      {draft === undefined ? (
-        <SettingRow
-          label="Display name"
-          value={saved || 'No display name set'}
-          action={
-            <Button
-              variant="quiet"
-              aria-label="Edit display name"
-              ref={trigger}
-              onClick={() => setDraft(saved)}
+    <SettingsSection title="Your profile">
+      <form
+        className="settings-account-profile"
+        aria-label="Account settings"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!dirty) return;
+          void job.run(async () => {
+            if (file || remove) {
+              const data = new FormData();
+              data.append('name', name.trim());
+              if (file) data.append('photo', file);
+              if (remove) data.append('removePhoto', 'true');
+              await globalApi('/api/studio/profile', {
+                method: 'PATCH',
+                body: data,
+              });
+            } else {
+              await globalRequest('/api/studio/profile', 'PATCH', {
+                name: name.trim(),
+              });
+            }
+            reset();
+          }, 'Changes saved.');
+        }}
+      >
+        <fieldset className="plain-fieldset" disabled={job.busy}>
+          <div className="settings-edit stack">
+            <dl className="field settings-account-email">
+              <dt>Sign-in email</dt>
+              <dd>{operator.email}</dd>
+            </dl>
+            <div
+              className="field settings-profile-photo"
+              role="group"
+              aria-labelledby={photoLabel}
             >
-              Edit
-            </Button>
-          }
-        />
-      ) : (
-        <SettingsForm
-          label="Edit display name"
-          close={() => setDraft(undefined)}
-          dirty={draft.trim() !== saved}
-          save={() =>
-            globalRequest('/api/studio/profile', 'PATCH', {
-              name: draft.trim(),
-            })
-          }
-        >
-          <Field label="Display name">
-            <input
-              autoFocus
-              autoComplete="nickname"
-              maxLength={80}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </Field>
-        </SettingsForm>
-      )}
+              <span id={photoLabel}>Profile photo</span>
+              <div className="settings-profile-photo-row">
+                <AccountAvatar
+                  operator={{
+                    ...operator,
+                    name,
+                    photo: preview || (remove ? undefined : operator.photo),
+                  }}
+                />
+                <div className="settings-profile-photo-actions">
+                  <div className="row-actions">
+                    <Button onClick={() => photoInput.current?.click()}>
+                      {hasPhoto ? 'Change photo' : 'Upload photo'}
+                    </Button>
+                    {hasPhoto && (
+                      <Button
+                        variant="quiet"
+                        onClick={() => {
+                          setRemove(!!operator.photo);
+                          setFile(undefined);
+                          job.setError('');
+                          job.setNote('');
+                        }}
+                      >
+                        Remove photo
+                      </Button>
+                    )}
+                  </div>
+                  {file && <small className="muted">{file.name}</small>}
+                </div>
+              </div>
+              <input
+                hidden
+                ref={photoInput}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  const next = input.files?.[0];
+                  input.value = '';
+                  if (!next) return;
+                  setFile(next);
+                  setRemove(false);
+                  job.setError('');
+                  job.setNote('');
+                }}
+              />
+            </div>
+            <Field label="Display name">
+              <input
+                autoComplete="nickname"
+                maxLength={80}
+                value={name}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  job.setNote('');
+                }}
+              />
+            </Field>
+            <div
+              className="field settings-profile-appearance"
+              role="group"
+              aria-labelledby={appearanceLabel}
+            >
+              <span id={appearanceLabel}>Appearance</span>
+              <ThemeSwitch theme={theme} onTheme={onTheme} labelled />
+            </div>
+          </div>
+          <section
+            className="settings-account-workspaces"
+            aria-labelledby={workspacesTitle}
+          >
+            <h3 id={workspacesTitle}>My workspaces</h3>
+            <ul className="settings-members">
+              {workspaces.map(({ id, publication, role }) => (
+                <li key={id} className="settings-list-row">
+                  <span>{publication}</span>
+                  <div className="row-actions">
+                    <Chip state={role}>{roleName(role)}</Chip>
+                    {id === workspace.id ? (
+                      <span className="settings-workspace-current">
+                        Current
+                      </span>
+                    ) : (
+                      <Link
+                        className="button button--secondary"
+                        href={workspaceStudioPath(id, '/studio/overview')}
+                        aria-label={'Switch to ' + publication}
+                      >
+                        Switch
+                      </Link>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <SettingsActions
+            job={job}
+            dirty={dirty}
+            reset={() => {
+              reset();
+              job.setError('');
+              job.setNote('');
+            }}
+          />
+        </fieldset>
+      </form>
     </SettingsSection>
   );
 }
+
+const roleName = (role: StudioOperator['role']) =>
+  role === 'owner' ? 'Owner' : 'Editor';
 
 export function StudioTeam() {
   const { request } = useWorkspaceApi();

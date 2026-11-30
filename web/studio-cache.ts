@@ -143,7 +143,11 @@ export function updateStudioProfile(operator: StudioOperator) {
     if (settings?.operator?.email === operator.email)
       setStudioRead(workspace, 'settings', {
         ...settings,
-        operator: { ...settings.operator, name: operator.name },
+        operator: {
+          ...settings.operator,
+          name: operator.name,
+          photo: operator.photo,
+        },
       });
     else invalidateStudioRead(workspace, 'settings');
   }

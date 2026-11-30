@@ -1,3 +1,4 @@
+import { formData, uploadedImage } from './images';
 import { publicPath } from '../workspace';
 import { githubSourcesConfig } from '../provider/github';
 import { openAIConfig } from '../provider/openai';
@@ -397,53 +398,13 @@ core.post('/api/assistant', async (c) =>
   c.json(await proposeEdit(c.env.DB, object(await c.req.json()), c.env.IMAGES)),
 );
 
-function imageType(
-  bytes: Uint8Array,
-): { type: string; extension: string } | null {
-  const is = (prefix: number[]) =>
-    prefix.every((value, i) => bytes[i] === value);
-  const word = (offset: number, length: number) =>
-    String.fromCharCode(...bytes.subarray(offset, offset + length));
-  if (is([137, 80, 78, 71, 13, 10, 26, 10]))
-    return { type: 'image/png', extension: 'png' };
-  if (is([255, 216, 255])) return { type: 'image/jpeg', extension: 'jpg' };
-  if (word(0, 6) === 'GIF87a' || word(0, 6) === 'GIF89a')
-    return { type: 'image/gif', extension: 'gif' };
-  if (word(0, 4) === 'RIFF' && word(8, 4) === 'WEBP')
-    return { type: 'image/webp', extension: 'webp' };
-  if (word(4, 4) === 'ftyp' && ['avif', 'avis'].includes(word(8, 4)))
-    return { type: 'image/avif', extension: 'avif' };
-  return null;
-}
-async function formData(request: Request): Promise<FormData> {
-  try {
-    return await request.formData();
-  } catch {
-    throw new CoreError('Submit a valid form.');
-  }
-}
-
 core.post('/api/images', async (c) => {
   if (!c.req.header('Content-Type')?.startsWith('multipart/form-data'))
     throw new CoreError('Upload an image as a multipart file.', 415);
   const data = await formData(c.req.raw);
-  const file = data.get('file');
-  if (!file || typeof file === 'string')
-    throw new CoreError('Choose an image file.');
-  if (!file.size || file.size > 5 * 1024 * 1024)
-    throw new CoreError('Choose an image up to 5 MB.', 413);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const image = imageType(bytes);
-  if (
-    !image ||
-    (file.type &&
-      file.type !== 'application/octet-stream' &&
-      file.type !== image.type)
-  ) {
-    throw new CoreError('Use a PNG, JPEG, GIF, WebP or AVIF image.', 415);
-  }
+  const image = await uploadedImage(data.get('file'));
   const key = `${crypto.randomUUID()}.${image.extension}`;
-  await c.env.IMAGES.put(key, bytes, {
+  await c.env.IMAGES.put(key, image.bytes, {
     httpMetadata: { contentType: image.type },
   });
   return c.json({ url: publicPath(`/media/${key}`) }, 201);

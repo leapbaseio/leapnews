@@ -9,7 +9,8 @@ import type { AppEnv, Bindings, StudioOperator } from './env';
 import type { StudioWorkspace } from '../shared/model';
 import { workspaceBindings } from './workspace';
 import { escapeHtml } from './core/render';
-import { normalizeEmail, validEmail } from './core/values';
+import { formData, uploadedImage } from './core/images';
+import { CoreError, normalizeEmail, validEmail } from './core/values';
 import {
   publicationOrigin,
   reserveResendSlot,
@@ -194,6 +195,7 @@ export async function signedInOperator(
       email: session.user.email,
       role: membership,
       ...(session.user.name && { name: session.user.name }),
+      ...(photoKey(session.user.image) && { photo: session.user.image! }),
     }
   );
 }
@@ -326,25 +328,82 @@ studioAccounts.post('/api/studio/sign-out', (c) =>
 );
 studioAccounts.get('/api/studio/session', (c) => c.json(c.get('operator')));
 
+function photoKey(value: string | null | undefined) {
+  return value?.match(
+    /^\/api\/studio\/photo\?v=([a-f0-9-]{36}\.(?:png|jpg|gif|webp|avif))$/,
+  )?.[1];
+}
+
+studioAccounts.get('/api/studio/photo', async (c) => {
+  const key = photoKey(c.get('operator').photo);
+  if (!key || c.req.query('v') !== key) return c.notFound();
+  const image = await c.env.IMAGES.get('account/' + key);
+  if (!image) return c.notFound();
+  const headers = new Headers({ 'X-Content-Type-Options': 'nosniff' });
+  image.writeHttpMetadata(headers);
+  return new Response(image.body, { headers });
+});
+
 studioAccounts.patch('/api/studio/profile', async (c) => {
-  const input = await c.req.json();
-  if (typeof input?.name !== 'string' || input.name.trim().length > 80)
+  const multipart = c.req
+    .header('Content-Type')
+    ?.startsWith('multipart/form-data');
+  const { email, role, photo } = c.get('operator');
+  let input: unknown;
+  let image: Awaited<ReturnType<typeof uploadedImage>> | undefined;
+  let remove = false;
+  try {
+    if (multipart) {
+      const form = await formData(c.req.raw);
+      input = form.get('name');
+      remove = form.get('removePhoto') === 'true';
+      const file = form.get('photo');
+      if (file) image = await uploadedImage(file);
+    } else {
+      input = (await c.req.json())?.name;
+    }
+  } catch (error) {
+    if (error instanceof CoreError)
+      return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+  if (typeof input !== 'string' || input.trim().length > 80)
     return c.json(
       { error: 'Enter a display name of up to 80 characters.' },
       400,
     );
-  const name = input.name.trim();
-  const { email, role } = c.get('operator');
-  const response = await studioAuth(c.env).api.updateUser({
-    headers: c.req.raw.headers,
-    body: { name },
-    asResponse: true,
-  });
-  if (!response.ok) return response;
+  const name = input.trim();
+  const key = image && `${crypto.randomUUID()}.${image.extension}`;
+  if (key && image)
+    await c.env.IMAGES.put('account/' + key, image.bytes, {
+      httpMetadata: { contentType: image.type },
+    });
+  const next = key ? '/api/studio/photo?v=' + key : remove ? null : photo;
+  let response: Response;
+  try {
+    response = await studioAuth(c.env).api.updateUser({
+      headers: c.req.raw.headers,
+      body: { name, ...(next !== photo && { image: next }) },
+      asResponse: true,
+    });
+  } catch (error) {
+    if (key) await c.env.IMAGES.delete('account/' + key).catch(() => {});
+    throw error;
+  }
+  if (!response.ok) {
+    if (key) await c.env.IMAGES.delete('account/' + key).catch(() => {});
+    return response;
+  }
+  const old = photoKey(photo);
+  if (old && next !== photo)
+    await c.env.IMAGES.delete('account/' + old).catch(() => {});
   const headers = new Headers({ 'Cache-Control': 'private, no-store' });
   for (const cookie of response.headers.getSetCookie())
     headers.append('Set-Cookie', cookie);
-  return Response.json({ email, role, ...(name && { name }) }, { headers });
+  return Response.json(
+    { email, role, ...(name && { name }), ...(next && { photo: next }) },
+    { headers },
+  );
 });
 
 studioAccounts.get('/api/studio/workspaces', async (c) => {

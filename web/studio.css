@@ -2177,7 +2177,7 @@ textarea {
 }
 .account-trigger,
 .account-menu-action,
-.account-appearance button {
+.theme-switch button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2194,12 +2194,12 @@ textarea {
 .account-trigger:hover,
 .account-trigger[aria-expanded='true'],
 .account-menu-action:hover,
-.account-appearance button:hover {
+.theme-switch button:hover {
   background: var(--accent-soft);
 }
 .account-trigger > svg,
 .account-menu-action > svg,
-.account-appearance button > svg {
+.theme-switch button > svg {
   color: var(--muted);
 }
 .account-trigger-label {
@@ -2260,6 +2260,11 @@ textarea {
   height: 30px;
   padding: 0;
   border-radius: 4px;
+}
+.theme-switch--labelled button {
+  gap: 6px;
+  width: auto;
+  padding-inline: 9px;
 }
 .theme-switch button[aria-pressed='true'] {
   background: var(--active-surface);

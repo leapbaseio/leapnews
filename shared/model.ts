@@ -117,6 +117,7 @@ export type StudioOperator = {
   email: string;
   role: 'owner' | 'editor';
   name?: string;
+  photo?: string;
 };
 export type StudioWorkspace = {
   id: string;

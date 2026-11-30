@@ -134,7 +134,14 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await expect(page.locator('.account-menu').getByRole('button')).toHaveCount(
     3,
   );
-  await expect(page.locator('.account-menu')).not.toContainText(/profile|@/i);
+  const menuProfile = page
+    .locator('.account-menu')
+    .getByRole('link', { name: 'Profile', exact: true });
+  await expect(menuProfile).toHaveAttribute(
+    'href',
+    '/studio/w/default/settings/profile',
+  );
+  await expect(page.locator('.account-menu')).not.toContainText('@');
   await audit(page, 'dark account dropdown');
   await page.getByRole('button', { name: 'Light', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
@@ -165,35 +172,58 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   });
   await page.getByRole('heading', { name: 'Templates', exact: true }).click();
   await expect(account).toHaveAttribute('aria-expanded', 'false');
-  await openSection(page, 'Settings');
-  const profileLink = page.getByRole('link', { name: 'Profile', exact: true });
-  await profileLink.click();
+  await account.click();
+  await menuProfile.press('Enter');
+  const profileLink = page.getByRole('link', { name: 'Account', exact: true });
   await expect(page).toHaveURL(/\/studio\/w\/default\/settings\/profile$/);
+  await expect(account).toHaveAttribute('aria-expanded', 'false');
   await expect(profileLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const profile = page.getByRole('region', { name: 'Personal profile' });
-  await expect(profile.getByText(operator.email)).toBeVisible();
-  await profile.getByRole('button', { name: 'Edit display name' }).click();
+  const profileCard = page.getByRole('region', { name: 'Your profile' });
+  const profile = profileCard.getByRole('form', { name: 'Account settings' });
+  const signIn = profile.locator('.settings-edit > :first-child');
+  await expect(
+    signIn.getByText('Sign-in email', { exact: true }),
+  ).toBeVisible();
+  await expect(signIn.getByText(operator.email, { exact: true })).toBeVisible();
+  await expect(signIn.locator('input')).toHaveCount(0);
+  const myWorkspaces = profileCard.getByRole('region', {
+    name: 'My workspaces',
+  });
+  await expect(myWorkspaces.getByText('Current')).toBeVisible();
+  await expect(myWorkspaces.getByRole('link')).toHaveCount(0);
   const submit = profile.getByRole('button', { name: 'Save changes' });
+  await expect(submit).toBeDisabled();
+  expect(
+    await profile.evaluate((form) =>
+      form.lastElementChild?.lastElementChild?.classList.contains(
+        'settings-footer',
+      ),
+    ),
+  ).toBe(true);
+  const profileAppearance = profile.getByRole('group', { name: 'Appearance' });
+  await profileAppearance.getByRole('button', { name: 'Dark' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await account.click();
+  await expect(
+    page.locator('.account-menu').getByRole('button', { name: 'Dark' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await profileAppearance.getByRole('button', { name: 'Light' }).click();
   await expect(submit).toBeDisabled();
   await profile
     .getByRole('textbox', { name: 'Display name' })
     .fill('Preview Editor');
   await submit.click();
-  await expect(
-    profile.getByText('Preview Editor', { exact: true }),
-  ).toBeVisible();
-  await expect(submit).toHaveCount(0);
-  await expect(
-    profile.getByRole('button', { name: 'Edit display name' }),
-  ).toBeFocused();
+  await expect(profile.getByText('Changes saved.')).toBeVisible();
+  await expect(submit).toBeDisabled();
   await expect(account).toContainText('Preview Editor');
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect(
-    profile.getByText('Preview Editor', { exact: true }),
-  ).toBeVisible();
+    profile.getByRole('textbox', { name: 'Display name' }),
+  ).toHaveValue('Preview Editor');
   await expect(account).toContainText('Preview Editor');
   await audit(page, 'light profile settings');
   await page.goBack();
@@ -222,6 +252,82 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
       height: Math.ceil(card!.y + card!.height + 20),
     },
   });
+});
+
+test('uses the profile photo action to preview, save, and remove an image', async ({
+  page,
+}) => {
+  const operator: { email: string; role: string; photo?: string } = {
+    email: 'owner@example.test',
+    role: 'owner',
+  };
+  const savedPhoto = '/api/studio/photo?v=sample';
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), operator },
+    });
+  });
+  await page.route('**/api/studio/profile', (route) => {
+    const fields = route.request().postData() ?? '';
+    expect(route.request().headers()['content-type']).toContain(
+      'multipart/form-data',
+    );
+    if (fields.includes('name="removePhoto"')) {
+      delete operator.photo;
+    } else {
+      expect(fields).toContain('name="photo"; filename="print-table.jpg"');
+      operator.photo = savedPhoto;
+    }
+    return route.fulfill({ json: operator });
+  });
+  await page.route('**/api/studio/photo?*', (route) =>
+    route.fulfill({
+      path: 'public/images/print-table.jpg',
+      contentType: 'image/jpeg',
+    }),
+  );
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/studio/w/default/settings/profile');
+  const profile = page.getByRole('form', { name: 'Account settings' });
+  const photo = profile.getByRole('group', { name: 'Profile photo' });
+  const choosePhoto = photo.getByRole('button', { name: 'Upload photo' });
+  const preview = photo.locator('.account-avatar img');
+  const save = profile.getByRole('button', { name: 'Save changes' });
+  await expect(choosePhoto).toBeVisible();
+  await expect(photo.locator('input[type=file]')).toBeHidden();
+  for (const discard of [true, false]) {
+    const chooser = page.waitForEvent('filechooser');
+    await choosePhoto.press('Enter');
+    await (await chooser).setFiles('public/images/print-table.jpg');
+    await expect(preview).toHaveAttribute('src', /^blob:/);
+    await expect
+      .poll(() =>
+        preview.evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await expect(photo.getByText('print-table.jpg')).toBeVisible();
+    if (discard)
+      await profile.getByRole('button', { name: 'Discard changes' }).click();
+  }
+  await noPageOverflow(page);
+  await save.click();
+  await expect(preview).toHaveAttribute('src', savedPhoto);
+  await expect(page.locator('.account-trigger img')).toHaveAttribute(
+    'src',
+    savedPhoto,
+  );
+  await page.reload();
+  await expect(
+    photo.getByRole('button', { name: 'Change photo' }),
+  ).toBeVisible();
+  await photo.getByRole('button', { name: 'Remove photo' }).click();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(choosePhoto).toBeVisible();
+  await expect(preview).toHaveCount(0);
 });
 
 test('keeps the page title and content aligned between short and scrolling views', async ({
@@ -276,10 +382,7 @@ for (const theme of ['dark', 'light'] as const) {
       (value) => localStorage.setItem('leapnews.theme', value),
       theme,
     );
-    await page.goto('/studio/w/default/settings');
-    await page
-      .getByRole('button', { name: 'Edit default broadcast audience' })
-      .click();
+    await page.goto('/studio/w/default/settings/sending');
     const audience = selectControl(page, 'Default broadcast audience');
     await audience.press('Enter');
     const list = page.getByRole('listbox');
@@ -295,7 +398,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.getByRole('link', { name: 'Integrations' }).click();
     await page.getByRole('button', { name: 'Manage Resend' }).click();
     const tracking = page.getByRole('switch', {
-      name: 'Record engagement from Resend',
+      name: 'Track opens and clicks',
     });
     await expect(tracking).toHaveCSS('appearance', 'none');
     const wasChecked = await tracking.isChecked();
