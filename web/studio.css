@@ -219,7 +219,7 @@ svg {
 .sidebar-nav a:hover {
   background: var(--accent-soft);
 }
-.sidebar-nav a[aria-current='page'] {
+.sidebar-nav a[aria-current] {
   color: var(--ink);
   background: var(--accent-soft);
   border-color: var(--rule);
@@ -251,12 +251,45 @@ svg {
   flex: none;
 }
 .topbar-path .sidebar-toggle {
+  flex: none;
   color: var(--muted);
   margin-inline-start: -6px;
 }
 .topbar strong {
   color: var(--ink);
   font-weight: 650;
+}
+.breadcrumbs,
+.breadcrumbs li {
+  min-width: 0;
+}
+.breadcrumbs ol,
+.breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.breadcrumbs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.breadcrumbs li:first-child,
+.breadcrumbs svg {
+  flex: none;
+}
+.breadcrumbs a,
+.breadcrumbs strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 24px;
+}
+.breadcrumbs a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .main {
   width: min(100%, 1390px);
@@ -399,9 +432,6 @@ svg {
 .text-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.back-link {
-  margin-bottom: -3px;
 }
 .table-link {
   color: var(--ink);
@@ -1427,7 +1457,7 @@ body {
   border-radius: 6px;
   color: var(--muted);
 }
-.sidebar-nav a[aria-current='page'] {
+.sidebar-nav a[aria-current] {
   font-weight: 550;
   border-color: var(--rule-strong);
   background: var(--active-surface);
@@ -1617,10 +1647,6 @@ textarea {
 .editor-heading {
   align-items: center;
   gap: 16px;
-}
-.back-link {
-  font-size: 12px;
-  min-height: 20px;
 }
 .editor-meta {
   margin: 0 0 7px;
@@ -2077,7 +2103,7 @@ textarea {
     inset 0 -1px 0 rgb(var(--chrome-glint-rgb) / 46%),
     0 2px 8px #0000000a;
 }
-.sidebar-nav a[aria-current='page'] {
+.sidebar-nav a[aria-current] {
   background: linear-gradient(
     120deg,
     rgb(var(--chrome-glint-rgb) / 75%),
@@ -2099,7 +2125,7 @@ textarea {
     box-shadow: none;
     backdrop-filter: none;
   }
-  .sidebar-nav a[aria-current='page'] {
+  .sidebar-nav a[aria-current] {
     background: var(--active-surface);
     border-color: var(--rule-strong);
     box-shadow: none;

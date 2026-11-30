@@ -214,6 +214,13 @@ test('a queued draft save stays with its publication when two tabs use the same 
   await page.goto(defaultUrl);
   const second = await context.newPage();
   await second.goto(northUrl);
+  const northTrail = second.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(northTrail.locator('[aria-current=page]')).toHaveText(
+    north.subject,
+  );
+  await expect(
+    northTrail.getByRole('link', { name: 'Campaigns' }),
+  ).toHaveAttribute('href', '/studio/w/north/mail');
   await expect(page.getByLabel('Message heading')).toHaveValue(
     original.content.title,
   );

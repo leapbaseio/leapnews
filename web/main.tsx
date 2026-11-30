@@ -1,6 +1,14 @@
 import type { StudioWorkspace } from '../shared/model';
 import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
-import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  StrictMode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   LayoutDashboard,
@@ -14,7 +22,20 @@ import {
   Users,
 } from 'lucide-react';
 
-import { Mail, Overview, Templates, usePageTitle } from './publication';
+import {
+  flowPath,
+  issuePath,
+  Mail,
+  Overview,
+  Templates,
+  usePageTitle,
+} from './publication';
+import {
+  Breadcrumbs,
+  PageDetailContext,
+  type Crumb,
+  type PageDetail,
+} from './breadcrumbs';
 import { AudiencePage } from './audience';
 import { Automations, FlowEditor, Report } from './delivery';
 import { SettingsPage } from './settings';
@@ -197,9 +218,19 @@ function Studio({
     setTheme(next);
   };
   const parts = path.split('/').filter(Boolean);
+  const id = parts[2] ? decodeRouteId(parts[2]) : '';
+  const [pageDetail, setPageDetail] = useState<
+    (PageDetail & { path: string }) | null
+  >(null);
+  const publishDetail = useCallback(
+    (detail: PageDetail | null) => setPageDetail(detail && { ...detail, path }),
+    [path],
+  );
+  const detail = pageDetail?.path === path ? pageDetail : null;
+  const sectionPath = detail?.flowId ? '/studio/automations' : path;
   const current = nav.find(
     ({ path: candidate }) =>
-      path === candidate || path.startsWith(candidate + '/'),
+      sectionPath === candidate || sectionPath.startsWith(candidate + '/'),
   );
   const active =
     current?.title || (path === '/studio' ? 'Campaigns' : 'Page unavailable');
@@ -207,12 +238,30 @@ function Studio({
   const operator = settings.data?.operator;
   const publication =
     settings.data?.publication?.trim() || workspace.publication;
-  usePageTitle(active);
+  const emailPage = !!id && parts[1] === 'mail';
+  // An email URL can belong to either Campaigns or Automations.
+  const awaitingEmail = emailPage && !detail?.title;
+  const crumbs: Crumb[] = awaitingEmail
+    ? []
+    : [{ label: active, href: current?.path }];
+  if (emailPage) {
+    if (detail?.flowId)
+      crumbs.push({
+        label: detail.flowName || 'Automation',
+        href: flowPath(detail.flowId),
+      });
+    crumbs.push({ label: detail?.title || 'Email', href: issuePath(id) });
+    if (parts[3] === 'report') crumbs.push({ label: 'Delivery results' });
+  } else if (id && parts[1] === 'automations') {
+    crumbs.push({ label: detail?.title || 'Automation' });
+  } else if (id && parts[1] === 'settings' && detail?.title) {
+    crumbs.push({ label: detail.title });
+  }
+  usePageTitle(crumbs[crumbs.length - 1].label);
   useEffect(() => {
     window.scrollTo(0, 0);
     setMenuOpen(false);
   }, [route]);
-  const id = parts[2] ? decodeRouteId(parts[2]) : '';
   let content;
   if (parts.length === 1) content = <Mail search={search} />;
   else if (parts[1] === 'overview') content = <Overview />;
@@ -281,7 +330,13 @@ function Studio({
                 key={itemPath}
                 href={itemPath}
                 onClick={() => setMenuOpen(false)}
-                aria-current={title === active ? 'page' : undefined}
+                aria-current={
+                  title === active && !awaitingEmail
+                    ? crumbs.length > 1
+                      ? 'location'
+                      : 'page'
+                    : undefined
+                }
                 aria-label={title}
                 title={collapsed ? title : undefined}
               >
@@ -315,7 +370,7 @@ function Studio({
                   <PanelLeftClose size={17} />
                 )}
               </IconButton>
-              <strong>{active}</strong>
+              <Breadcrumbs items={crumbs} beforeLeave={detail?.beforeLeave} />
             </div>
             <div className="topbar-actions">
               {operator && (
@@ -340,7 +395,9 @@ function Studio({
           >
             <UNSAFE_PortalProvider getContainer={() => main.current}>
               <Suspense fallback={<Pending label="Opening studio view…" />}>
-                {content}
+                <PageDetailContext.Provider value={publishDetail}>
+                  {content}
+                </PageDetailContext.Provider>
               </Suspense>
             </UNSAFE_PortalProvider>
           </main>

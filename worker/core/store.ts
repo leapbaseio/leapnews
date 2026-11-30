@@ -298,6 +298,7 @@ interface IssueRow {
   created_at: string;
   updated_at: string;
   flow_id: string | null;
+  flow_name?: string;
   inactivity_days: number | null;
   delivery_detail?: string | null;
   delivery_partial?: number;
@@ -323,6 +324,7 @@ function asIssue(row: IssueRow): StoredIssue {
       : {}),
     updatedAt: row.updated_at,
     flowId: row.flow_id,
+    ...(row.flow_name ? { flowName: row.flow_name } : {}),
     revision: row.revision,
     mobileTheme: row.mobile_theme ? JSON.parse(row.mobile_theme) : null,
     ...(row.inactivity_days == null
@@ -339,7 +341,8 @@ export async function getIssue(
 ): Promise<StoredIssue | null> {
   const row = await db
     .prepare(
-      `SELECT i.*,s.sender_email AS scheduled_sender_email FROM issues i
+      `SELECT i.*,f.name AS flow_name,s.sender_email AS scheduled_sender_email FROM issues i
+    LEFT JOIN flows f ON f.id=i.flow_id
     LEFT JOIN issue_schedules s ON s.issue_id=i.id WHERE i.id=?`,
     )
     .bind(id)
@@ -508,7 +511,7 @@ export async function updateIssue(
       current.revision,
     )
     .first<IssueRow>();
-  return row && asIssue(row);
+  return row && asIssue({ ...row, flow_name: current.flowName });
 }
 
 export async function deleteIssue(db: D1Database, id: string): Promise<void> {

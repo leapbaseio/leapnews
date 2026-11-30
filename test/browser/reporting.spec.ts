@@ -216,7 +216,8 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await expect(
     page.getByText('This audience has no eligible readers.', { exact: true }),
   ).toBeVisible();
-  await page.getByRole('link', { name: 'All campaigns', exact: true }).click();
+  const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await trail.getByRole('link', { name: 'Campaigns', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: title })).toContainText(
     'This audience has no eligible readers.',
   );
@@ -254,7 +255,10 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await expect(recipientSearch).toHaveValue('');
   await expect(recipientSearch).toBeFocused();
   await expect(page.getByRole('row').filter({ hasText: reader })).toBeVisible();
-  await page.getByRole('link', { name: 'Back to issue' }).click();
+  await expect(trail.locator('[aria-current=page]')).toHaveText(
+    'Delivery results',
+  );
+  await trail.getByRole('link', { name: title, exact: true }).click();
   await expect(
     page.getByRole('button', { name: 'Save as template' }),
   ).toBeVisible();

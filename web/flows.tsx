@@ -7,7 +7,6 @@ import {
   MenuItem,
 } from 'react-aria-components/Menu';
 import {
-  ArrowLeft,
   Check,
   Clock3,
   Flag,
@@ -21,7 +20,8 @@ import {
 import type { Flow, FlowStep } from '../shared/model';
 import { welcomeSeries } from '../shared/welcome-series';
 import { ApiError, dateLabel, localPath, useWorkspaceApi } from './api';
-import { flowPath, issuePath, usePageTitle } from './publication';
+import { flowPath, issuePath } from './publication';
+import { usePageDetail } from './breadcrumbs';
 import { useStudioData } from './studio-data';
 import { Select, Option } from './select';
 import {
@@ -375,7 +375,7 @@ export function FlowEditor({ id }: { id: string }) {
   const [remove, setRemove] = useState<Step>();
   const [archive, setArchive] = useState(false);
   const [activity, setActivity] = useState(false);
-  usePageTitle(flow?.name || 'Automation');
+  usePageDetail({ title: flow?.name || 'Automation' });
   if (!flow)
     return result.error ? (
       <LoadError error={result.error} retry={result.refresh} />
@@ -465,13 +465,6 @@ export function FlowEditor({ id }: { id: string }) {
   return (
     <div className="automation-page">
       <header className="automation-toolbar">
-        <Link
-          className="icon-button"
-          aria-label="Back to automations"
-          href="/studio/automations"
-        >
-          <ArrowLeft size={18} />
-        </Link>
         {name === null ? (
           <h1>
             <button

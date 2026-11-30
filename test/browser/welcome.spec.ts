@@ -58,7 +58,12 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await expect(page.getByRole('heading', { name: flowName })).toBeVisible();
   const flowUrl = page.url();
   const flowId = identifier(page);
+  const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(breadcrumb.locator('[aria-current=page]')).toHaveText(flowName);
   await page.reload();
+  await expect(
+    breadcrumb.getByRole('link', { name: 'Automations' }),
+  ).toHaveAttribute('href', '/studio/w/default/automations');
   await expect(page.getByRole('heading', { name: flowName })).toBeVisible();
   const sequence = page.getByRole('region', { name: 'Sequence', exact: true });
   await expect(sequence.getByText('Day 7', { exact: true })).toBeVisible();
@@ -104,7 +109,12 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
       .getByLabel('Markdown', { exact: true })
       .fill('A note about this week’s print edition.');
     await saveIssue(page);
-    await page.getByRole('link', { name: 'Back to flow' }).click();
+    if (subject === welcome) await page.reload();
+    await expect(breadcrumb.locator('[aria-current=page]')).toHaveText(subject);
+    await expect(
+      breadcrumb.getByRole('link', { name: 'Automations' }),
+    ).toHaveAttribute('href', '/studio/w/default/automations');
+    await breadcrumb.getByRole('link', { name: flowName, exact: true }).click();
     await expect(page).toHaveURL(flowUrl);
   }
   await page.getByRole('button', { name: 'Turn on', exact: true }).click();
@@ -298,8 +308,13 @@ test('starts a blank automation and only requires explicit opt-in for email adde
   await page
     .getByLabel('Markdown', { exact: true })
     .fill('Three ideas for the next workshop.');
-  await saveIssue(page);
-  await page.getByRole('link', { name: 'Back to flow' }).click();
+  const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(trail.locator('[aria-current=page]')).toHaveText(
+    'Workshop notes',
+  );
+  await trail
+    .getByRole('link', { name: 'New automation', exact: true })
+    .click();
   await turnOn.click();
   await expect(
     page.getByRole('button', { name: 'Pause', exact: true }),

@@ -1,7 +1,6 @@
 import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
   Eye,
@@ -20,12 +19,8 @@ import { Assistant } from './editor-assistant';
 import { Blocks } from './editor-blocks';
 import { Design } from './editor-design';
 import { SendDialog } from './delivery';
-import {
-  CampaignStatus,
-  flowPath,
-  issuePath,
-  usePageTitle,
-} from './publication';
+import { CampaignStatus, issuePath } from './publication';
+import { usePageDetail } from './breadcrumbs';
 import {
   Button,
   Feedback,
@@ -79,8 +74,13 @@ function IssueEditor({ seed }: { seed: Issue }) {
     screen === 'assistant' && !showAssistant ? 'edit' : screen;
   const audienceId = issue.audienceId || settings.data?.defaultAudienceId || '';
   const audience = audiences.data?.find((list) => list.id === audienceId);
-  const back = issue.flowId ? flowPath(issue.flowId) : '/studio/mail';
-  usePageTitle(issue.subject || 'Untitled issue');
+  usePageDetail({
+    title: issue.subject || 'Untitled issue',
+    flowId: issue.flowId,
+    flowName: issue.flowName,
+    beforeLeave:
+      !readOnly && draft.saveState !== 'saved' ? draft.flush : undefined,
+  });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if (
@@ -112,30 +112,6 @@ function IssueEditor({ seed }: { seed: Issue }) {
   }, [draft.flush, draft.restore, readOnly]);
   return (
     <>
-      <Link
-        className="text-link back-link"
-        href={back}
-        onClick={(event) => {
-          if (
-            readOnly ||
-            draft.saveState === 'saved' ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.shiftKey
-          )
-            return;
-          event.preventDefault();
-          void draft
-            .flush()
-            .then(() => navigate(back))
-            .catch(() => undefined);
-        }}
-      >
-        <ArrowLeft size={16} aria-hidden="true" />
-        {issue.flowId ? 'Back to flow' : 'All campaigns'}
-      </Link>
       <div className="editor-heading">
         <div>
           <div className="editor-meta">

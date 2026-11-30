@@ -21,6 +21,39 @@ async function openBlock(page: Page, kind: string) {
     .click();
 }
 
+test('stays in the editor when a breadcrumb cannot save, then returns to the parent on retry', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const issueUrl = page.url();
+  const apiPath = '/api/w/default/issues/' + id;
+  const subject = 'Draft before leaving ' + runId;
+  const parent = page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Campaigns' });
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Save temporarily unavailable.' },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.getByLabel('Message heading').fill(subject);
+  await parent.click();
+  await expect(
+    page.getByText('Save temporarily unavailable.', { exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(issueUrl);
+  await page.unroute('**' + apiPath);
+  await parent.click();
+  await expect(page).toHaveURL('/studio/w/default/mail');
+  expect((await readApi<Issue>(page.request, apiPath)).subject).toBe(subject);
+});
+
 test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
   request,
