@@ -2,6 +2,77 @@ import { expect, test } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import { connectedSettings, readApi, saveIssue } from './support';
 
+test('keeps a later author edit and remembers the previous block on repeat after reload', async ({
+  page,
+  request,
+}) => {
+  await connectedSettings(page);
+  await page.setViewportSize({ width: 1580, height: 940 });
+  const response = await request.post('/api/w/default/issues', {
+    data: { subject: 'Market hours' },
+  });
+  const seed: Issue = await response.json();
+  const path = '/api/w/default/issues/' + seed.id;
+  const setup = await request.patch(path, {
+    data: {
+      revision: seed.revision,
+      content: {
+        ...seed.content,
+        blocks: [
+          { id: 'first', kind: 'text', text: 'Neighbor' },
+          { id: 'second', kind: 'text', text: 'Opens at seven.' },
+        ],
+      },
+    },
+  });
+  expect(setup.ok()).toBeTruthy();
+  await page.goto('/studio/w/default/mail/' + seed.id);
+  await page
+    .getByRole('button', { name: 'Edit markdown text block 2' })
+    .click();
+  await page
+    .getByRole('button', { name: 'Ask assistant about block 2' })
+    .click();
+  const finished = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/w/default/assistant',
+    async (route) => {
+      const result = await route.fetch();
+      finished.resolve();
+      await release.promise;
+      await route.fulfill({ response: result });
+    },
+    { times: 1 },
+  );
+  const prompt = page.getByLabel('Prompt', { exact: true });
+  const send = page.getByRole('button', { name: 'Send message', exact: true });
+  await prompt.fill('Rewrite to "Opens Friday."');
+  await send.click();
+  await finished.promise;
+  try {
+    await page
+      .getByRole('textbox', { name: 'Markdown', exact: true })
+      .fill('Opens at eight.');
+  } finally {
+    release.resolve();
+  }
+  const log = page.getByRole('log', { name: 'Conversation' });
+  await expect(log).toContainText('Prepared a rewrite for 1 selected block.');
+  await saveIssue(page);
+  expect(
+    (await readApi<Issue>(request, path)).content.blocks.map((b) => b.text),
+  ).toEqual(['Neighbor', 'Opens at eight.']);
+  await page.reload();
+  await prompt.fill('Do that again');
+  await send.click();
+  await expect(log).toContainText('Repeated the previous instruction');
+  await saveIssue(page);
+  expect(
+    (await readApi<Issue>(request, path)).content.blocks.map((b) => b.text),
+  ).toEqual(['Neighbor', 'Opens Friday.']);
+});
+
 test('targets several blocks from the inspector and edits the draft from a chat with an attachment', async ({
   page,
   request,

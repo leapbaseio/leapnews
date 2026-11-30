@@ -9,7 +9,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { Issue, Template } from '../shared/model';
-import { authored, reconcile, useWorkspaceApi } from './api';
+import { authored, reconcile, same, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
 import { useDraft } from './draft';
 import { Assistant } from './editor-assistant';
@@ -283,11 +283,19 @@ function IssueEditor({
                 setTargets((items) => items.filter((item) => item !== id))
               }
               prepareIssue={draft.flush}
+              synchronize={draft.synchronize}
               onApply={(starting, proposal) =>
-                draft.change((current) => ({
-                  ...current,
-                  ...authored(reconcile(starting, proposal, current)),
-                }))
+                draft.change((current) => {
+                  if (current.status === 'sending') return current;
+                  const updated = authored(
+                    reconcile(starting, current, proposal),
+                  );
+                  if (!same(authored(starting), authored(current)))
+                    setNote(
+                      'Kept the author edits made while the assistant was responding.',
+                    );
+                  return { ...current, ...updated };
+                })
               }
             />
           ) : settings.error ? (

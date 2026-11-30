@@ -773,10 +773,11 @@ export async function proposeEdit(
 
   const id = crypto.randomUUID();
   const now = await getNow(db);
-  const written = await db
+  const revision = await db
     .prepare(
       `INSERT INTO assistant_history(id,issue_id,prompt,reply,sources,operation,created_at,effective_prompt,block_ids,provider)
-    SELECT ?,id,?,?,?,?,?,?,?,? FROM issues WHERE id = ? AND revision = ? AND status != 'sending'`,
+    SELECT ?,id,?,?,?,?,?,?,?,? FROM issues WHERE id = ? AND status != 'sending'
+    RETURNING (SELECT revision FROM issues WHERE id = ?) AS revision`,
     )
     .bind(
       id,
@@ -789,16 +790,20 @@ export async function proposeEdit(
       JSON.stringify([...targets]),
       provider,
       current.id,
-      current.revision,
+      current.id,
     )
-    .run();
-  if (!written.meta.changes)
+    .first<number>('revision');
+  if (revision === null)
     throw new CoreError('The issue changed. Refresh it and try again.', 409);
   return {
     id,
     prompt: request,
     reply,
     issue: proposed,
+    latestIssue:
+      revision !== current.revision
+        ? await requireIssue(db, current.id)
+        : undefined,
     sources,
     operation,
     blockIds: [...targets],

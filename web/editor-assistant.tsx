@@ -19,7 +19,7 @@ import {
 } from './ui';
 
 type Turn = { id: string; prompt: string; reply: string; sources: string[] };
-type Response = Turn & { operation: string; issue: Issue };
+type Response = Turn & { operation: string; issue: Issue; latestIssue?: Issue };
 type Props = {
   issue: Issue;
   settings: Settings;
@@ -27,6 +27,7 @@ type Props = {
   targets: string[];
   onRemoveTarget: (id: string) => void;
   prepareIssue: () => Promise<Issue>;
+  synchronize: (remote: Issue) => void;
   onApply: (starting: Issue, proposal: Issue) => void;
 };
 
@@ -37,6 +38,7 @@ export function Assistant({
   targets,
   onRemoveTarget,
   prepareIssue,
+  synchronize,
   onApply,
 }: Props) {
   const { api, request } = useWorkspaceApi();
@@ -102,10 +104,11 @@ export function Assistant({
       const response = await request<Response>('/api/assistant', 'POST', {
         issue: starting,
         prompt: prompt.trim(),
-        blockIds: blocks.map((block) => block.id),
+        blockIds: blocks.length ? blocks.map((block) => block.id) : undefined,
         attachment: image,
         sourceIds: includeRepo && repo ? [repo.id] : undefined,
       });
+      if (response.latestIssue) synchronize(response.latestIssue);
       if (response.operation !== 'answer') onApply(starting, response.issue);
       setLastTurn(response);
       setPrompt('');
