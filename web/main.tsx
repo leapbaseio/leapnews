@@ -307,6 +307,7 @@ function Studio({
   else if (parts[1] === 'settings')
     content = (
       <SettingsPage
+        search={search}
         tab={id}
         workspaces={workspaces}
         theme={theme}

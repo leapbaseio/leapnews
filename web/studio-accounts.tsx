@@ -31,9 +31,11 @@ import {
   Field,
   Link,
   LoadError,
+  Modal,
   Pending,
   useAction,
   useData,
+  useWorkspaceNavigate,
 } from './ui';
 
 type Teammate = StudioOperator & { status: 'active' | 'invited' | 'expired' };
@@ -394,23 +396,30 @@ export function StudioProfile({
 const roleName = (role: StudioOperator['role']) =>
   role === 'owner' ? 'Owner' : 'Editor';
 
-export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
+const teamPath = '/studio/settings/team';
+
+export function StudioTeam({
+  operatorEmail,
+  showHistory,
+}: {
+  operatorEmail?: string;
+  showHistory: boolean;
+}) {
   const { request } = useWorkspaceApi();
   const { id } = useWorkspace();
   const team = useData(() => request<Teammate[]>('/api/studio/team', 'GET'));
-  const [showHistory, setShowHistory] = useState(false);
+  const navigate = useWorkspaceNavigate();
   const history = useData(async () => {
-    if (!showHistory) return;
     try {
       return await request<WorkspaceRoleChange[]>(
         '/api/studio/team/role-history',
         'GET',
       );
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
+      if (error instanceof ApiError && error.status === 404) return [];
       throw error;
     }
-  }, String(showHistory));
+  }, id);
   const action = useAction();
   const [inviting, setInviting] = useState(false);
   const inviteTrigger = useEditTrigger(inviting);
@@ -427,7 +436,7 @@ export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
   const stepDown = !!changeRole && nextRole === 'editor' && isSelf(changeRole);
   const afterAccessChange = (member: Teammate) => {
     team.refresh();
-    if (showHistory) history.refresh();
+    history.refresh();
     if (isSelf(member)) {
       invalidateStudioRead(id, 'settings');
       window.dispatchEvent(new Event(workspaceAccessEvent));
@@ -559,52 +568,48 @@ export function StudioTeam({ operatorEmail }: { operatorEmail?: string }) {
         {team.error && <LoadError error={team.error} retry={team.refresh} />}
         {team.loading && !team.data && <Pending label="Loading team…" />}
         <ul className="settings-members">{members.map(memberRow)}</ul>
+        {history.error && (
+          <LoadError error={history.error} retry={history.refresh} />
+        )}
+        {!!history.data?.length && (
+          <footer className="settings-history-link">
+            <Link
+              className="text-link"
+              href={teamPath + '?view=role-history'}
+              replace
+              aria-haspopup="dialog"
+            >
+              View role history
+            </Link>
+          </footer>
+        )}
       </SettingsSection>
       {!!invitations.length && (
         <SettingsSection title="Invitations">
           <ul className="settings-members">{invitations.map(memberRow)}</ul>
         </SettingsSection>
       )}
-      <details
-        className="settings-section settings-role-history"
-        onToggle={(event) => setShowHistory(event.currentTarget.open)}
-      >
-        <summary>Role history</summary>
-        {showHistory && (
-          <>
-            {history.error && (
-              <LoadError error={history.error} retry={history.refresh} />
-            )}
-            {history.loading && !history.data && (
-              <Pending label="Loading role history…" />
-            )}
-            {history.data === null && (
-              <p className="muted">
-                Role history is unavailable on this server version.
-              </p>
-            )}
-            {history.data?.length === 0 && (
-              <p className="muted">No role changes yet.</p>
-            )}
-            {!!history.data?.length && (
-              <ol className="settings-members">
-                {history.data.map((entry) => (
-                  <li key={entry.id} className="settings-list-row">
-                    <span>
-                      {entry.nextRole
-                        ? `${entry.actorEmail} changed ${entry.memberEmail} from ${roleName(entry.previousRole)} to ${roleName(entry.nextRole)}.`
-                        : `${entry.actorEmail} removed ${entry.memberEmail} (${roleName(entry.previousRole)}).`}
-                    </span>
-                    <time dateTime={entry.changedAt} className="muted">
-                      {dateLabel(entry.changedAt, true)}
-                    </time>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </>
-        )}
-      </details>
+      {showHistory && !!history.data?.length && (
+        <Modal
+          title="Role history"
+          onClose={() => navigate(teamPath, { replace: true })}
+        >
+          <ol className="settings-members">
+            {history.data.map((entry) => (
+              <li key={entry.id} className="settings-list-row">
+                <span>
+                  {entry.nextRole
+                    ? `${entry.actorEmail} changed ${entry.memberEmail} from ${roleName(entry.previousRole)} to ${roleName(entry.nextRole)}.`
+                    : `${entry.actorEmail} removed ${entry.memberEmail} (${roleName(entry.previousRole)}).`}
+                </span>
+                <time dateTime={entry.changedAt} className="muted">
+                  {dateLabel(entry.changedAt, true)}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </Modal>
+      )}
       {changeRole && (
         <Confirm
           title={

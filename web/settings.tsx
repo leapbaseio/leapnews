@@ -15,11 +15,13 @@ const sectionLabel = (key: string) =>
 
 export function SettingsPage({
   tab,
+  search,
   workspaces,
   theme,
   onTheme,
 }: {
   tab: string;
+  search: string;
   workspaces: StudioWorkspace[];
   theme: StudioTheme;
   onTheme: (theme: StudioTheme) => void;
@@ -88,7 +90,12 @@ export function SettingsPage({
               />
             )}
             {section === 'team' && (
-              <StudioTeam operatorEmail={settings.operator?.email} />
+              <StudioTeam
+                operatorEmail={settings.operator?.email}
+                showHistory={
+                  new URLSearchParams(search).get('view') === 'role-history'
+                }
+              />
             )}
             {section === 'profile' && settings.operator && (
               <StudioProfile

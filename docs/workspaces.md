@@ -10,7 +10,7 @@ One LeapNews installation serves one publication per Better Auth organization. A
 
 ## Membership and private routes
 
-A verified account can own or edit different publications. Each workspace can have several owners. Invitations grant Editor access. After a teammate accepts, an owner can promote them in **Settings → Team**. Owners can manage the team and provider connections. To hand over ownership, promote a teammate and then select **Step down**. A workspace must keep at least one verified owner. **Role history** shows who changed or removed a member’s access and when.
+A verified account can own or edit different publications. Each workspace can have several owners. Invitations grant Editor access. After a teammate accepts, an owner can promote them in **Settings → Team**. Owners can manage the team and provider connections. To hand over ownership, promote a teammate and then select **Step down**. A workspace must keep at least one verified owner. After the first role change or member removal, **View role history** appears under **Members** and shows who made each change and when.
 
 The gateway checks the session and resolves membership server-side on each private request, including team changes, HTML previews, CSV exports and studio page loads.
 
