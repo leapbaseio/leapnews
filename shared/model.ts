@@ -69,6 +69,7 @@ export interface Issue {
   updatedAt: string;
   scheduledSenderEmail?: string;
   flowId?: string | null;
+  flowName?: string;
   inactivityDays?: number;
   deliveryDetail?: string | null;
   deliveryPartial?: boolean;
@@ -76,6 +77,8 @@ export interface Issue {
   mobileTheme?: Partial<Theme> | null;
 }
 export interface Template {
+  preheader: string;
+  mobileTheme: Partial<Theme> | null;
   id: string;
   name: string;
   description: string;

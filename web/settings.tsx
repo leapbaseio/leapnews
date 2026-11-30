@@ -1,4 +1,5 @@
 import { useStudioData } from './studio-data';
+import { usePageDetail } from './breadcrumbs';
 import type { StudioWorkspace } from '../shared/model';
 import { useWorkspace } from './workspace';
 import { Feedback, Link, LoadError, PageHeading, Pending } from './ui';
@@ -8,6 +9,9 @@ import { SendingSettings } from './settings-sending';
 import { Integrations } from './settings-integrations';
 import type { StudioTheme } from './studio-preferences';
 import './settings.css';
+
+const sectionLabel = (key: string) =>
+  key === 'profile' ? 'Account' : key[0].toUpperCase() + key.slice(1);
 
 export function SettingsPage({
   tab,
@@ -36,6 +40,12 @@ export function SettingsPage({
       : tabs.includes(tab)
         ? tab
         : 'publication';
+  usePageDetail({
+    title:
+      settings && (tab === section || tab === 'sources')
+        ? sectionLabel(section)
+        : '',
+  });
   return (
     <>
       <PageHeading title="Settings" />
@@ -54,9 +64,7 @@ export function SettingsPage({
                   }
                   aria-current={item === section ? 'page' : undefined}
                 >
-                  {item === 'profile'
-                    ? 'Account'
-                    : item[0].toUpperCase() + item.slice(1)}
+                  {sectionLabel(item)}
                 </Link>
               ))}
             </nav>

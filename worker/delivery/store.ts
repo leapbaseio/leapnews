@@ -192,7 +192,7 @@ export type FlowRow = {
   origin: string;
 };
 
-export function maySend(issue: Issue) {
+export function maySend(issue: Pick<Issue, 'content'>) {
   return Boolean(
     issue.content.title.trim() ||
     issue.content.deck.trim() ||

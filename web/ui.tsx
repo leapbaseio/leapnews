@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
 import {
@@ -44,18 +44,27 @@ export function useData<T>(fetcher: () => Promise<T>, dependency = '') {
   const [version, setVersion] = useState(0);
   const latest = useRef(fetcher);
   latest.current = fetcher;
+  const writes = useRef(0);
+  const replaceData = useCallback((next: T) => {
+    writes.current++;
+    setData(next);
+    setError('');
+    setLoading(false);
+  }, []);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     let active = true;
+    const startingWrite = writes.current;
     setLoading(true);
     setError('');
     latest
       .current()
       .then((result) => {
-        if (active) setData(result);
+        if (active && startingWrite === writes.current) setData(result);
       })
       .catch((failure: unknown) => {
-        if (active) setError(message(failure));
+        if (active && startingWrite === writes.current)
+          setError(message(failure));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -64,7 +73,7 @@ export function useData<T>(fetcher: () => Promise<T>, dependency = '') {
       active = false;
     };
   }, [dependency, version]);
-  return { data, setData, error, loading, refresh };
+  return { data, replaceData, error, loading, refresh };
 }
 
 export function useAction() {
@@ -374,6 +383,7 @@ type DialogProps = {
   wide?: boolean;
   className?: string;
   artwork?: ReactNode;
+  initialFocus?: RefObject<HTMLElement | null>;
 };
 
 export function Modal(props: DialogProps) {
@@ -397,6 +407,7 @@ function StudioDialog({
   wide = false,
   className,
   artwork,
+  initialFocus,
 }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -406,13 +417,14 @@ function StudioDialog({
     const element = dialog.current;
     const opener = document.activeElement;
     element?.showModal();
+    initialFocus?.current?.focus();
     return () => {
       element?.close();
       if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [initialFocus]);
   return (
     <dialog
       ref={dialog}

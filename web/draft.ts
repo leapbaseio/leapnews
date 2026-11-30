@@ -60,6 +60,7 @@ export function useDraft(seed: Issue) {
               revision: basis.revision,
             },
           );
+          if (stored.revision < base.current.revision) continue;
           base.current = stored;
           apply(reconcile(sentIssue, active.current, stored));
           races = 0;
@@ -69,6 +70,7 @@ export function useDraft(seed: Issue) {
               ? (failure.data.issue as Issue | undefined)
               : undefined;
           if (remote && races++ < 4) {
+            if (remote.revision < base.current.revision) continue;
             const merged = reconcile(basis, active.current, remote);
             const editor = active.current;
             if (
@@ -164,6 +166,7 @@ export function useDraft(seed: Issue) {
   }
 
   function synchronize(remote: Issue) {
+    if (remote.revision < base.current.revision) return;
     apply(reconcile(base.current, active.current, remote));
     base.current = remote;
   }

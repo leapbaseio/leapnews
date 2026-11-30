@@ -76,6 +76,12 @@ test('saves publication and sending separately and prevents stale sender edits',
     });
     await page.reload();
     await expect(sendingTab).toHaveAttribute('aria-current', 'page');
+    const trail = page.getByRole('navigation', { name: 'Breadcrumb' });
+    await expect(trail.locator('[aria-current=page]')).toHaveText('Sending');
+    await expect(trail.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '/studio/w/default/settings',
+    );
     await expect(selectControl(form, 'Default broadcast audience')).toHaveText(
       'First available audience',
     );

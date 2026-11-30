@@ -13,6 +13,14 @@ npm run test:browser
 
 The harness applies migrations and seeds a fresh temporary D1 and R2 installation before starting Wrangler on an ephemeral loopback port. Playwright drives the built studio and the real local Worker. The widget test serves the copied script snippet from a second loopback origin. Browser actions initiate every write in these journeys. Read-only HTTP checks corroborate stored records, R2 bytes, and delivery counts. The studio demo on port 8846 is separate from both test servers.
 
+## Compare the two Automations screens
+
+With the matching local **Demo · Welcome series** drafts open, run this read-only comparison from the LeapNews repository. Pass the two automation **list** URLs. The check opens the creation dialog and the same draft at desktop and phone widths, checks the order of the three emails and two waits, and compares editing controls and activation availability. Both fixtures should have the same sender readiness.
+
+```sh
+node scripts/compare-automations.mjs http://127.0.0.1:5174/automations http://127.0.0.1:8883/studio/w/default/automations
+```
+
 ## Results
 
 Six Playwright journeys passed in Chromium with the local simulations.

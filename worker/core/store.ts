@@ -298,6 +298,7 @@ interface IssueRow {
   created_at: string;
   updated_at: string;
   flow_id: string | null;
+  flow_name?: string;
   inactivity_days: number | null;
   delivery_detail?: string | null;
   delivery_partial?: number;
@@ -323,6 +324,7 @@ function asIssue(row: IssueRow): StoredIssue {
       : {}),
     updatedAt: row.updated_at,
     flowId: row.flow_id,
+    ...(row.flow_name ? { flowName: row.flow_name } : {}),
     revision: row.revision,
     mobileTheme: row.mobile_theme ? JSON.parse(row.mobile_theme) : null,
     ...(row.inactivity_days == null
@@ -339,7 +341,8 @@ export async function getIssue(
 ): Promise<StoredIssue | null> {
   const row = await db
     .prepare(
-      `SELECT i.*,s.sender_email AS scheduled_sender_email FROM issues i
+      `SELECT i.*,f.name AS flow_name,s.sender_email AS scheduled_sender_email FROM issues i
+    LEFT JOIN flows f ON f.id=i.flow_id
     LEFT JOIN issue_schedules s ON s.issue_id=i.id WHERE i.id=?`,
     )
     .bind(id)
@@ -409,14 +412,16 @@ export async function createIssue(
   const row = await db
     .prepare(
       `INSERT INTO issues
-    (id,subject,content,theme,audience_id,template_id,flow_id,inactivity_days,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *`,
+    (id,subject,preheader,content,theme,mobile_theme,audience_id,template_id,flow_id,inactivity_days,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`,
     )
     .bind(
       crypto.randomUUID(),
       line(field(input.subject, 300)) || subjectFrom(content),
+      template?.preheader ?? '',
       JSON.stringify(content),
       JSON.stringify(theme),
+      template?.mobileTheme ? JSON.stringify(template.mobileTheme) : null,
       audience,
       template?.id ?? null,
       input.flowId ?? null,
@@ -508,7 +513,7 @@ export async function updateIssue(
       current.revision,
     )
     .first<IssueRow>();
-  return row && asIssue(row);
+  return row && asIssue({ ...row, flow_name: current.flowName });
 }
 
 export async function deleteIssue(db: D1Database, id: string): Promise<void> {
@@ -540,6 +545,8 @@ export async function deleteIssue(db: D1Database, id: string): Promise<void> {
 }
 
 interface TemplateRow {
+  preheader: string;
+  mobile_theme: string | null;
   id: string;
   name: string;
   description: string;
@@ -554,6 +561,8 @@ function asTemplate(row: TemplateRow): Template {
     name: row.name,
     description: row.description,
     builtIn: !!row.built_in,
+    preheader: row.preheader,
+    mobileTheme: row.mobile_theme ? JSON.parse(row.mobile_theme) : null,
     content: JSON.parse(row.content),
     theme: { ...defaultTheme, ...JSON.parse(row.theme) },
   };
@@ -593,8 +602,8 @@ export async function saveTemplate(
     );
   const row = await db
     .prepare(
-      `INSERT INTO templates(id,name,description,content,theme,created_at)
-    VALUES(?,?,?,?,?,(SELECT now FROM pilot_clock WHERE id = 1)) RETURNING *`,
+      `INSERT INTO templates(id,name,description,content,theme,preheader,mobile_theme,created_at)
+    VALUES(?,?,?,?,?,?,?,(SELECT now FROM pilot_clock WHERE id = 1)) RETURNING *`,
     )
     .bind(
       crypto.randomUUID(),
@@ -602,6 +611,8 @@ export async function saveTemplate(
       field(input.description, 400),
       JSON.stringify(issue.content),
       JSON.stringify(issue.theme),
+      issue.preheader,
+      issue.mobileTheme ? JSON.stringify(issue.mobileTheme) : null,
     )
     .first<TemplateRow>();
   if (!row) throw new Error('Template insert returned no row.');

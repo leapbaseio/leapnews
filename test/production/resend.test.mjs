@@ -613,13 +613,42 @@ test('the live editorial assistant scopes OpenAI requests and stages changes for
     (await read(path + '/assistant')).map((turn) => turn.id),
     [draft.id, answer.id],
   );
+  controls.openAIResponse = async () => {
+    await db
+      .prepare('UPDATE issues SET preheader=?, revision=revision+1 WHERE id=?')
+      .bind('Saved during inference', issue.id)
+      .run();
+    return complete('Tightened the opening.', rewrite('body'));
+  };
+  const rebased = await read('/api/assistant', {
+    issue,
+    prompt,
+    blockIds: ['body'],
+  });
+  assert.equal(rebased.latestIssue.preheader, 'Saved during inference');
+  assert.equal(rebased.latestIssue.revision, issue.revision + 1);
+  assert.equal(rebased.issue.content.blocks[0].text, 'A clearer opening.');
+  assert.equal((await post('/api/assistant', { issue, prompt })).status, 409);
+  controls.openAIResponse = async () => {
+    await db
+      .prepare("UPDATE issues SET status='sending' WHERE id=?")
+      .bind(issue.id)
+      .run();
+    return complete('Tightened the opening.', rewrite('body'));
+  };
+  assert.equal(
+    (await post('/api/assistant', { issue: rebased.latestIssue, prompt }))
+      .status,
+    409,
+  );
+  assert.equal((await read(path + '/assistant')).length, 3);
   assert.equal(
     (await read('/api/settings', { assistantEnabled: false }, 'PATCH'))
       .assistantEnabled,
     false,
   );
   assert.equal((await post('/api/assistant', { issue, prompt })).status, 503);
-  assert.equal(controls.openAIRequests.length, 4);
+  assert.equal(controls.openAIRequests.length, 6);
 });
 
 test('the live GitHub source reads only the assigned branch and shares metadata on request', async (t) => {
@@ -760,6 +789,16 @@ test('live setup provisions signed events, installs layouts, and excludes simula
   });
   const initial = await read('/api/tracking');
   assert.equal(initial.source, null);
+  const flow = await read('/api/flows', {
+    name: 'Sender setup check',
+    audienceId: (await read('/api/audiences'))[0].id,
+    starter: 'welcome',
+  });
+  const flowPath = '/api/flows/' + flow.id;
+  const activate = () =>
+    post(flowPath, { status: 'live', revision: flow.revision }, 'PATCH');
+  assert.match(flow.steps[0].emailProblem, /Resend webhook/i);
+  assert.equal((await activate()).status, 409);
   assert.equal(initial.endpoint, origin + '/api/resend/webhook');
   assert.equal(
     (
@@ -789,6 +828,7 @@ test('live setup provisions signed events, installs layouts, and excludes simula
     'diagnostics@example.net',
   ]);
   controls.domainStatus = 403;
+  assert.equal((await read(flowPath)).steps[0].emailProblem, null);
   const checks = await read(started.path + '/preflight');
   assert.equal(
     checks.checks.find((row) => row.label === 'Sender and domain').status,
@@ -813,6 +853,8 @@ test('live setup provisions signed events, installs layouts, and excludes simula
       .bind(past, started.issue.id),
   ]);
   controls.domainStatus = 503;
+  assert.match((await read(flowPath)).steps[0].emailProblem, /503/);
+  assert.equal((await activate()).status, 409);
   await f.cron();
   const waiting = await read(started.path);
   assert.equal(waiting.status, 'scheduled');

@@ -214,12 +214,19 @@ test('a queued draft save stays with its publication when two tabs use the same 
   await page.goto(defaultUrl);
   const second = await context.newPage();
   await second.goto(northUrl);
-  await expect(page.getByLabel('Message heading')).toHaveValue(
-    original.content.title,
+  const northTrail = second.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(northTrail.locator('[aria-current=page]')).toHaveText(
+    north.subject,
   );
-  await expect(second.getByLabel('Message heading')).toHaveValue(
-    north.content.title,
-  );
+  await expect(
+    northTrail.getByRole('link', { name: 'Campaigns' }),
+  ).toHaveAttribute('href', '/studio/w/north/mail');
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(original.content.title);
+  await expect(
+    second.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(north.content.title);
 
   const hold = Promise.withResolvers<void>();
   await page.route('**' + defaultIssue, async (route) => {
@@ -233,13 +240,15 @@ test('a queued draft save stays with its publication when two tabs use the same 
   );
   const edited = 'Default draft ' + runId;
   try {
-    await page.getByLabel('Message heading').fill(edited);
+    await page
+      .getByRole('textbox', { name: 'Message heading', exact: true })
+      .fill(edited);
     await switchWorkspace(page, 'The Fieldnotes', 'North Journal');
     await expect(page).toHaveURL('/studio/w/north/mail');
     await expect(second).toHaveURL(northUrl);
-    await expect(second.getByLabel('Message heading')).toHaveValue(
-      north.content.title,
-    );
+    await expect(
+      second.getByRole('textbox', { name: 'Message heading', exact: true }),
+    ).toHaveValue(north.content.title);
   } finally {
     hold.resolve();
   }
@@ -252,11 +261,15 @@ test('a queued draft save stays with its publication when two tabs use the same 
   );
 
   const northEdit = 'North draft ' + runId;
-  await second.getByLabel('Message heading').fill(northEdit);
+  await second
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(northEdit);
   await saveIssue(second);
   await page.goBack();
   await expect(page).toHaveURL(defaultUrl);
-  await expect(page.getByLabel('Message heading')).toHaveValue(edited);
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(edited);
   expect((await readApi<Issue>(page.request, northIssue)).content.title).toBe(
     northEdit,
   );

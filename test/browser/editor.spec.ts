@@ -14,12 +14,95 @@ import {
 } from './support';
 
 async function openBlock(page: Page, kind: string) {
+  if (
+    kind === 'Markdown text' &&
+    (await page.getByLabel('Markdown', { exact: true }).isVisible())
+  )
+    return;
   await page
     .getByRole('button', {
       name: new RegExp('^Edit ' + kind.toLowerCase() + ' block '),
     })
     .click();
 }
+
+test('stays in the editor when a breadcrumb cannot save, then returns to the parent on retry', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const issueUrl = page.url();
+  const apiPath = '/api/w/default/issues/' + id;
+  const subject = 'Draft before leaving ' + runId;
+  const parent = page
+    .getByRole('navigation', { name: 'Breadcrumb' })
+    .getByRole('link', { name: 'Campaigns' });
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Save temporarily unavailable.' },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(subject);
+  await parent.click();
+  await expect(
+    page.getByText('Save temporarily unavailable.', { exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(issueUrl);
+  await page.unroute('**' + apiPath);
+  await parent.click();
+  await expect(page).toHaveURL('/studio/w/default/mail');
+  expect((await readApi<Issue>(page.request, apiPath)).subject).toBe(subject);
+});
+
+test('an old breadcrumb click cannot redirect after leaving and reopening the same editor', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const url = page.url();
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const apiPath = '/api/w/default/issues/' + id;
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      started.resolve();
+      await hold.promise;
+    }
+    await route.continue();
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(apiPath) &&
+      response.request().method() === 'PATCH',
+  );
+  try {
+    await page
+      .getByRole('textbox', { name: 'Message heading', exact: true })
+      .fill('Waiting to leave');
+    await page
+      .getByRole('navigation', { name: 'Breadcrumb' })
+      .getByRole('link', { name: 'Campaigns' })
+      .click();
+    await started.promise;
+    await openSection(page, 'Templates');
+    await page.goBack();
+    await expect(
+      page.getByRole('textbox', { name: 'Message heading', exact: true }),
+    ).toBeVisible();
+  } finally {
+    hold.resolve();
+  }
+  await (await saved).finished();
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(url);
+});
 
 test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
@@ -46,7 +129,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   const markdown = page
     .getByRole('article', { name: /^Markdown text block / })
     .getByLabel('Markdown', { exact: true });
-  await page.getByLabel('Message heading').fill(title);
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(title);
   await page.getByLabel('Preview text').fill(preheader);
   await addBlock(page, 'Markdown text');
   await markdown.fill(body);
@@ -84,7 +169,6 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await addBlock(page, 'Custom HTML', 'Insert block before heading 2');
-  await page.getByRole('button', { name: 'Edit HTML', exact: true }).click();
   const htmlEditor = modal(page, 'Edit block HTML');
   await htmlEditor
     .getByLabel('Editable HTML')
@@ -121,10 +205,11 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(
     page.getByText('Image uploaded.', { exact: true }),
   ).toBeVisible();
+  const imageUrl = await page.getByLabel('Image URL').inputValue();
+  await closeModal(modal(page, 'Block details'));
   const swatch = page.getByRole('img', { name: 'A lilac color swatch' });
   await expect(swatch).toBeVisible();
   await expect(swatch).toHaveJSProperty('naturalWidth', 2);
-  const imageUrl = await page.getByLabel('Image URL').inputValue();
   const stored = await request.get(imageUrl);
   expect(stored.ok()).toBeTruthy();
   expect(stored.headers()['content-type']).toBe('image/png');
@@ -154,27 +239,27 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     ).body(),
   ).toEqual(image);
 
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await page.getByLabel('Issue background', { exact: true }).fill('#fffbeb');
-  await page.getByLabel('Display size', { exact: true }).fill('52');
+  await closeModal(modal(page, 'Block details'));
+  await page.getByLabel('Background', { exact: true }).fill('#fffbeb');
+  await page.getByLabel('Title size', { exact: true }).fill('52');
   await expect(
     page
       .getByRole('region', { name: 'Message canvas' })
-      .getByLabel('Message heading'),
+      .getByRole('textbox', { name: 'Message heading', exact: true }),
   ).toHaveCSS('font-size', '52px');
   await page.getByRole('button', { name: 'Mobile', exact: true }).click();
-  await page.getByLabel('Display size', { exact: true }).fill('32');
+  await page.getByLabel('Title size', { exact: true }).fill('32');
   await page.getByLabel('Body size', { exact: true }).fill('999');
   await expect(
     page.getByText('Enter a value between 11 and 32.'),
   ).toBeVisible();
-  await page.getByRole('heading', { name: 'Basic controls' }).click();
+  await page.getByRole('heading', { name: 'Typography' }).click();
   await expect(page.getByLabel('Body size', { exact: true })).not.toHaveValue(
     '999',
   );
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  const preview = modal(page, 'Issue preview');
-  await preview.getByRole('button', { name: 'Desktop', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'Issue preview' });
+  await page.getByRole('button', { name: 'Desktop', exact: true }).click();
   const desktop = preview.frameLocator('iframe[title="Desktop email preview"]');
   await expect(
     desktop.getByRole('heading', { name: 'Notes for Avery' }),
@@ -211,15 +296,10 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     desktop.getByRole('link', { name: 'Unsubscribe', exact: true }),
   ).toBeVisible();
   await expect(desktop.locator('input, textarea, button')).toHaveCount(0);
-  await preview.getByText('Preview as a sample reader').click();
-  await preview.getByLabel('Sample first name').clear();
-  await expect(
-    desktop.getByRole('heading', { name: 'Notes for friend' }),
-  ).toBeVisible();
-  await preview.getByRole('button', { name: 'Mobile', exact: true }).click();
+  await page.getByRole('button', { name: 'Mobile', exact: true }).click();
   const mobile = preview.frameLocator('iframe[title="Mobile email preview"]');
   await expect(
-    mobile.getByRole('heading', { name: 'Notes for friend' }),
+    mobile.getByRole('heading', { name: 'Notes for Avery' }),
   ).toHaveCSS('font-size', '32px');
   await expect(mobile.locator('.nl-column').first()).toHaveCSS(
     'display',
@@ -234,21 +314,28 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     path: previewScreenshot,
     contentType: 'image/png',
   });
-  await closeModal(preview);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
   const template = 'Press proof ' + runId;
   await page.getByRole('button', { name: 'Save as template' }).click();
   const saveTemplate = modal(page, 'Save as template');
-  await saveTemplate.getByLabel('Template name').fill(template);
-  await saveTemplate.getByRole('button', { name: 'Save template' }).click();
+  const templateName = saveTemplate.getByLabel('Template name');
+  await expect(templateName).toBeFocused();
+  await templateName.fill(template);
+  await templateName.press('Enter');
   await expect(
     page.getByText('Template “' + template + '” saved.'),
   ).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('Message heading')).toHaveValue(title);
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(title);
   await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
-  await openBlock(page, 'Image');
+  await page
+    .getByRole('button', { name: /^Change image for image block/ })
+    .click();
   await expect(page.getByLabel('Alt text')).toHaveValue('A lilac color swatch');
+  await closeModal(modal(page, 'Block details'));
   const original = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(original.theme.surface).toBe('#fffbeb');
   expect(original.mobileTheme).toEqual({ titleSize: 32 });
@@ -256,12 +343,13 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openSection(page, 'Templates');
   await expect(
     page.getByRole('button', { name: 'Use template', exact: true }),
-  ).toHaveCount(8);
+  ).toHaveCount(7);
   const letterpress = page.locator('iframe[title="Letterpress preview"]');
   await letterpress.scrollIntoViewIfNeeded();
   await expect(letterpress.contentFrame().locator('.nl-display')).toHaveText(
     'The printmaker’s table',
   );
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
   const card = page.getByRole('article').filter({
     has: page.getByRole('heading', { name: template, exact: true }),
   });
@@ -271,22 +359,22 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     'Notes for Ari',
   );
   await card.getByRole('button', { name: 'Use template' }).click();
-  await modal(page, 'New campaign')
-    .getByRole('button', { name: 'Create campaign' })
-    .click();
-  await expect(page.getByLabel('Message heading')).toHaveValue(title);
+  await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(title);
   const adoptedUrl = page.url();
   expect(adoptedUrl).not.toContain(id);
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await expect(
-    page.getByLabel('Issue background', { exact: true }),
-  ).toHaveValue('#fffbeb');
-  await expect(page.getByLabel('Display size', { exact: true })).toHaveValue(
+  await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
+    '#fffbeb',
+  );
+  await expect(page.getByLabel('Title size', { exact: true })).toHaveValue(
     '52',
   );
   await openSection(page, 'Templates');
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
   await page
     .getByRole('button', { name: 'Delete ' + template, exact: true })
     .click();
@@ -300,10 +388,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page).toHaveURL(adoptedUrl);
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await expect(
-    page.getByLabel('Issue background', { exact: true }),
-  ).toHaveValue('#fffbeb');
+  await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
+    '#fffbeb',
+  );
   await page.goForward();
   await expect(
     page.getByRole('heading', { name: 'Templates', exact: true }),
@@ -324,7 +411,9 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
 }) => {
   await page.goto('/studio/w/default/mail');
   const id = await createIssue(page);
-  await page.getByLabel('Message heading').fill('Two editors at the press');
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill('Two editors at the press');
   await addBlock(page, 'Markdown text');
   await page
     .getByLabel('Markdown', { exact: true })
@@ -417,38 +506,32 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
 
   await page.goBack();
   await expect(page).toHaveURL(editorUrl);
-  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
-  await page.getByLabel('Include recent commits', { exact: false }).check();
-  await chooseOption(page, 'Request type', 'Draft an issue');
+  await page.getByRole('button', { name: 'Add context' }).click();
+  await page.getByRole('menuitem', { name: 'Include recent commits' }).click();
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Draft an issue about activity in the configured repositories.');
-  await page.getByRole('button', { name: 'Ask assistant' }).click();
-  const proposal = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: 'Proposed changes' }) });
-  await proposal.getByText('Review suggestion').click();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const conversation = page.getByRole('log', { name: 'Conversation' });
+  await conversation.getByText('Sources', { exact: true }).last().click();
   await expect(
-    proposal.getByText(new RegExp(repository + '.*paper samples')),
+    conversation.getByText(new RegExp(repository + '.*paper samples')),
   ).toBeVisible();
   const previousTitle = 'Two editors at the press';
-  await expect(
-    page.getByRole('heading', { name: previousTitle, exact: true }),
-  ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Apply changes' }).click();
   const revised = 'Working notes from press ' + runId;
   await expect(
     page.getByRole('heading', { name: revised, exact: true }),
   ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Undo assistant change' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: previousTitle, exact: true }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await saveIssue(page);
   await page.reload();
-  await expect(page.getByLabel('Message heading')).toHaveValue(revised);
-  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(revised);
   await expect(
     page.getByText(
       'Draft an issue about activity in the configured repositories.',
@@ -472,13 +555,17 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   await addBlock(page, 'Markdown text');
   await canvas.getByLabel('Markdown', { exact: true }).fill('Display lead');
   await canvas
+    .getByRole('button', { name: 'Text preset for markdown text block 2' })
+    .click();
+  await page
+    .getByRole('menuitemradio', { name: 'Display', exact: true })
+    .click();
+  await canvas
     .getByRole('button', { name: 'Details for markdown text block 2' })
     .click();
   const details = modal(page, 'Block details');
-  await chooseOption(details, 'Text preset', 'Display');
-  await details.getByText('Block style').click();
   await details.getByLabel('Padding', { exact: true }).fill('19');
-  await details.getByLabel('Block background').fill('#f7e1ce');
+  await details.getByLabel('Block background', { exact: true }).fill('#f7e1ce');
   await closeModal(details);
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),
@@ -488,16 +575,16 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   ).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await canvas.getByRole('button', { name: 'Controls', exact: true }).click();
   const design = page.getByRole('region', { name: 'Issue design controls' });
   await expect(
-    design.getByRole('button', { name: 'Mobile', exact: true }),
+    page.getByRole('button', { name: 'Mobile', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await chooseOption(design, 'Heading typeface', 'Sans serif');
-  await chooseOption(design, 'Body typeface', 'Monospace');
+  await chooseOption(design, 'Heading font', 'Sans serif');
+  await chooseOption(design, 'Body font', 'Monospace');
   await design
-    .getByRole('spinbutton', { name: 'Display size', exact: true })
+    .getByRole('spinbutton', { name: 'Title size', exact: true })
     .fill('36');
+  await page.getByRole('button', { name: 'Canvas', exact: true }).click();
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),
   ).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
@@ -515,9 +602,6 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   });
 
   await canvas
-    .getByRole('button', { name: 'Details for markdown text block 2' })
-    .click();
-  await details
     .getByRole('button', { name: 'Convert markdown text to HTML' })
     .click();
   const conversion = modal(page, 'Convert block to HTML');
@@ -555,4 +639,135 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+});
+
+test('reorders an existing masthead, reopens it and previews the selected device on a narrow canvas', async ({
+  page,
+  request,
+}) => {
+  const created = await request.post('/api/w/default/issues', {
+    data: { templateId: 'letterpress' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const issue: Issue = await created.json();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/studio/w/default/mail/' + issue.id);
+  const title = page.getByRole('textbox', {
+    name: 'Message heading',
+    exact: true,
+  });
+  await expect(title).toHaveValue(issue.content.title);
+  // Clearing an opening line must leave the caret in place for its replacement.
+  for (const [name, value] of [
+    ['Edition label', issue.content.eyebrow],
+    ['Message heading', issue.content.title],
+    ['Introduction', issue.content.deck],
+  ]) {
+    const input = page.getByRole('textbox', { name, exact: true });
+    await input.fill('');
+    await expect(input).toBeFocused();
+    await page.keyboard.insertText(value);
+    await expect(input).toHaveValue(value);
+  }
+  await title.focus();
+  await page
+    .getByRole('button', { name: 'Move message heading down', exact: true })
+    .click();
+  await saveIssue(page);
+  const reordered = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + issue.id,
+  );
+  expect(
+    reordered.content.blocks.slice(0, 3).map((block) => block.text),
+  ).toEqual([issue.content.eyebrow, issue.content.deck, issue.content.title]);
+  expect(reordered.content.blocks.slice(3)).toEqual(issue.content.blocks);
+  expect(reordered.subject).toBe(issue.subject);
+  await page.reload();
+  await page.getByRole('button', { name: 'Design', exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'Search design controls' })
+    .fill('radius');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Card radius', exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Search design controls' })
+    .fill('Content padding');
+  await page
+    .getByRole('spinbutton', { name: 'Content padding', exact: true })
+    .fill('12');
+  await page.getByRole('button', { name: 'Basic', exact: true }).click();
+  await page
+    .getByRole('spinbutton', { name: 'Title size', exact: true })
+    .fill('31');
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  const frame = (device: string) =>
+    page.frameLocator('iframe[title="' + device + ' email preview"]');
+  await expect(
+    frame('Mobile').getByRole('heading', { name: issue.subject }),
+  ).toHaveCSS('font-size', '31px');
+  const mobileBody = frame('Mobile').locator('td.nl-body');
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    await expect(mobileBody).toHaveCSS('padding-' + side, '12px');
+  }
+  const footer = frame('Mobile')
+    .getByRole('link', { name: 'Unsubscribe' })
+    .locator('..');
+  await expect(footer).toHaveCSS('padding-top', '0px');
+  await expect(footer).toHaveCSS('padding-bottom', '12px');
+  await page.getByRole('button', { name: 'Desktop', exact: true }).click();
+  await expect(
+    frame('Desktop').getByRole('heading', { name: issue.subject }),
+  ).toHaveCSS('font-size', issue.theme.titleSize + 'px');
+});
+
+test('keeps one copy of each opening line when stale editors move and rewrite it', async ({
+  page,
+  context,
+  request,
+}) => {
+  const created = await request.post('/api/w/default/issues', {
+    data: { templateId: 'letterpress' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const issue: Issue = await created.json();
+  const url = '/studio/w/default/mail/' + issue.id;
+  const second = await context.newPage();
+  const writer = await context.newPage();
+  const heading = (tab: Page) =>
+    tab.getByRole('textbox', { name: 'Message heading', exact: true });
+  for (const tab of [page, second, writer]) {
+    await tab.goto(url);
+    await expect(heading(tab)).toHaveValue(issue.content.title);
+  }
+  for (const tab of [page, second]) {
+    await heading(tab).focus();
+    await tab
+      .getByRole('button', { name: 'Move message heading down' })
+      .click();
+    await saveIssue(tab);
+  }
+  await expect(second.getByRole('article')).toHaveCount(
+    issue.content.blocks.length + 3,
+  );
+  await heading(writer).fill('The updated print edition');
+  await saveIssue(writer);
+  await writer.reload();
+  await expect(
+    writer
+      .getByRole('heading', { name: 'The updated print edition', level: 1 })
+      .first(),
+  ).toBeVisible();
+  const saved = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + issue.id,
+  );
+  expect(saved.content.title).toBe('');
+  expect(saved.content.blocks.slice(0, 3).map((block) => block.text)).toEqual([
+    issue.content.eyebrow,
+    issue.content.deck,
+    'The updated print edition',
+  ]);
+  expect(saved.content.blocks.slice(3)).toEqual(issue.content.blocks);
 });

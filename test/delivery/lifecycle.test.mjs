@@ -280,6 +280,40 @@ test('expired reconciliation retains one accepted simulation and authenticates l
   await fault(member.email, 'none');
 });
 
+test('a live email edited back to a placeholder is skipped with its content problem', async () => {
+  const list = await audience();
+  const flow = await api('/api/flows', {
+    name: 'Live edit',
+    audienceId: list.id,
+    starter: 'welcome',
+  });
+  const path = '/api/flows/' + flow.id;
+  await api(path, { status: 'live', revision: flow.revision }, 'PATCH');
+  const step = flow.steps[0];
+  const email = await api('/api/issues/' + step.issueId);
+  await api(
+    '/api/issues/' + email.id,
+    { subject: 'Untitled issue', revision: email.revision },
+    'PATCH',
+  );
+  const reader = await signup(list, 'live-edit');
+  await tick();
+  assert.equal(
+    (await api(path)).steps[0].emailProblem,
+    'Add a subject to this email.',
+  );
+  assert.equal(
+    (await api(path + '/activity')).find(
+      (event) =>
+        event.stepId === step.id &&
+        event.action === 'skipped' &&
+        event.email === reader.email,
+    )?.detail,
+    'Add a subject to this email.',
+  );
+  assert.equal((await results(email.id)).recipients.length, 0);
+});
+
 test('welcome mail advances on days zero, three, and seven and pauses at a booked deadline', async () => {
   const list = await audience();
   const start = await api('/api/flows', {
@@ -443,7 +477,17 @@ test('inserting after the confirmation trigger and appending before End have dis
     first.steps.slice(0, -1).map((step) => step.id),
   );
   assert.equal(appended.steps.at(-2).kind, 'email');
-  assert.equal(appended.steps.at(-2).ready, false);
+  assert.equal(appended.steps.at(-2).ready, true);
+  assert.equal(
+    appended.steps.at(-2).emailProblem,
+    'Add a subject to this email.',
+  );
+  await api(
+    '/api/flows/' + flow.id,
+    { status: 'live', revision: appended.revision },
+    'PATCH',
+    409,
+  );
   assert.equal(appended.steps.at(-1).id, first.steps.at(-1).id);
 });
 
