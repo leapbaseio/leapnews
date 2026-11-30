@@ -213,6 +213,22 @@ function Studio({
     setMenuOpen(false);
   }, [route]);
   const id = parts[2] ? decodeRouteId(parts[2]) : '';
+  const editing = parts[1] === 'mail' && !!id && parts[3] !== 'report';
+  const sidebarToggle = (
+    <IconButton
+      className="sidebar-toggle"
+      label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-controls="workspace-nav"
+      aria-expanded={!collapsed}
+      onClick={() => {
+        const next = !collapsed;
+        setCollapsed(next);
+        writeStudioPreference('sidebar', next ? 'collapsed' : 'expanded');
+      }}
+    >
+      {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+    </IconButton>
+  );
   let content;
   if (parts.length === 1) content = <Mail search={search} />;
   else if (parts[1] === 'overview') content = <Overview />;
@@ -222,7 +238,7 @@ function Studio({
         <Report key={id} id={id} />
       ) : (
         <Suspense fallback={<Pending label="Opening editor…" />}>
-          <Editor key={id} id={id} />
+          <Editor key={id} id={id} navigation={sidebarToggle} />
         </Suspense>
       )
     ) : (
@@ -293,50 +309,28 @@ function Studio({
           {dismissPromo && <SidebarPromo onDismiss={dismissPromo} />}
         </aside>
         <div className="app-content">
-          <header className="topbar">
-            <div className="topbar-path">
-              <IconButton
-                className="sidebar-toggle"
-                label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                aria-controls="workspace-nav"
-                aria-expanded={!collapsed}
-                onClick={() => {
-                  const next = !collapsed;
-                  setCollapsed(next);
-                  writeStudioPreference(
-                    'sidebar',
-                    next ? 'collapsed' : 'expanded',
-                  );
-                }}
-              >
-                {collapsed ? (
-                  <PanelLeftOpen size={17} />
-                ) : (
-                  <PanelLeftClose size={17} />
+          {!editing && (
+            <header className="topbar">
+              <div className="topbar-path">
+                {sidebarToggle}
+                <strong>{active}</strong>
+              </div>
+              <div className="topbar-actions">
+                {operator && (
+                  <StudioAccount
+                    operator={operator}
+                    theme={theme}
+                    onTheme={changeTheme}
+                  />
                 )}
-              </IconButton>
-              <strong>{active}</strong>
-            </div>
-            <div className="topbar-actions">
-              {operator && (
-                <StudioAccount
-                  operator={operator}
-                  theme={theme}
-                  onTheme={changeTheme}
-                />
-              )}
-            </div>
-          </header>
+              </div>
+            </header>
+          )}
           <main
             ref={main}
             id="main"
             tabIndex={-1}
-            className={
-              'main' +
-              (parts[1] === 'mail' && id && parts[3] !== 'report'
-                ? ' main--editor'
-                : '')
-            }
+            className={'main' + (editing ? ' main--editor' : '')}
           >
             <UNSAFE_PortalProvider getContainer={() => main.current}>
               <Suspense fallback={<Pending label="Opening studio view…" />}>

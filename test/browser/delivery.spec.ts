@@ -40,15 +40,15 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   const miraTitle = 'On the drying rack, Mira';
   const theoTitle = 'On the drying rack, Theo';
   const issueUrl = page.url();
-  await page.getByLabel('Message heading').fill(rawTitle);
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(rawTitle);
   await addBlock(page, 'Markdown text');
   await page
     .getByLabel('Markdown', { exact: true })
     .fill('The ink has dried. Hello, {{ first_name | reader }}.');
   await page.getByLabel('Preview text').fill(previewText);
-  await page
-    .getByRole('button', { name: 'Review & send', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 
   const delivery = modal(page, 'Review & send');
   await expect(
@@ -69,9 +69,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
 
   await page.goto(issueUrl);
   await expect(page.getByLabel('Preview text')).toHaveValue(previewText);
-  await page
-    .getByRole('button', { name: 'Review & send', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await delivery.getByRole('button', { name: 'Schedule', exact: true }).click();
   const year = delivery.getByRole('spinbutton', { name: /year/i });
   await expect(year).toHaveAttribute('aria-valuenow', '2030');

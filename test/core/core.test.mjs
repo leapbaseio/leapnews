@@ -143,6 +143,8 @@ test('revisions, template snapshots and safe email personalization', async () =>
   const resumed = await json(request(`/api/issues/${created.id}`));
   assert.deepEqual(resumed.content, saved.content);
   assert.deepEqual(resumed.theme, saved.theme);
+  assert.deepEqual(resumed.mobileTheme, saved.mobileTheme);
+  assert.equal(resumed.preheader, saved.preheader);
   assert.equal(resumed.templateId, null);
 });
 

@@ -46,17 +46,11 @@ export function CampaignStatus({ issue }: { issue: IssueSummary }) {
   );
 }
 
-export function NewIssue({
-  onClose,
-  template,
-}: {
-  onClose: () => void;
-  template?: Template;
-}) {
+export function NewIssue({ onClose }: { onClose: () => void }) {
   const { api, request } = useWorkspaceApi();
   const navigate = useWorkspaceNavigate();
   const library = useData(() => api<Template[]>('/api/templates'));
-  const [choice, setChoice] = useState(template?.id ?? '');
+  const [choice, setChoice] = useState('');
   const action = useAction();
   return (
     <Modal title="New campaign" onClose={onClose}>
@@ -451,7 +445,11 @@ export function Mail({ search }: { search: string }) {
 export function Templates() {
   const { api, apiUrl, request } = useWorkspaceApi();
   const catalog = useData(() => api<Template[]>('/api/templates'));
-  const [creating, setCreating] = useState<Template>();
+  const [builtIn, setBuiltIn] = useState(true);
+  const navigate = useWorkspaceNavigate();
+  const create = useAction();
+  const templates = catalog.data?.filter((item) => item.builtIn === builtIn);
+
   const [remove, setRemove] = useState<Template>();
   return (
     <>
@@ -469,73 +467,84 @@ export function Templates() {
       {catalog.loading && !catalog.data && (
         <Pending label="Loading the library…" />
       )}
-      {catalog.data &&
-        [true, false].map((builtIn) => {
-          const templates = catalog.data!.filter(
-            (item) => item.builtIn === builtIn,
-          );
-          return (
-            <section className="template-section" key={String(builtIn)}>
-              <div className="section-heading">
-                <h2>{builtIn ? 'Built-in layouts' : 'Personal layouts'}</h2>
-                <span>{templates.length}</span>
-              </div>
-              {templates.length ? (
-                <div className="template-grid">
-                  {templates.map((item) => (
-                    <article className="template-card" key={item.id}>
-                      <div
-                        className="template-art"
-                        aria-hidden="true"
-                        style={{ background: item.theme.paper }}
+      <nav className="tabs" aria-label="Template library">
+        <button aria-pressed={builtIn} onClick={() => setBuiltIn(true)}>
+          Library
+        </button>
+        <button aria-pressed={!builtIn} onClick={() => setBuiltIn(false)}>
+          Saved
+        </button>
+      </nav>
+      <Feedback error={create.error} />
+      {templates && (
+        <section
+          className="template-section"
+          aria-label={builtIn ? 'Library templates' : 'Saved templates'}
+        >
+          {templates.length ? (
+            <div className="template-grid">
+              {templates.map((item) => (
+                <article className="template-card" key={item.id}>
+                  <div
+                    className="template-art"
+                    aria-hidden="true"
+                    style={{ background: item.theme.paper }}
+                  >
+                    <iframe
+                      title={item.name + ' preview'}
+                      src={apiUrl(
+                        '/api/templates/' + localPath(item.id) + '/preview',
+                      )}
+                      sandbox=""
+                      tabIndex={-1}
+                      loading="lazy"
+                    />
+                  </div>
+                  <div className="template-info">
+                    <h3>{item.name}</h3>
+                    {item.description && <p>{item.description}</p>}
+                    <div className="row-actions">
+                      <Button
+                        disabled={create.busy}
+                        onClick={() =>
+                          void create.run(async () => {
+                            const issue = await request<Issue>(
+                              '/api/issues',
+                              'POST',
+                              { templateId: item.id },
+                            );
+                            navigate(issuePath(issue.id));
+                          })
+                        }
                       >
-                        <iframe
-                          title={item.name + ' preview'}
-                          src={apiUrl(
-                            '/api/templates/' + localPath(item.id) + '/preview',
-                          )}
-                          sandbox=""
-                          tabIndex={-1}
-                          loading="lazy"
-                        />
-                      </div>
-                      <div className="template-info">
-                        <h3>{item.name}</h3>
-                        {item.description && <p>{item.description}</p>}
-                        <div className="row-actions">
-                          <Button onClick={() => setCreating(item)}>
-                            <Plus size={15} aria-hidden="true" />
-                            Use template
-                          </Button>
-                          {!builtIn && (
-                            <Button
-                              variant="quiet"
-                              aria-label={'Delete ' + item.name}
-                              onClick={() => setRemove(item)}
-                            >
-                              <Trash2 size={16} aria-hidden="true" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                !catalog.loading &&
-                !catalog.error && (
-                  <p className="muted">
-                    {builtIn
-                      ? 'No built-in layouts available.'
-                      : 'Choose “Save as template” in the campaign editor to add a personal layout.'}
-                  </p>
-                )
-              )}
-            </section>
-          );
-        })}
-      {creating && (
-        <NewIssue template={creating} onClose={() => setCreating(undefined)} />
+                        <Plus size={15} aria-hidden="true" />
+                        Use template
+                      </Button>
+                      {!builtIn && (
+                        <Button
+                          variant="quiet"
+                          aria-label={'Delete ' + item.name}
+                          onClick={() => setRemove(item)}
+                        >
+                          <Trash2 size={16} aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            !catalog.loading &&
+            !catalog.error && (
+              <p className="muted">
+                {builtIn
+                  ? 'No built-in layouts available.'
+                  : 'Choose “Save as template” in the campaign editor to add a personal layout.'}
+              </p>
+            )
+          )}
+        </section>
       )}
       {remove && (
         <Confirm

@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
 import {
@@ -374,6 +374,7 @@ type DialogProps = {
   wide?: boolean;
   className?: string;
   artwork?: ReactNode;
+  initialFocus?: RefObject<HTMLElement | null>;
 };
 
 export function Modal(props: DialogProps) {
@@ -397,6 +398,7 @@ function StudioDialog({
   wide = false,
   className,
   artwork,
+  initialFocus,
 }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -406,13 +408,14 @@ function StudioDialog({
     const element = dialog.current;
     const opener = document.activeElement;
     element?.showModal();
+    initialFocus?.current?.focus();
     return () => {
       element?.close();
       if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [initialFocus]);
   return (
     <dialog
       ref={dialog}

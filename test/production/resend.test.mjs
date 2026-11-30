@@ -613,13 +613,42 @@ test('the live editorial assistant scopes OpenAI requests and stages changes for
     (await read(path + '/assistant')).map((turn) => turn.id),
     [draft.id, answer.id],
   );
+  controls.openAIResponse = async () => {
+    await db
+      .prepare('UPDATE issues SET preheader=?, revision=revision+1 WHERE id=?')
+      .bind('Saved during inference', issue.id)
+      .run();
+    return complete('Tightened the opening.', rewrite('body'));
+  };
+  const rebased = await read('/api/assistant', {
+    issue,
+    prompt,
+    blockIds: ['body'],
+  });
+  assert.equal(rebased.latestIssue.preheader, 'Saved during inference');
+  assert.equal(rebased.latestIssue.revision, issue.revision + 1);
+  assert.equal(rebased.issue.content.blocks[0].text, 'A clearer opening.');
+  assert.equal((await post('/api/assistant', { issue, prompt })).status, 409);
+  controls.openAIResponse = async () => {
+    await db
+      .prepare("UPDATE issues SET status='sending' WHERE id=?")
+      .bind(issue.id)
+      .run();
+    return complete('Tightened the opening.', rewrite('body'));
+  };
+  assert.equal(
+    (await post('/api/assistant', { issue: rebased.latestIssue, prompt }))
+      .status,
+    409,
+  );
+  assert.equal((await read(path + '/assistant')).length, 3);
   assert.equal(
     (await read('/api/settings', { assistantEnabled: false }, 'PATCH'))
       .assistantEnabled,
     false,
   );
   assert.equal((await post('/api/assistant', { issue, prompt })).status, 503);
-  assert.equal(controls.openAIRequests.length, 4);
+  assert.equal(controls.openAIRequests.length, 6);
 });
 
 test('the live GitHub source reads only the assigned branch and shares metadata on request', async (t) => {

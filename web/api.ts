@@ -1,3 +1,4 @@
+import { mergeableContent } from './masthead';
 import { useMemo } from 'react';
 import { subjectFrom } from '../shared/email-design';
 import type {
@@ -265,12 +266,13 @@ function mergeBlocks(base: Block[], local: Block[], remote: Block[]) {
 }
 
 export function reconcile(base: Issue, local: Issue, remote: Issue): Issue {
-  const content = mergeFields(base.content, local.content, remote.content);
-  content.blocks = mergeBlocks(
-    base.content.blocks,
-    local.content.blocks,
-    remote.content.blocks,
+  const [before, edit, after] = mergeableContent(
+    base.content,
+    local.content,
+    remote.content,
   );
+  const content = mergeFields(before, edit, after);
+  content.blocks = mergeBlocks(before.blocks, edit.blocks, after.blocks);
   return {
     ...mergeFields(base, local, remote),
     content,

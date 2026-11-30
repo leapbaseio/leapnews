@@ -1,5 +1,6 @@
+import { useState, type ReactElement } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { Select, Option } from './select';
-import { Monitor, RotateCcw, Smartphone } from 'lucide-react';
 import { defaultTheme, fonts } from '../shared/email-design';
 import {
   emailPadding,
@@ -9,55 +10,29 @@ import {
 } from '../shared/email';
 import type { Issue, Template, Theme } from '../shared/model';
 import { useWorkspaceApi } from './api';
-import { ColorField, NumberField } from './editor-blocks';
+import { ColorField, NumberField } from './editor-fields';
 import { Button, useData } from './ui';
 
-const colors = [
-  ['paper', 'Outer background'],
-  ['surface', 'Issue background'],
-  ['ink', 'Text color'],
-  ['accent', 'Accent color'],
-];
-const typeSizes: Array<[string, string, number, number, number?]> = [
-  ['width', 'Issue width', 320, 840],
-  ['titleSize', 'Display size', 20, 100],
-  ['bodySize', 'Body size', 11, 32],
-  ['subheadingSize', 'Subheading size', 14, 64],
-  ['eyebrowSize', 'Eyebrow size', 9, 28],
-  ['deckSize', 'Deck size', 12, 50],
-  ['lineHeight', 'Body line height', 1, 2.5, 0.05],
-  ['headingLineHeight', 'Heading line height', 0.9, 2.5, 0.01],
-  ['fontWeight', 'Body weight', 100, 900, 100],
-  ['titleWeight', 'Heading weight', 100, 900, 100],
-];
-const layout: typeof typeSizes = [
-  ['spacing', 'Block spacing', 0, 100],
-  ['padding', 'Issue padding', 0, 100],
-  ['pagePadding', 'Page padding', 0, 48],
-  ['radius', 'Issue corner radius', 0, 80],
-  ['imageRadius', 'Image corner radius', 0, 80],
-  ['buttonRadius', 'Button corner radius', 0, 80],
-  ['buttonPadding', 'Button padding', 0, 40],
-];
-
 type Device = 'desktop' | 'mobile';
+type Level = 'Basic' | 'Advanced';
 
 export function Design({
   issue,
   onChange,
   readOnly,
   device,
-  onDevice,
 }: {
   issue: Issue;
   onChange: (patch: Partial<Issue>, key?: string) => void;
   readOnly: boolean;
   device: Device;
-  onDevice: (device: Device) => void;
 }) {
   const { api } = useWorkspaceApi();
   const library = useData(() => api<Template[]>('/api/templates'));
   const template = library.data?.find((item) => item.id === issue.templateId);
+  const [level, setLevel] = useState<Level>('Basic');
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
   const mobile = device === 'mobile';
   const desktop = themeFor(issue);
   const theme = themeFor(issue, mobile);
@@ -68,204 +43,261 @@ export function Design({
       if (value === undefined && fallback === undefined) delete updated[key];
       else updated[key] = value ?? fallback;
       onChange({ theme: updated }, 'design:' + key);
-    } else {
-      const changes = { ...issue.mobileTheme };
-      const inherited =
-        key === 'padding'
-          ? emailPadding(desktop, true)
-          : key === 'pagePadding' && desktop.pagePadding !== undefined
-            ? pagePadding(desktop, true).block
-            : desktop[key];
-      if (value === undefined || value === inherited) delete changes[key];
-      else changes[key] = value;
-      onChange({ mobileTheme: changes }, 'mobile:' + key);
+      return;
     }
+    const changes = { ...issue.mobileTheme };
+    const inherited =
+      key === 'padding'
+        ? emailPadding(desktop, true)
+        : key === 'pagePadding' && desktop.pagePadding !== undefined
+          ? pagePadding(desktop, true).block
+          : desktop[key];
+    if (value === undefined || value === inherited) delete changes[key];
+    else changes[key] = value;
+    onChange({ mobileTheme: changes }, 'mobile:' + key);
   };
-  const drawColors = (items: string[][]) =>
-    items.map(([key, label]) => (
-      <ColorField
-        key={key}
-        label={label}
-        value={String(theme[key])}
-        onChange={(value) => set(key, value)}
-        required={!mobile}
-      />
-    ));
-  const drawNumbers = (items: typeof typeSizes) =>
-    items.map(([key, label, min, max, step]) => (
-      <NumberField
-        key={key}
-        label={label}
-        value={
-          key === 'padding'
-            ? emailPadding(theme, mobile, issue.mobileTheme)
-            : key === 'pagePadding'
-              ? pagePadding(theme, mobile, issue.mobileTheme).block
-              : Number(theme[key])
-        }
-        min={min}
-        max={max}
-        step={step}
-        onChange={(value) => set(key, value)}
-      />
-    ));
-  const typeface = (key: 'headingFont' | 'bodyFont', label: string) => (
+  const color = (
+    key: string,
+    label: string,
+    fallback?: string,
+    disabled = false,
+  ) => (
+    <ColorField
+      label={label}
+      value={typeof theme[key] === 'string' ? String(theme[key]) : undefined}
+      fallback={fallback}
+      disabled={readOnly || disabled}
+      onChange={(value) => set(key, value)}
+    />
+  );
+  const number = (
+    key: string,
+    label: string,
+    min: number,
+    max: number,
+    step = 1,
+  ) => (
+    <NumberField
+      label={label}
+      min={min}
+      max={max}
+      step={step}
+      value={
+        key === 'padding'
+          ? emailPadding(theme, mobile, issue.mobileTheme)
+          : key === 'pagePadding'
+            ? pagePadding(theme, mobile, issue.mobileTheme).block
+            : Number(theme[key])
+      }
+      onChange={(value) => set(key, value)}
+    />
+  );
+  const font = (key: 'headingFont' | 'bodyFont', label: string) => (
     <Select
       label={label}
       disabled={readOnly}
       value={String(
         (mobile ? issue.mobileTheme?.[key] : issue.theme[key]) ?? '',
       )}
-      onChange={(choice) => set(key, choice || undefined)}
+      onChange={(value) => set(key, value || undefined)}
     >
       <Option value="">{mobile ? 'Inherit desktop' : 'Inherit default'}</Option>
-      {Object.entries(fonts).map(([value, font]) => (
+      {Object.entries(fonts).map(([value, entry]) => (
         <Option key={value} value={value}>
-          {font.label}
+          {entry.label}
         </Option>
       ))}
     </Select>
   );
-  const toggle = (key: string, label: string, checked: boolean) => (
-    <label className="check">
+  const toggle = (key: string, label: string) => (
+    <DesignSwitch
+      label={label}
+      checked={Boolean(theme[key])}
+      onChange={(v) => set(key, v)}
+    />
+  );
+
+  const groups: {
+    title: string;
+    level: Level;
+    controls: ReactElement<{ label: string }>[];
+  }[] = [
+    {
+      title: 'Colors',
+      level: 'Basic',
+      controls: [
+        color('surface', 'Background'),
+        color('ink', 'Text on background'),
+        color('accent', 'Primary'),
+        color('secondary', 'Secondary', themeColor(theme, 'secondary')),
+        color('link', 'Link text', themeColor(theme, 'link')),
+      ],
+    },
+    {
+      title: 'Typography',
+      level: 'Basic',
+      controls: [
+        font('headingFont', 'Heading font'),
+        font('bodyFont', 'Body font'),
+        number('titleSize', 'Title size', 20, 100),
+        number('bodySize', 'Body size', 11, 32),
+        number('lineHeight', 'Line height', 1, 2.5, 0.05),
+        number('titleWeight', 'Heading weight', 100, 900, 100),
+      ],
+    },
+    {
+      title: 'Layout',
+      level: 'Advanced',
+      controls: [
+        color('paper', 'Page background'),
+        number('width', 'Content width', 320, 840),
+        number('radius', 'Card radius', 0, 80),
+        number('pagePadding', 'Page padding', 0, 48),
+        number('padding', 'Content padding', 0, 100),
+        number('spacing', 'Block spacing', 0, 100),
+        color('border', 'Border / divider', themeColor(theme, 'border')),
+      ],
+    },
+    {
+      title: 'Roundness',
+      level: 'Advanced',
+      controls: [
+        number('imageRadius', 'Image roundness', 0, 80),
+        number('buttonRadius', 'Button roundness', 0, 80),
+      ],
+    },
+    {
+      title: 'Buttons',
+      level: 'Advanced',
+      controls: [
+        toggle('autoButtonText', 'Auto button text'),
+        color(
+          'buttonText',
+          'Custom button text',
+          '#ffffff',
+          theme.autoButtonText !== false,
+        ),
+        number('buttonPadding', 'Button padding', 0, 40),
+      ],
+    },
+    {
+      title: 'Sections',
+      level: 'Advanced',
+      controls: [
+        toggle('showHeader', 'Show logo'),
+        toggle('showFooter', 'Footer'),
+      ],
+    },
+    {
+      title: 'Type details',
+      level: 'Advanced',
+      controls: [
+        number('subheadingSize', 'Subheading size', 14, 64),
+        number('eyebrowSize', 'Eyebrow size', 9, 28),
+        number('deckSize', 'Deck size', 12, 50),
+        number('headingLineHeight', 'Heading line height', 0.9, 2.5, 0.01),
+        number('fontWeight', 'Body weight', 100, 900, 100),
+      ],
+    },
+  ];
+  const visibleGroups = groups
+    .filter((group) => query || group.level === level)
+    .map((group) => ({
+      ...group,
+      controls: group.controls.filter((control) =>
+        (group.title + ' ' + control.props.label).toLowerCase().includes(query),
+      ),
+    }))
+    .filter((group) => group.controls.length);
+  return (
+    <section className="design-panel" aria-label="Issue design controls">
+      <div className="design-navigation">
+        <input
+          aria-label="Search design controls"
+          placeholder="Search…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <div
+          className="editor-segment"
+          role="group"
+          aria-label="Design controls"
+        >
+          {(['Basic', 'Advanced'] as const).map((item) => (
+            <button
+              type="button"
+              key={item}
+              aria-pressed={!query && level === item}
+              onClick={() => {
+                setLevel(item);
+                setSearch('');
+              }}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+      </div>
+      <fieldset className="design-groups" key={device} disabled={readOnly}>
+        {visibleGroups.map(({ title, controls }) => {
+          return (
+            <section key={title}>
+              <h3>{title}</h3>
+              {controls.map((control) => (
+                <div key={control.props.label} className="design-row">
+                  {control}
+                </div>
+              ))}
+            </section>
+          );
+        })}
+        {!visibleGroups.length && (
+          <p className="muted" role="status">
+            No matching controls
+          </p>
+        )}
+        {!query && level === 'Advanced' && (
+          <Button
+            variant="quiet"
+            disabled={!!issue.templateId && library.loading}
+            onClick={() =>
+              onChange(
+                mobile
+                  ? { mobileTheme: null }
+                  : { theme: { ...defaultTheme, ...template?.theme } },
+              )
+            }
+          >
+            <RotateCcw size={14} />
+            {mobile
+              ? 'Reset mobile overrides'
+              : template
+                ? 'Reset desktop to template'
+                : 'Reset desktop design'}
+          </Button>
+        )}
+      </fieldset>
+    </section>
+  );
+}
+function DesignSwitch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="design-switch">
+      <span>{label}</span>
       <input
         type="checkbox"
         role="switch"
         checked={checked}
-        onChange={(event) => set(key, event.target.checked)}
+        onChange={(e) => onChange(e.target.checked)}
       />
-      {label}
     </label>
-  );
-
-  return (
-    <section
-      className="panel stack author-design"
-      aria-label="Issue design controls"
-      tabIndex={-1}
-    >
-      <div className="stack">
-        <div>
-          <h2>Issue design</h2>
-          {template && <p className="muted">Based on {template.name}</p>}
-        </div>
-        <div className="segmented" aria-label="Design device">
-          <Button
-            variant="quiet"
-            aria-pressed={!mobile}
-            onClick={() => onDevice('desktop')}
-          >
-            <Monitor size={16} aria-hidden="true" />
-            Desktop
-          </Button>
-          <Button
-            variant="quiet"
-            aria-pressed={mobile}
-            onClick={() => onDevice('mobile')}
-          >
-            <Smartphone size={16} aria-hidden="true" />
-            Mobile
-          </Button>
-        </div>
-        {mobile && (
-          <p className="muted">Changes here apply to narrow email layouts.</p>
-        )}
-      </div>
-      <fieldset
-        key={device}
-        disabled={readOnly}
-        className="plain-fieldset stack"
-      >
-        <h3>Basic controls</h3>
-        <div className="form-grid">
-          {drawColors(colors)}
-          {typeface('headingFont', 'Heading typeface')}
-          {typeface('bodyFont', 'Body typeface')}
-          {drawNumbers(typeSizes.slice(0, 3))}
-        </div>
-        <details className="disclosure">
-          <summary>Advanced controls</summary>
-          <div className="stack">
-            <h3>Colors</h3>
-            <div className="form-grid">
-              <ColorField
-                label="Secondary text color"
-                value={
-                  typeof theme.secondary === 'string'
-                    ? theme.secondary
-                    : undefined
-                }
-                fallback={themeColor(theme, 'secondary')}
-                onChange={(value) => set('secondary', value)}
-              />
-              <ColorField
-                label="Link color"
-                value={typeof theme.link === 'string' ? theme.link : undefined}
-                fallback={themeColor(theme, 'link')}
-                onChange={(value) => set('link', value)}
-              />
-              <ColorField
-                label="Divider color"
-                value={
-                  typeof theme.border === 'string' ? theme.border : undefined
-                }
-                fallback={themeColor(theme, 'border')}
-                onChange={(value) => set('border', value)}
-              />
-              <ColorField
-                label="Button text color"
-                value={
-                  typeof theme.buttonText === 'string'
-                    ? theme.buttonText
-                    : undefined
-                }
-                fallback="#ffffff"
-                disabled={theme.autoButtonText !== false}
-                onChange={(value) => set('buttonText', value)}
-              />
-            </div>
-            {toggle(
-              'autoButtonText',
-              'Automatic button text contrast',
-              theme.autoButtonText !== false,
-            )}
-            <h3>Typography</h3>
-            <div className="form-grid">{drawNumbers(typeSizes.slice(3))}</div>
-            <h3>Layout</h3>
-            <div className="form-grid">{drawNumbers(layout)}</div>
-            {toggle(
-              'showHeader',
-              'Show publication header',
-              !!theme.showHeader,
-            )}
-            {toggle(
-              'showFooter',
-              'Show publication footer',
-              !!theme.showFooter,
-            )}
-          </div>
-        </details>
-        {mobile ? (
-          <div>
-            <Button onClick={() => onChange({ mobileTheme: null })}>
-              <RotateCcw size={15} aria-hidden="true" />
-              Reset mobile overrides
-            </Button>
-          </div>
-        ) : (
-          <div>
-            <Button
-              disabled={!!issue.templateId && library.loading}
-              onClick={() =>
-                onChange({ theme: { ...defaultTheme, ...template?.theme } })
-              }
-            >
-              <RotateCcw size={15} aria-hidden="true" />
-              {template ? 'Reset desktop to template' : 'Reset desktop design'}
-            </Button>
-          </div>
-        )}
-      </fieldset>
-    </section>
   );
 }
