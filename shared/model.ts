@@ -76,6 +76,8 @@ export interface Issue {
   mobileTheme?: Partial<Theme> | null;
 }
 export interface Template {
+  preheader: string;
+  mobileTheme: Partial<Theme> | null;
   id: string;
   name: string;
   description: string;

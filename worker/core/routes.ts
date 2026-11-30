@@ -220,7 +220,6 @@ core.get('/api/templates/:id/preview', async (c) => {
   const issue: Issue = {
     ...template,
     subject: subjectFrom(template.content),
-    preheader: '',
     status: 'draft',
     audienceId: null,
     templateId: template.id,
