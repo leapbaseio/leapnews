@@ -35,23 +35,9 @@ function unavailableIntegration(path: string, config: Bindings) {
   );
 }
 
-// Asset responses and Better Auth responses carry their own headers. Apply studio
-// privacy to the final response while preserving SAMEORIGIN on template previews.
-app.use('*', async (c, next) => {
-  await next();
-  const { kind, path } = workspaceRoute(c.req.raw);
-  if (
-    kind === 'public' ||
-    (kind === 'legacy' &&
-      (/^\/(brand|images|assets)\//.test(path) || path === '/api/health'))
-  )
-    return;
-  c.header('Cache-Control', 'private, no-store');
-  if (!c.res.headers.has('X-Frame-Options'))
-    c.header('X-Frame-Options', 'DENY');
-  if (studioAuthPublic(path) || path === '/api/studio/sign-out')
-    c.header('Referrer-Policy', 'no-referrer');
-});
+function installationAsset(path: string) {
+  return /^\/(brand|images|assets)\//.test(path) || path === '/api/health';
+}
 
 app.use('*', async (c, next) => {
   const installationConfig = liveMail();
@@ -69,11 +55,7 @@ app.use('*', async (c, next) => {
   if (kind === 'invalid' || fixtureRoute.test(path)) return c.notFound();
   if (kind === 'legacy' && unavailableIntegration(path, installationConfig))
     return c.notFound();
-  if (
-    kind === 'legacy' &&
-    (/^\/(brand|images|assets)\//.test(path) || path === '/api/health')
-  )
-    return next();
+  if (kind === 'legacy' && installationAsset(path)) return next();
 
   const isPublic = kind === 'public';
   if (studioAuthPublic(path) || path === '/api/studio/sign-out') return next();
@@ -105,7 +87,7 @@ app.use('*', async (c, next) => {
   c.set('workspaceId', id);
 
   if (
-    id !== 'default' &&
+    isPublic &&
     !(await installation.DB.prepare('SELECT id FROM organization WHERE id=?')
       .bind(id)
       .first())
@@ -144,6 +126,15 @@ export default {
     const response = await app.fetch(request, env, ctx);
     if (new URL(request.url).protocol !== 'https:') return response;
     const headers = new Headers(response.headers);
+    // Apply private caching even when an asset response supplies its own headers.
+    const { kind, path } = workspaceRoute(request);
+    if (kind !== 'public' && !(kind === 'legacy' && installationAsset(path))) {
+      headers.set('Cache-Control', 'private, no-store');
+      if (!headers.has('X-Frame-Options'))
+        headers.set('X-Frame-Options', 'DENY');
+      if (studioAuthPublic(path) || path === '/api/studio/sign-out')
+        headers.set('Referrer-Policy', 'no-referrer');
+    }
     headers.set('Strict-Transport-Security', 'max-age=31536000');
     return new Response(response.body, {
       status: response.status,
