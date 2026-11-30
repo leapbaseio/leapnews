@@ -124,6 +124,7 @@ export function Blocks({
   const [selectedId, setSelectedId] = useState<string>();
   const [inlineId, setInlineId] = useState<string>();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [focusedField, setFocusedField] = useState<MastheadField['key']>();
   const theme = themeFor(issue, mobile);
   const displayId = primaryDisplayId(content);
   // Older issues store their opening lines separately. Preserve their representation for
@@ -131,9 +132,9 @@ export function Blocks({
   const [mastheadIds] = useState(() =>
     Object.fromEntries(mastheadFields.map((f) => [f.key, crypto.randomUUID()])),
   );
-  const masthead = (value: Content, emptyTitle = false) =>
+  const masthead = (value: Content, keepEmpty?: MastheadField['key']) =>
     mastheadFields
-      .filter((f) => value[f.key] || (emptyTitle && f.key === 'title'))
+      .filter((f) => value[f.key] || f.key === keepEmpty)
       .map((field) => ({
         field,
         block: {
@@ -151,7 +152,10 @@ export function Blocks({
   });
   const opening = masthead(
     content,
-    !readOnly && !content.blocks.length && !content.eyebrow && !content.deck,
+    focusedField ??
+      (!readOnly && !content.blocks.length && !content.eyebrow && !content.deck
+        ? 'title'
+        : undefined),
   );
   const rows: { field?: MastheadField; block: Block }[] = [
     ...opening,
@@ -452,6 +456,8 @@ export function Blocks({
                     {field ? (
                       <Masthead
                         label={field.label}
+                        onFocus={() => setFocusedField(field.key)}
+                        onBlur={() => setFocusedField(undefined)}
                         value={block.text}
                         maxLength={field.key === 'deck' ? 1200 : 300}
                         readOnly={readOnly}
@@ -695,6 +701,8 @@ export function Blocks({
 
 function Masthead({
   label,
+  onFocus,
+  onBlur,
   value,
   style,
   onChange,
@@ -702,6 +710,8 @@ function Masthead({
   maxLength,
 }: {
   label: string;
+  onFocus: () => void;
+  onBlur: () => void;
   value: string;
   style: CSSProperties;
   onChange: (value: string) => void;
@@ -717,6 +727,8 @@ function Masthead({
   return (
     <textarea
       className="canvas-masthead"
+      onFocus={onFocus}
+      onBlur={onBlur}
       aria-label={label}
       value={value}
       placeholder={label}

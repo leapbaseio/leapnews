@@ -577,6 +577,18 @@ test('reorders an existing masthead, reopens it and previews the selected device
     exact: true,
   });
   await expect(title).toHaveValue(issue.content.title);
+  // Clearing an opening line must leave the caret in place for its replacement.
+  for (const [name, value] of [
+    ['Edition label', issue.content.eyebrow],
+    ['Message heading', issue.content.title],
+    ['Introduction', issue.content.deck],
+  ]) {
+    const input = page.getByRole('textbox', { name, exact: true });
+    await input.fill('');
+    await expect(input).toBeFocused();
+    await page.keyboard.insertText(value);
+    await expect(input).toHaveValue(value);
+  }
   await title.focus();
   await page
     .getByRole('button', { name: 'Move message heading down', exact: true })
