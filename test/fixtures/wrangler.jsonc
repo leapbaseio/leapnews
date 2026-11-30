@@ -28,6 +28,10 @@
   ],
   "r2_buckets": [
     {
+      "binding": "WS_NORTH_IMAGES",
+      "bucket_name": "leapnews-tests-north-images",
+    },
+    {
       "binding": "IMAGES",
       "bucket_name": "leapnews-tests-images",
     },
