@@ -714,7 +714,7 @@ function mobileRules(
       : '@media only screen and (max-width:600px){') +
     '.nl-column{display:block!important;width:auto!important;padding:0 0 14px!important}' +
     `.nl-background{background-color:${mobile.paper}!important}.nl-card{max-width:${mobile.width}px!important;background-color:${mobile.surface}!important;color:${mobile.ink}!important;font-family:${fontFor(mobile)}!important;border-radius:${number(mobile, 'radius')}px!important}` +
-    `.nl-pad{padding-left:${padding}px!important;padding-right:${padding}px!important}.nl-block{padding-bottom:${number(mobile, 'spacing')}px!important}.nl-column{color:inherit!important}` +
+    `.nl-pad{padding:${padding}px!important}.nl-footer-pad{padding-top:0!important}.nl-block{padding-bottom:${number(mobile, 'spacing')}px!important}.nl-column{color:inherit!important}` +
     `.nl-page-pad{padding:${outer.block}px ${outer.inline}px!important}` +
     `.nl-button{border-color:${mobile.accent}!important;border-radius:${number(mobile, 'buttonRadius')}px!important;padding:${buttonPadding}px ${buttonPadding * 2}px!important}` +
     `.nl-button-filled{background-color:${mobile.accent}!important;color:${buttonText(mobile)}!important}.nl-button-outline{color:${mobile.accent}!important}.nl-link{color:${themeColor(mobile, 'link')}!important}.nl-divider,.nl-quote{border-color:${themeColor(mobile, 'border')}!important}.nl-secondary{color:${themeColor(mobile, 'secondary')}!important}.nl-image{border-radius:${number(mobile, 'imageRadius')}px!important}` +
@@ -775,7 +775,7 @@ ${header}${content.eyebrow ? `<div class="nl-eyebrow" style="margin:0 0 10px;${s
 ${content.title ? `<h1 class="nl-display" style="margin:0 0 12px;${styleFor(theme, 'display')}">${label(content.title)}</h1>` : ''}
 ${content.deck ? `<div class="nl-deck nl-secondary" style="margin:0 0 ${spacing}px;${styleFor(theme, 'deck')};color:${themeColor(theme, 'secondary')}">${label(content.deck)}</div>` : ''}
 ${contentSections}${keepButton || ''}
-</td></tr><tr><td class="nl-pad" style="padding:0 ${pad}px ${pad}px;font:13px/1.55 Arial,sans-serif">${footer}
+</td></tr><tr><td class="nl-pad nl-footer-pad" style="padding:0 ${pad}px ${pad}px;font:13px/1.55 Arial,sans-serif">${footer}
 <a class="nl-link" href="${unsubscribe}" style="color:${themeColor(theme, 'link')};text-decoration:underline">Unsubscribe</a>
 </td></tr></tbody></table></td></tr></tbody></table></body></html>`;
 }

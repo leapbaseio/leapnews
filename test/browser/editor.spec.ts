@@ -611,6 +611,12 @@ test('reorders an existing masthead, reopens it and previews the selected device
   await expect(
     page.getByRole('spinbutton', { name: 'Card radius', exact: true }),
   ).toBeVisible();
+  await page
+    .getByRole('textbox', { name: 'Search design controls' })
+    .fill('Content padding');
+  await page
+    .getByRole('spinbutton', { name: 'Content padding', exact: true })
+    .fill('12');
   await page.getByRole('button', { name: 'Basic', exact: true }).click();
   await page
     .getByRole('spinbutton', { name: 'Title size', exact: true })
@@ -621,6 +627,15 @@ test('reorders an existing masthead, reopens it and previews the selected device
   await expect(
     frame('Mobile').getByRole('heading', { name: issue.subject }),
   ).toHaveCSS('font-size', '31px');
+  const mobileBody = frame('Mobile').locator('td.nl-body');
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    await expect(mobileBody).toHaveCSS('padding-' + side, '12px');
+  }
+  const footer = frame('Mobile')
+    .getByRole('link', { name: 'Unsubscribe' })
+    .locator('..');
+  await expect(footer).toHaveCSS('padding-top', '0px');
+  await expect(footer).toHaveCSS('padding-bottom', '12px');
   await page.getByRole('button', { name: 'Desktop', exact: true }).click();
   await expect(
     frame('Desktop').getByRole('heading', { name: issue.subject }),
