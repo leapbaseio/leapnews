@@ -95,7 +95,7 @@ app.use('*', async (c, next) => {
 
   if (
     id !== 'default' &&
-    !(await installation.DB.prepare('SELECT id FROM workspaces WHERE id=?')
+    !(await installation.DB.prepare('SELECT id FROM organization WHERE id=?')
       .bind(id)
       .first())
   )
@@ -142,7 +142,7 @@ export default {
   },
   async scheduled(_event: ScheduledController, env: Bindings) {
     const { results } = await env.DB.prepare(
-      'SELECT id FROM workspaces ORDER BY id',
+      'SELECT id FROM organization ORDER BY id',
     ).all<{ id: string }>();
     const now = new Date().toISOString();
     const failed: string[] = [];

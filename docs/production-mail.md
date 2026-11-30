@@ -35,16 +35,10 @@ npx wrangler d1 migrations apply DB --remote --config wrangler.production.local.
 
 The migrations install built-in layouts and initial publication settings.
 
-Save the following SQL in a private file outside the repository, such as `~/leapnews-owner.sql`. Replace `owner@example.org` with the mailbox the owner will use to sign in. The statement only creates an owner when the database has none.
-
-```sql
-INSERT INTO studio_members (email, role, invited_at)
-SELECT lower(trim('owner@example.org')), 'owner', unixepoch() * 1000
-WHERE NOT EXISTS (SELECT 1 FROM studio_members WHERE role = 'owner');
-```
+Register the owner’s sign-in address in the default Better Auth organization. The command can be rerun for the same owner.
 
 ```sh
-npx wrangler d1 execute DB --remote --config wrangler.production.local.jsonc --env production --file "$HOME/leapnews-owner.sql"
+node scripts/provision-workspace.mjs --config wrangler.production.local.jsonc --env production --remote --workspace default --owner owner@example.org
 ```
 
 ## Deploy and set credentials

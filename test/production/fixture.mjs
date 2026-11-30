@@ -32,6 +32,7 @@ export async function fixture(
     resendKey = true,
     workspace = false,
     northResendKey = true,
+    beforeWorkspaceMigration,
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'leapnews-resend-'));
@@ -327,11 +328,22 @@ export async function fixture(
     }),
   );
   t.after(() => mf.dispose());
+  const owner = 'owner@example.org';
   const db = await mf.getD1Database('DB');
   const northDb = workspace ? await mf.getD1Database('WS_NORTH_DB') : undefined;
   for (const name of (await readdir('migrations'))
     .filter((n) => n.endsWith('.sql'))
     .sort()) {
+    if (name.startsWith('0013_')) {
+      await db
+        .prepare(
+          "INSERT INTO studio_members(email,role,invited_at) VALUES(?,'owner',?)",
+        )
+        .bind(owner, Date.now())
+        .run();
+      if (beforeWorkspaceMigration)
+        await beforeWorkspaceMigration(db, await mf.getR2Bucket('IMAGES'));
+    }
     const sql = await readFile(join('migrations', name), 'utf8');
     for (const target of northDb ? [db, northDb] : [db]) {
       await target.batch(
@@ -339,13 +351,6 @@ export async function fixture(
       );
     }
   }
-  const owner = 'owner@example.org';
-  await db
-    .prepare(
-      "INSERT INTO studio_members(email,role,invited_at) VALUES(?,'owner',?)",
-    )
-    .bind(owner, Date.now())
-    .run();
   if (northDb) {
     await northDb
       .prepare(
@@ -353,12 +358,14 @@ export async function fixture(
       )
       .run();
     await db.batch([
-      db.prepare("INSERT INTO workspaces(id) VALUES ('north')"),
+      db.prepare(
+        "INSERT INTO organization(id,slug,name,createdAt) VALUES('north','north','North Journal',strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+      ),
       db
         .prepare(
-          "INSERT INTO studio_members(workspace_id,email,role,invited_at) VALUES('north',?,'owner',?)",
+          "INSERT INTO member(id,organizationId,userId,role,createdAt) SELECT lower(hex(randomblob(16))),'north',id,'owner',? FROM user WHERE email=?",
         )
-        .bind(owner, Date.now()),
+        .bind(new Date().toISOString(), owner),
     ]);
   }
   const account = (path, data, cookie, from = origin) =>

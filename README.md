@@ -1,6 +1,6 @@
 # LeapNews
 
-**A self-hosted newsletter studio.** Write and design campaigns, manage subscriber consent, send newsletters and welcome emails, and see what happened after each send. A live installation serves one publication and supports individual accounts for teammates.
+**A self-hosted newsletter studio.** Write and design campaigns, manage subscriber consent, send newsletters and welcome emails, and see what happened after each send. One installation can host multiple organizations. Each has its own publication, team, subscribers, campaigns and integrations. Teammates use one email-code account across the workspaces that invite them.
 
 ![The LeapNews issue editor showing a sample newsletter and its formatting controls](docs/images/editor.png)
 
@@ -10,7 +10,7 @@
 
 LeapNews uses Resend for sign-in codes, invitations, confirmations, test emails and newsletter delivery. Each teammate has a Better Auth account. The optional OpenAI assistant uses your API key. GitHub Sources uses a read-only GitHub App to retrieve real commits. Audience imports support CSV.
 
-Follow the [deployment guide](docs/production-mail.md) to create the Cloudflare resources, apply migrations, register the first owner and connect a verified sender. Use Node.js 22.13 or newer.
+Follow the [deployment guide](docs/production-mail.md) to create the Cloudflare resources, apply migrations, register the first owner and connect a verified sender. For another organization, follow the [workspace provisioning guide](docs/provisioning.md). Use Node.js 22.13 or newer.
 
 ## Run locally
 
@@ -19,11 +19,11 @@ The local server uses the same sign-in and delivery as the hosted studio. Use a 
 ```sh
 npm ci
 npm run db:migrate
-npx wrangler d1 execute DB --local --file "$HOME/leapnews-owner.sql"
+node scripts/provision-workspace.mjs --config wrangler.jsonc --local --workspace default --owner owner@example.org
 npm start
 ```
 
-Create the private owner SQL file using the [first-owner instructions](docs/production-mail.md#initialize-the-database-and-first-owner). Open [studio sign-in](https://127.0.0.1:8846/sign-in) and enter the code sent to that address. Wrangler uses a local development certificate. The local D1 database and uploads are separate from the hosted publication. Cloudflare runs the scheduler automatically on hosted installations. A public HTTPS endpoint is required for Resend delivery events.
+Replace the example owner address with your own. Open [studio sign-in](https://127.0.0.1:8846/sign-in) and enter the code sent to that address. Wrangler uses a local development certificate. The local D1 database and uploads are separate from the hosted publication. Cloudflare runs the scheduler automatically on hosted installations. A public HTTPS endpoint is required for Resend delivery events.
 
 ## Development
 
