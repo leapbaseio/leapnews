@@ -40,7 +40,9 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   const miraTitle = 'On the drying rack, Mira';
   const theoTitle = 'On the drying rack, Theo';
   const issueUrl = page.url();
-  await page.getByLabel('Message heading').fill(rawTitle);
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(rawTitle);
   await addBlock(page, 'Markdown text');
   await page
     .getByLabel('Markdown', { exact: true })

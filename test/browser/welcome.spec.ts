@@ -90,7 +90,9 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
     afterTrigger.getByRole('link', { name: welcome, exact: true }),
   ).toBeVisible();
   await page.getByRole('link', { name: welcome, exact: true }).click();
-  await expect(page.getByLabel('Message heading')).toHaveValue(welcome);
+  await expect(
+    page.getByRole('textbox', { name: 'Message heading', exact: true }),
+  ).toHaveValue(welcome);
   await page.getByRole('link', { name: 'Back to flow' }).click();
   await expect(page).toHaveURL(flowUrl);
   await page
@@ -193,7 +195,9 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await openSection(page, 'Campaigns');
   const issue = await createIssue(page);
   const title = 'The edition queued before withdrawal';
-  await page.getByLabel('Message heading').fill(title);
+  await page
+    .getByRole('textbox', { name: 'Message heading', exact: true })
+    .fill(title);
   await addBlock(page, 'Markdown text');
   await page
     .getByLabel('Markdown', { exact: true })

@@ -894,40 +894,6 @@ pre.code-input {
   margin: 0;
   background: var(--inset);
 }
-.save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  font-weight: 620;
-  color: var(--muted);
-}
-.save-state svg {
-  color: var(--success-ink);
-}
-.insert {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin: 3px 0;
-}
-.insert span {
-  flex: 1;
-  border-top: 1px dashed var(--rule);
-}
-.insert .button {
-  color: var(--accent-dark);
-  font-size: 12px;
-}
-.block-picker {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-}
-.block-picker .button {
-  justify-content: flex-start;
-}
 .list-field {
   align-items: flex-end;
 }
@@ -970,12 +936,6 @@ pre.code-input {
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   align-items: start;
   gap: 15px;
-}
-.proposal {
-  padding: 13px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--accent-soft);
 }
 .preflight ul {
   padding: 0;
@@ -1489,26 +1449,7 @@ textarea {
   font-size: 12px;
   min-height: 20px;
 }
-.insert {
-  position: relative;
-  margin: 0;
-  height: 15px;
-}
-.insert > span {
-  border: 0;
-}
-.insert .button {
-  background: var(--sheet);
-  z-index: 1;
-  position: relative;
-  min-height: 20px;
-  padding: 2px 7px;
-  opacity: 0;
-}
-.insert:focus-within .button,
-.insert:hover .button {
-  opacity: 1;
-}
+
 .dialog {
   box-shadow: 0 24px 80px var(--panel-shadow);
 }
@@ -1749,15 +1690,6 @@ textarea {
   .dialog {
     background: var(--sheet);
     backdrop-filter: none;
-  }
-}
-@media (hover: none) {
-  .insert {
-    height: auto;
-  }
-  .insert .button {
-    min-height: 28px;
-    opacity: 1;
   }
 }
 .studio-sign-in {

@@ -31,12 +31,18 @@ test('targets several blocks from the inspector and edits the draft from a chat 
   expect(updated.ok()).toBeTruthy();
   await page.goto('/studio/w/default/mail/' + issue.id);
   await page
+    .getByRole('button', { name: 'Edit markdown text block 1' })
+    .click();
+  await page
     .getByRole('button', { name: 'Ask assistant about block 1' })
     .click();
   await expect(
     page.getByRole('button', { name: 'Remove block 1 from context' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Canvas', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Edit markdown text block 2' })
+    .click();
   await page
     .getByRole('button', { name: 'Ask assistant about block 2' })
     .click();

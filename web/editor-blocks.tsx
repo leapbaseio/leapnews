@@ -7,11 +7,9 @@ import {
   MenuTrigger,
   Popover,
 } from 'react-aria-components';
-import { NumberField, ColorField } from './editor-fields';
-import { Select, Option } from './select';
+import { BlockInspector } from './editor-block-details';
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -21,7 +19,6 @@ import {
   ArrowDown,
   ArrowUp,
   Code2,
-  ImagePlus,
   Plus,
   SlidersHorizontal,
   Sparkles,
@@ -44,7 +41,6 @@ import {
   themeNumber,
 } from '../shared/email';
 import { textPreset } from '../shared/email-design';
-import { useWorkspaceApi } from './api';
 import type {
   Block,
   BlockKind,
@@ -53,17 +49,9 @@ import type {
   Settings,
   Theme,
 } from '../shared/model';
-import {
-  Button,
-  Feedback,
-  Field,
-  IconButton,
-  Modal,
-  Pending,
-  useAction,
-} from './ui';
+import { Button, Feedback, Field, IconButton, Modal } from './ui';
 
-export const blockNames: Record<BlockKind, string> = {
+const blockNames: Record<BlockKind, string> = {
   heading: 'Heading',
   text: 'Markdown text',
   image: 'Image',
@@ -108,6 +96,21 @@ function preserveInlinePointer(event: PointerEvent<HTMLButtonElement>) {
     event.preventDefault();
 }
 
+const mastheadFields = [
+  { key: 'eyebrow', label: 'Edition label', preset: 'eyebrow' },
+  { key: 'title', label: 'Message heading', preset: 'display' },
+  { key: 'deck', label: 'Introduction', preset: 'deck' },
+] as const;
+type MastheadField = (typeof mastheadFields)[number];
+const presets = [
+  'body',
+  'heading',
+  'subheading',
+  'display',
+  'eyebrow',
+  'deck',
+] as const;
+
 export function Blocks({
   issue,
   settings,
@@ -123,16 +126,51 @@ export function Blocks({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const theme = themeFor(issue, mobile);
   const displayId = primaryDisplayId(content);
-  const headingField = (field: 'eyebrow' | 'title' | 'deck', text: string) =>
-    onChange((latest) => ({ ...latest, [field]: text }), field);
+  // Older issues store their opening lines separately. Preserve their representation for
+  // ordinary typing and promote them to movable blocks only on a structural edit.
+  const [mastheadIds] = useState(() =>
+    Object.fromEntries(mastheadFields.map((f) => [f.key, crypto.randomUUID()])),
+  );
+  const masthead = (value: Content, emptyTitle = false) =>
+    mastheadFields
+      .filter((f) => value[f.key] || (emptyTitle && f.key === 'title'))
+      .map((field) => ({
+        field,
+        block: {
+          id: mastheadIds[field.key],
+          kind: 'heading',
+          preset: field.preset,
+          text: value[field.key],
+        } as Block,
+      }));
+  const promote = (value: Content): Content => ({
+    eyebrow: '',
+    title: '',
+    deck: '',
+    blocks: [...masthead(value).map((entry) => entry.block), ...value.blocks],
+  });
+  const opening = masthead(
+    content,
+    !readOnly && !content.blocks.length && !content.eyebrow && !content.deck,
+  );
+  const rows: { field?: MastheadField; block: Block }[] = [
+    ...opening,
+    ...content.blocks.map((block) => ({ block })),
+  ];
+  const canPromote = rows.length <= 200;
   const update = (id: string, change: (block: Block) => Block, key?: string) =>
     onChange(
-      (latest) => ({
-        ...latest,
-        blocks: latest.blocks.map((item) =>
-          item.id === id ? change(item) : item,
-        ),
-      }),
+      (latest) => {
+        const value = masthead(latest).some((entry) => entry.block.id === id)
+          ? promote(latest)
+          : latest;
+        return {
+          ...value,
+          blocks: value.blocks.map((item) =>
+            item.id === id ? change(item) : item,
+          ),
+        };
+      },
       key ? id + ':' + key : undefined,
     );
   const replace = (id: string, fields: Partial<Block>, key?: string) =>
@@ -142,7 +180,7 @@ export function Blocks({
     setInlineId(inline ? block.id : undefined);
     setDetailsOpen(!inline);
   };
-  const insert = (kind: BlockKind, index: number) => {
+  const insert = (kind: BlockKind, before?: string) => {
     const block: Block = { id: crypto.randomUUID(), kind, text: '' };
     if (kind === 'columns')
       block.columns = [
@@ -152,9 +190,13 @@ export function Blocks({
     if (kind === 'heading') block.preset = 'heading';
     if (kind === 'spacer') block.padding = 24;
     onChange((latest) => {
-      const items = [...latest.blocks];
-      items.splice(index, 0, block);
-      return { ...latest, blocks: items };
+      const value = masthead(latest).some((entry) => entry.block.id === before)
+        ? promote(latest)
+        : latest;
+      const items = [...value.blocks];
+      const index = items.findIndex((item) => item.id === before);
+      items.splice(index === -1 ? items.length : index, 0, block);
+      return { ...value, blocks: items };
     });
     select(block, ['text', 'heading', 'quote', 'button'].includes(kind));
     if (kind === 'html') {
@@ -164,7 +206,12 @@ export function Blocks({
   };
   const move = (id: string, direction: number) =>
     onChange((latest) => {
-      const items = [...latest.blocks];
+      const opening = masthead(latest);
+      const needsPromotion =
+        opening.some((entry) => entry.block.id === id) ||
+        (direction < 0 && latest.blocks[0]?.id === id && opening.length > 0);
+      const value = needsPromotion ? promote(latest) : latest;
+      const items = [...value.blocks];
       const index = items.findIndex((block) => block.id === id);
       if (
         index < 0 ||
@@ -174,13 +221,19 @@ export function Blocks({
         return latest;
       const [moved] = items.splice(index, 1);
       items.splice(index + direction, 0, moved);
-      return { ...latest, blocks: items };
+      return { ...value, blocks: items };
     });
   const remove = (id: string) => {
-    onChange((latest) => ({
-      ...latest,
-      blocks: latest.blocks.filter((item) => item.id !== id),
-    }));
+    onChange((latest) => {
+      const field = masthead(latest).find(
+        (entry) => entry.block.id === id,
+      )?.field;
+      return field
+        ? { ...latest, [field.key]: '' }
+        : { ...latest, blocks: latest.blocks.filter((item) => item.id !== id) };
+    });
+    setInlineId(undefined);
+    setSelectedId(undefined);
     setDetailsOpen(false);
   };
   const publication = settings?.publication || 'LeapNews';
@@ -194,9 +247,7 @@ export function Blocks({
           data-mobile={mobile}
           style={{
             background: theme.paper,
-            ...(typeof theme.pagePadding === 'number'
-              ? { padding: outer.block + 'px ' + outer.inline + 'px' }
-              : {}),
+            padding: outer.block + 'px ' + outer.inline + 'px',
           }}
         >
           <div
@@ -218,85 +269,91 @@ export function Blocks({
                 {logo ? <img src={logo} alt={publication} /> : publication}
               </div>
             )}
-            {(!readOnly || !!content.eyebrow) && (
-              <Masthead
-                label="Edition label"
-                value={content.eyebrow}
-                maxLength={300}
-                readOnly={readOnly}
-                onChange={(value) => headingField('eyebrow', value)}
-                style={{
-                  ...inlineStyle(styleFor(theme, 'eyebrow')),
-                  marginBottom: 10,
-                }}
-              />
-            )}
-            {(!readOnly || !!content.title) && (
-              <Masthead
-                label="Message heading"
-                value={content.title}
-                maxLength={300}
-                readOnly={readOnly}
-                onChange={(value) => headingField('title', value)}
-                style={{
-                  ...inlineStyle(styleFor(theme, 'display')),
-                  marginBottom: 12,
-                }}
-              />
-            )}
-            {(!readOnly || !!content.deck) && (
-              <Masthead
-                label="Introduction"
-                value={content.deck}
-                maxLength={1200}
-                readOnly={readOnly}
-                onChange={(value) => headingField('deck', value)}
-                style={{
-                  ...inlineStyle(styleFor(theme, 'deck')),
-                  color: themeColor(theme, 'secondary'),
-                  marginBottom: themeNumber(theme, 'spacing'),
-                }}
-              />
-            )}
-            {content.blocks.map((block, index) => {
-              const name = blockNames[block.kind] + ' block ' + (index + 1);
+            {rows.map(({ block, field }, position) => {
+              const index = position - opening.length;
+              const name =
+                field?.label ??
+                blockNames[block.kind] + ' block ' + (index + 1);
+              const target =
+                field?.label.toLowerCase() ?? 'block ' + (index + 1);
               const inline = block.kind === 'heading' || block.kind === 'text';
               return (
                 <div
                   key={block.id}
                   style={{ marginBottom: themeNumber(theme, 'spacing') }}
                 >
-                  {!readOnly && content.blocks.length < 200 && (
-                    <InsertButton
-                      label={
-                        'Insert block before ' +
-                        blockNames[block.kind].toLowerCase() +
-                        ' ' +
-                        (index + 1)
-                      }
-                      onInsert={(kind) => insert(kind, index)}
-                    />
-                  )}
+                  {!readOnly &&
+                    (field ? rows.length : content.blocks.length) < 200 && (
+                      <InsertButton
+                        label={
+                          'Insert block before ' +
+                          (field?.label.toLowerCase() ??
+                            blockNames[block.kind].toLowerCase() +
+                              ' ' +
+                              (index + 1))
+                        }
+                        onInsert={(kind) => insert(kind, block.id)}
+                      />
+                    )}
                   <article
                     className="canvas-block"
                     aria-label={name}
                     data-selected={selectedId === block.id}
                     data-editable={!readOnly}
                   >
-                    {!readOnly && (
+                    {!readOnly && (!field || block.text) && (
                       <header className="canvas-block-tools">
+                        {inline && (
+                          <MenuTrigger>
+                            <Trigger
+                              isDisabled={!!field && !canPromote}
+                              aria-label={
+                                'Text preset for ' + name.toLowerCase()
+                              }
+                            >
+                              {textPreset(block).replace(/^./, (letter) =>
+                                letter.toUpperCase(),
+                              )}
+                            </Trigger>
+                            <Popover
+                              placement="bottom start"
+                              className="control-popover insert-menu"
+                            >
+                              <Menu
+                                selectionMode="single"
+                                selectedKeys={[textPreset(block)]}
+                                onAction={(id) => {
+                                  setInlineId(undefined);
+                                  setSelectedId(block.id);
+                                  replace(block.id, {
+                                    preset: id as Block['preset'],
+                                  });
+                                }}
+                              >
+                                {presets.map((preset) => (
+                                  <MenuItem id={preset} key={preset}>
+                                    {preset.charAt(0).toUpperCase() +
+                                      preset.slice(1)}
+                                  </MenuItem>
+                                ))}
+                              </Menu>
+                            </Popover>
+                          </MenuTrigger>
+                        )}
                         <DialogTrigger
                           isOpen={selectedId === block.id && detailsOpen}
                           onOpenChange={(open) => {
                             setSelectedId(block.id);
                             setDetailsOpen(open);
+                            if (open) setInlineId(undefined);
                           }}
                         >
                           <Trigger
+                            isDisabled={!!field && !canPromote}
                             aria-label={'Details for ' + name.toLowerCase()}
                           >
                             <SlidersHorizontal size={13} />
-                            {blockNames[block.kind]}
+                            {!inline && blockNames[block.kind]}
                           </Trigger>
                           <Popover
                             placement="bottom end"
@@ -306,7 +363,11 @@ export function Blocks({
                               {({ close }) => (
                                 <>
                                   <div className="block-popover-title">
-                                    <strong>{blockNames[block.kind]}</strong>
+                                    <strong>
+                                      {inline
+                                        ? 'Block style'
+                                        : blockNames[block.kind]}
+                                    </strong>
                                     <IconButton
                                       label="Close dialog"
                                       onClick={close}
@@ -315,6 +376,7 @@ export function Blocks({
                                     </IconButton>
                                   </div>
                                   <BlockInspector
+                                    theme={theme}
                                     block={block}
                                     onChange={(fields, key) =>
                                       replace(block.id, fields, key)
@@ -330,53 +392,129 @@ export function Blocks({
                             block.kind === 'html'
                               ? 'Edit HTML'
                               : 'Convert ' +
-                                blockNames[block.kind].toLowerCase() +
+                                (field?.label.toLowerCase() ??
+                                  blockNames[block.kind].toLowerCase()) +
                                 ' to HTML'
                           }
+                          disabled={!!field && !canPromote}
                           onClick={() => setConvert(block)}
                         >
                           <Code2 size={14} />
                         </IconButton>
                         {onAssist && (
                           <IconButton
-                            label={'Ask assistant about block ' + (index + 1)}
-                            onClick={() => onAssist(block.id)}
+                            disabled={!!field && !canPromote}
+                            label={'Ask assistant about ' + target}
+                            onClick={() => {
+                              if (field) onChange(promote);
+                              onAssist(block.id);
+                            }}
                           >
                             <Sparkles size={14} />
                           </IconButton>
                         )}
                         <IconButton
-                          label={'Move block ' + (index + 1) + ' up'}
-                          disabled={index === 0}
+                          label={'Move ' + target + ' up'}
+                          disabled={
+                            position === 0 ||
+                            (!canPromote &&
+                              (field !== undefined || index === 0))
+                          }
                           onClick={() => move(block.id, -1)}
                         >
                           <ArrowUp size={14} />
                         </IconButton>
                         <IconButton
-                          label={'Move block ' + (index + 1) + ' down'}
-                          disabled={index + 1 === content.blocks.length}
+                          label={'Move ' + target + ' down'}
+                          disabled={
+                            position + 1 === rows.length ||
+                            (!!field && !canPromote)
+                          }
                           onClick={() => move(block.id, 1)}
                         >
                           <ArrowDown size={14} />
                         </IconButton>
                         <IconButton
-                          label={'Remove block ' + (index + 1)}
+                          label={'Remove ' + target}
                           onClick={() => remove(block.id)}
                         >
                           <Trash2 size={14} />
                         </IconButton>
                       </header>
                     )}
-                    {!readOnly && block.kind === 'button' ? (
+                    {field ? (
+                      <Masthead
+                        label={field.label}
+                        value={block.text}
+                        maxLength={field.key === 'deck' ? 1200 : 300}
+                        readOnly={readOnly}
+                        style={{
+                          ...inlineStyle(styleFor(theme, field.preset)),
+                          color:
+                            field.key === 'deck'
+                              ? themeColor(theme, 'secondary')
+                              : undefined,
+                        }}
+                        onChange={(value) =>
+                          onChange(
+                            (latest) => ({ ...latest, [field.key]: value }),
+                            field.key,
+                          )
+                        }
+                      />
+                    ) : !readOnly && block.kind === 'image' ? (
+                      <div style={inlineStyle(blockStyle(block))}>
+                        <div className="editable-image">
+                          <CanvasMarkup
+                            html={renderBlock(
+                              {
+                                ...block,
+                                padding: 0,
+                                background: undefined,
+                                foreground: undefined,
+                                text: '',
+                              },
+                              theme,
+                              undefined,
+                              {},
+                              true,
+                            )}
+                          />
+                          <Button
+                            className="change-image"
+                            aria-label={
+                              'Change image for ' + name.toLowerCase()
+                            }
+                            onClick={() => select(block)}
+                          >
+                            Change image
+                          </Button>
+                        </div>
+                        <input
+                          className="inline-caption"
+                          aria-label="Image caption"
+                          placeholder="Caption (optional)"
+                          value={block.text}
+                          onChange={(e) =>
+                            replace(block.id, { text: e.target.value }, 'text')
+                          }
+                        />
+                      </div>
+                    ) : !readOnly && block.kind === 'button' ? (
                       <div
                         className="inline-cta"
-                        style={{ textAlign: block.align }}
+                        style={inlineStyle(blockStyle(block))}
                       >
                         <input
                           aria-label="Button label"
                           maxLength={40000}
                           placeholder="Button label"
                           style={{
+                            padding:
+                              themeNumber(theme, 'buttonPadding') +
+                              'px ' +
+                              2 * themeNumber(theme, 'buttonPadding') +
+                              'px',
                             background: block.outline
                               ? 'transparent'
                               : theme.accent,
@@ -491,7 +629,7 @@ export function Blocks({
             {!readOnly && content.blocks.length < 200 && (
               <InsertButton
                 label="Append a block"
-                onInsert={(kind) => insert(kind, content.blocks.length)}
+                onInsert={(kind) => insert(kind)}
               />
             )}
             {!!issue.inactivityDays && (
@@ -527,7 +665,9 @@ export function Blocks({
         <Convert
           block={convert}
           theme={theme}
-          primaryDisplay={convert.id === displayId}
+          primaryDisplay={
+            convert.id === displayId || convert.id === mastheadIds.title
+          }
           mobile={mobile}
           onClose={() => setConvert(undefined)}
           onSave={(text) => {
@@ -608,7 +748,10 @@ function InlineCopy({
       maxLength={40000}
       style={inlineStyle(styleFor(theme, textPreset(block)))}
       onChange={(event) => onChange(event.target.value)}
-      onBlur={onDone}
+      onBlur={(event) => {
+        // Keep the block's height stable until the toolbar receives its click.
+        if (!event.relatedTarget?.closest('.canvas-block-tools')) onDone();
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -627,53 +770,6 @@ function CanvasMarkup({ html }: { html: string }) {
       className="canvas-markup"
       dangerouslySetInnerHTML={{ __html: staticHtml }}
     />
-  );
-}
-
-function BlockInspector({
-  block,
-  onChange,
-}: {
-  block: Block;
-  onChange: (fields: Partial<Block>, key?: string) => void;
-}) {
-  return (
-    <div className="stack">
-      <BlockFields block={block} readOnly={false} onChange={onChange} />
-      <details className="disclosure">
-        <summary>Block style</summary>
-        <div className="form-grid">
-          <ColorField
-            label="Block background"
-            value={block.background}
-            onChange={(background) => onChange({ background }, 'background')}
-          />
-          <ColorField
-            label="Block foreground"
-            value={block.foreground}
-            onChange={(foreground) => onChange({ foreground }, 'foreground')}
-          />
-          {block.kind !== 'spacer' && (
-            <NumberField
-              label="Padding"
-              value={block.padding}
-              min={0}
-              max={100}
-              onChange={(padding) => onChange({ padding }, 'padding')}
-            />
-          )}
-          <Select
-            label="Alignment"
-            value={block.align ?? 'left'}
-            onChange={(choice) => onChange({ align: choice as Block['align'] })}
-          >
-            <Option value="left">Left</Option>
-            <Option value="center">Center</Option>
-            <Option value="right">Right</Option>
-          </Select>
-        </div>
-      </details>
-    </div>
   );
 }
 
@@ -706,284 +802,6 @@ function InsertButton({
     </div>
   );
 }
-function ImageUpload({
-  label,
-  onUploaded,
-}: {
-  label: string;
-  onUploaded: (url: string) => void;
-}) {
-  const { api } = useWorkspaceApi();
-  const upload = useAction();
-  const uploadId = useId();
-  const latest = useRef(onUploaded);
-  latest.current = onUploaded;
-  return (
-    <div className="stack">
-      <div className="upload-control">
-        <label className="button button--secondary" htmlFor={uploadId}>
-          <ImagePlus size={16} aria-hidden="true" />
-          {label}
-        </label>
-        <input
-          className="sr-only"
-          id={uploadId}
-          type="file"
-          accept="image/*"
-          disabled={upload.busy}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (!file) return;
-            void upload.run(async () => {
-              const data = new FormData();
-              data.append('file', file);
-              const result = await api<{ url: string }>('/api/images', {
-                method: 'POST',
-                body: data,
-              });
-              latest.current(result.url);
-            }, 'Image uploaded.');
-          }}
-        />
-      </div>
-      {upload.busy && <Pending label="Uploading image…" />}
-      <Feedback error={upload.error} note={upload.note} />
-    </div>
-  );
-}
-
-function BlockFields({
-  block,
-  onChange,
-  readOnly,
-}: {
-  block: Block;
-  onChange: (fields: Partial<Block>, key?: string) => void;
-  readOnly: boolean;
-}) {
-  const columns = block.columns ?? [
-    { heading: '', text: '' },
-    { heading: '', text: '' },
-  ];
-  const latestColumns = useRef(columns);
-  latestColumns.current = columns;
-  if (block.kind === 'divider') return <hr />;
-  if (block.kind === 'spacer')
-    return (
-      <NumberField
-        label="Height"
-        value={block.padding ?? 24}
-        min={0}
-        max={100}
-        readOnly={readOnly}
-        onChange={(padding) => onChange({ padding }, 'height')}
-      />
-    );
-  if (block.kind === 'heading' || block.kind === 'text')
-    return (
-      <div className="stack">
-        <Select
-          label="Text preset"
-          value={
-            block.preset || (block.kind === 'heading' ? 'heading' : 'body')
-          }
-          disabled={readOnly}
-          onChange={(choice) => onChange({ preset: choice as Block['preset'] })}
-        >
-          <Option value="display">Display</Option>
-          <Option value="heading">Heading</Option>
-          <Option value="subheading">Subheading</Option>
-          <Option value="body">Body</Option>
-          <Option value="eyebrow">Eyebrow</Option>
-          <Option value="deck">Deck</Option>
-        </Select>
-      </div>
-    );
-  if (block.kind === 'html') return null;
-  if (block.kind === 'button')
-    return (
-      <div className="stack">
-        <div className="row-actions">
-          <label className="check">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={!!block.outline}
-              disabled={readOnly}
-              onChange={(event) => onChange({ outline: event.target.checked })}
-            />
-            Outline
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              role="switch"
-              checked={!!block.fullWidth}
-              disabled={readOnly}
-              onChange={(event) =>
-                onChange({ fullWidth: event.target.checked })
-              }
-            />
-            Full width
-          </label>
-        </div>
-      </div>
-    );
-  if (block.kind === 'image')
-    return (
-      <div className="stack">
-        <div className="form-grid">
-          <Field label="Image URL">
-            <input
-              value={block.url ?? ''}
-              readOnly={readOnly}
-              onChange={(event) => onChange({ url: event.target.value }, 'url')}
-            />
-          </Field>
-          <Field label="Link destination">
-            <input
-              value={block.href ?? ''}
-              readOnly={readOnly}
-              onChange={(event) =>
-                onChange({ href: event.target.value }, 'href')
-              }
-            />
-          </Field>
-          <Field label="Alt text">
-            <input
-              value={block.alt ?? ''}
-              readOnly={readOnly}
-              onChange={(event) => onChange({ alt: event.target.value }, 'alt')}
-            />
-          </Field>
-          <Field label="Caption">
-            <input
-              value={block.text}
-              readOnly={readOnly}
-              onChange={(event) =>
-                onChange({ text: event.target.value }, 'text')
-              }
-            />
-          </Field>
-          <NumberField
-            label="Image width (%)"
-            value={block.width ?? 100}
-            min={10}
-            max={100}
-            readOnly={readOnly}
-            onChange={(width) => onChange({ width }, 'width')}
-          />
-        </div>
-        {!readOnly && (
-          <ImageUpload
-            label="Upload image"
-            onUploaded={(url) => onChange({ url })}
-          />
-        )}
-      </div>
-    );
-  if (block.kind === 'list') {
-    const items = block.text.split('\n');
-    return (
-      <div className="stack">
-        <label className="check">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={!!block.ordered}
-            disabled={readOnly}
-            onChange={(event) => onChange({ ordered: event.target.checked })}
-          />
-          Numbered list
-        </label>
-        {items.map((item, index) => (
-          <div className="row-actions list-field" key={index}>
-            <Field label={'List item ' + (index + 1)}>
-              <input
-                value={item}
-                readOnly={readOnly}
-                onChange={(event) => {
-                  items[index] = event.target.value;
-                  onChange({ text: items.join('\n') }, 'item-' + index);
-                }}
-              />
-            </Field>
-            {!readOnly && (
-              <IconButton
-                label={'Remove list item ' + (index + 1)}
-                onClick={() =>
-                  onChange({
-                    text: items
-                      .filter((_, position) => position !== index)
-                      .join('\n'),
-                  })
-                }
-              >
-                <Trash2 size={16} />
-              </IconButton>
-            )}
-          </div>
-        ))}
-        {!readOnly && (
-          <Button onClick={() => onChange({ text: [...items, ''].join('\n') })}>
-            <Plus size={15} aria-hidden="true" />
-            Add list item
-          </Button>
-        )}
-      </div>
-    );
-  }
-  return (
-    <div className="form-grid column-fields">
-      {columns.map((column, index) => {
-        const update = (key: 'heading' | 'text' | 'image', value: string) => {
-          const next = latestColumns.current.map((item, position) =>
-            index === position ? { ...item, [key]: value } : item,
-          );
-          latestColumns.current = next;
-          onChange({ columns: next }, 'column-' + index + '-' + key);
-        };
-        return (
-          <fieldset key={index}>
-            <legend>Column {index + 1}</legend>
-            <div className="stack">
-              <Field label="Heading">
-                <input
-                  value={column.heading}
-                  readOnly={readOnly}
-                  onChange={(event) => update('heading', event.target.value)}
-                />
-              </Field>
-              <Field label="Markdown">
-                <textarea
-                  rows={4}
-                  value={column.text}
-                  readOnly={readOnly}
-                  onChange={(event) => update('text', event.target.value)}
-                />
-              </Field>
-              <Field label="Image URL">
-                <input
-                  value={column.image ?? ''}
-                  readOnly={readOnly}
-                  onChange={(event) => update('image', event.target.value)}
-                />
-              </Field>
-              {!readOnly && (
-                <ImageUpload
-                  label={'Upload image for column ' + (index + 1)}
-                  onUploaded={(url) => update('image', url)}
-                />
-              )}
-            </div>
-          </fieldset>
-        );
-      })}
-    </div>
-  );
-}
-
 function Convert({
   block,
   theme,

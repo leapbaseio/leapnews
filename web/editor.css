@@ -134,6 +134,14 @@ textarea.canvas-masthead::placeholder {
   right: 0;
   z-index: 2;
   transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.canvas-block:hover .canvas-block-tools,
+.canvas-block:focus-within .canvas-block-tools,
+.canvas-block[data-selected='true'] .canvas-block-tools {
+  opacity: 1;
+  pointer-events: auto;
 }
 .canvas-block-tools button,
 .canvas-insert .button {
@@ -779,4 +787,50 @@ textarea.canvas-masthead::placeholder {
   color: inherit;
   font: inherit;
   width: 100%;
+}
+
+.editable-image {
+  position: relative;
+  min-height: 36px;
+}
+.editable-image .change-image {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0;
+}
+.editable-image:not(:has(img)) .change-image,
+.canvas-block:hover .change-image,
+.canvas-block:focus-within .change-image {
+  opacity: 1;
+}
+input.inline-caption {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  text-align: inherit;
+  margin-top: 7px;
+  background: transparent;
+  color: inherit;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+}
+.block-presets {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.block-presets button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: var(--sheet);
+}
+.block-presets button[aria-pressed='true'] {
+  background: var(--hover);
 }
