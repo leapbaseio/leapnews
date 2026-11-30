@@ -23,6 +23,7 @@ import { globalApi, workspaceAccessEvent } from './api';
 import { retainWorkspaceReads } from './studio-cache';
 import { useStudioData } from './studio-data';
 import { WorkspaceSwitcher } from './workspace-switcher';
+import { SidebarPromo, StudioWelcome } from './studio-welcome';
 import {
   WorkspaceContext,
   useWorkspace,
@@ -31,6 +32,7 @@ import {
 } from './workspace';
 import {
   readStudioPreference,
+  useStudioDismissal,
   writeStudioPreference,
   type StudioTheme,
 } from './studio-preferences';
@@ -62,6 +64,9 @@ const nav = [
 ];
 
 function App() {
+  const [welcomeDismissed, dismissWelcome] = useStudioDismissal('welcome.v1');
+  const [promoDismissed, dismissPromo] =
+    useStudioDismissal('leapbase-promo.v1');
   const route = useRoute();
   const url = new URL(route, window.location.origin);
   const path = url.pathname.replace(/\/$/, '') || '/';
@@ -111,6 +116,15 @@ function App() {
           path={scoped.path}
           search={url.search}
           workspaces={data}
+          dismissWelcome={
+            !welcomeDismissed &&
+            ['/studio', '/studio/overview', '/studio/mail'].includes(
+              scoped.path,
+            )
+              ? dismissWelcome
+              : undefined
+          }
+          dismissPromo={promoDismissed ? undefined : dismissPromo}
         />
       </WorkspaceContext.Provider>
     );
@@ -155,11 +169,15 @@ function Studio({
   path,
   search,
   workspaces,
+  dismissWelcome,
+  dismissPromo,
 }: {
   route: string;
   path: string;
   search: string;
   workspaces: StudioWorkspace[];
+  dismissWelcome?: () => void;
+  dismissPromo?: () => void;
 }) {
   const main = useRef<HTMLElement>(null);
   const workspace = useWorkspace();
@@ -272,6 +290,7 @@ function Studio({
               </Link>
             ))}
           </nav>
+          {dismissPromo && <SidebarPromo onDismiss={dismissPromo} />}
         </aside>
         <div className="app-content">
           <header className="topbar">
@@ -327,6 +346,16 @@ function Studio({
           </main>
         </div>
       </div>
+      {dismissWelcome && (
+        <StudioWelcome
+          onClose={() => {
+            dismissWelcome();
+            requestAnimationFrame(() =>
+              main.current?.focus({ preventScroll: true }),
+            );
+          }}
+        />
+      )}
     </>
   );
 }

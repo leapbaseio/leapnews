@@ -372,6 +372,8 @@ type DialogProps = {
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
+  artwork?: ReactNode;
 };
 
 export function Modal(props: DialogProps) {
@@ -388,7 +390,14 @@ export function Modal(props: DialogProps) {
   );
 }
 
-function StudioDialog({ title, children, onClose, wide = false }: DialogProps) {
+function StudioDialog({
+  title,
+  children,
+  onClose,
+  wide = false,
+  className,
+  artwork,
+}: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -407,13 +416,16 @@ function StudioDialog({ title, children, onClose, wide = false }: DialogProps) {
   return (
     <dialog
       ref={dialog}
-      className={wide ? 'dialog dialog--wide' : 'dialog'}
+      className={['dialog', wide && 'dialog--wide', className]
+        .filter(Boolean)
+        .join(' ')}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
         close.current();
       }}
     >
+      {artwork}
       <header className="dialog-header">
         <h2 id={titleId}>{title}</h2>
         <IconButton label="Close dialog" onClick={onClose}>
