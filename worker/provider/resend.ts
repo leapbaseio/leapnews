@@ -15,7 +15,11 @@ export function publicationOrigin(requestOrigin: string) {
       message: 'Set PUBLIC_ORIGIN to the HTTPS publication origin.',
     });
   }
-  if (url.protocol !== 'https:' || url.origin + '/' !== url.href) {
+  const loopback = url.protocol === 'http:' && url.hostname === 'localhost';
+  if (
+    (!loopback && url.protocol !== 'https:') ||
+    url.origin + '/' !== url.href
+  ) {
     throw new HTTPException(503, {
       message: 'PUBLIC_ORIGIN must be an HTTPS origin with no path.',
     });

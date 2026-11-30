@@ -13,7 +13,7 @@
     "check": "tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json",
     "build": "npm run check && vite build && wrangler deploy --dry-run --outdir dist/worker",
     "db:migrate": "wrangler d1 migrations apply DB --local",
-    "dev": "wrangler dev --local --local-protocol https --ip 127.0.0.1 --port 8846 --show-interactive-dev-session=false",
+    "dev": "wrangler dev --local --local-protocol http --ip 127.0.0.1 --port 8846 --show-interactive-dev-session=false",
     "start": "npm run build && npm run db:migrate && npm run dev",
     "test": "npm run test:api && npm run test:browser && npm run test:resend",
     "test:api": "node scripts/verify.mjs core && node scripts/verify.mjs delivery && node scripts/verify.mjs api",
@@ -21,7 +21,9 @@
     "test:resend": "node --test test/production/*.test.mjs"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.29",
     "@internationalized/date": "3.12.4",
+    "@simplewebauthn/browser": "13.3.0",
     "better-auth": "1.7.29",
     "hono": "4.13.23",
     "lucide-react": "1.84.0",

@@ -44,7 +44,10 @@ app.use('*', async (c, next) => {
   const installationConfig = liveMail();
   const url = new URL(c.req.url);
   const read = c.req.method === 'GET' || c.req.method === 'HEAD';
-  if (url.protocol !== 'https:') {
+  if (
+    url.protocol !== 'https:' &&
+    !(url.hostname === 'localhost' && url.origin === publicationOrigin(''))
+  ) {
     if (!read) return c.text('Use HTTPS for this request.', 400);
     const destination = new URL(publicationOrigin(''));
     destination.pathname = url.pathname;
@@ -67,7 +70,11 @@ app.use('*', async (c, next) => {
 
   const installation = c.env;
   const api = path.startsWith('/api/');
-  const global = globalPrivate.has(path) || (!api && kind === 'legacy');
+  const global =
+    path === '/api/studio/passkeys' ||
+    path.startsWith('/api/studio/passkeys/') ||
+    globalPrivate.has(path) ||
+    (!api && kind === 'legacy');
   // Global account routes use the installation's identity and sign-in mail.
   // Scoped team management also needs the installation DB to change membership.
   if (!isPublic) {
@@ -129,7 +136,7 @@ app.onError((err, c) => {
 export default {
   async fetch(request: Request, env: Bindings, ctx: ExecutionContext) {
     const response = await app.fetch(request, env, ctx);
-    if (new URL(request.url).protocol !== 'https:') return response;
+    const secure = new URL(request.url).protocol === 'https:';
     const headers = new Headers(response.headers);
     // Apply private caching even when an asset response supplies its own headers.
     const { kind, path } = workspaceRoute(request);
@@ -140,7 +147,7 @@ export default {
       if (studioAuthPublic(path) || path === '/api/studio/sign-out')
         headers.set('Referrer-Policy', 'no-referrer');
     }
-    headers.set('Strict-Transport-Security', 'max-age=31536000');
+    if (secure) headers.set('Strict-Transport-Security', 'max-age=31536000');
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
