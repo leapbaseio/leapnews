@@ -33,7 +33,7 @@ async function seedOriginalPublication(db, images) {
 }
 
 test('old subscriber actions and media still belong to the original publication after upgrade', async (t) => {
-  const { mf, origin, read, auth } = await fixture(t, {
+  const { mf, origin, read, auth, db } = await fixture(t, {
     workspace: true,
     beforeWorkspaceMigration: seedOriginalPublication,
   });
@@ -106,6 +106,11 @@ test('old subscriber actions and media still belong to the original publication 
     png,
   );
   assert.equal((await publicFetch(url.slice('/p/north'.length))).status, 404);
+
+  await db.prepare("DELETE FROM organization WHERE id='default'").run();
+  assert.equal((await publicFetch('/signup')).status, 404);
+  assert.equal((await publicFetch('/media/before-upgrade.png')).status, 404);
+  assert.equal((await publicFetch('/p/north/signup')).status, 200);
 });
 
 test('private publication routes resolve the requested workspace for every resource', async (t) => {
