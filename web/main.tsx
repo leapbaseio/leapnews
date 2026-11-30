@@ -137,14 +137,7 @@ function App() {
           path={scoped.path}
           search={url.search}
           workspaces={data}
-          dismissWelcome={
-            !welcomeDismissed &&
-            ['/studio', '/studio/overview', '/studio/mail'].includes(
-              scoped.path,
-            )
-              ? dismissWelcome
-              : undefined
-          }
+          dismissWelcome={welcomeDismissed ? undefined : dismissWelcome}
           dismissPromo={promoDismissed ? undefined : dismissPromo}
         />
       </WorkspaceContext.Provider>

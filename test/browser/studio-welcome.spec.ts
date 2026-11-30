@@ -35,18 +35,23 @@ test('shows the studio welcome once and remembers the sidebar dismissal separate
   await expect(promo).toHaveCount(0);
 });
 
-test('allows keyboard dismissal on a small screen and keeps direct editor paths clear', async ({
+test('shows the welcome across studio routes until keyboard dismissal', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 570 });
-  await page.goto('/studio/w/default/settings');
-  await expect(
-    page.getByRole('heading', { name: 'Settings', exact: true }),
-  ).toBeVisible();
   const welcome = page.getByRole('dialog', { name: 'Welcome to LeapNews' });
-  await expect(welcome).toHaveCount(0);
-  await page.goto('/studio/w/default/mail');
-  await expect(welcome).toBeVisible();
+  for (const path of [
+    'settings',
+    'audience',
+    'templates',
+    'automations',
+    'mail',
+    'mail/issue-shelf/report',
+    'mail/issue-shelf',
+  ]) {
+    await page.goto('/studio/w/default/' + path);
+    await expect(welcome, path).toBeVisible();
+  }
   await expect(
     welcome.getByRole('button', { name: 'Close dialog' }),
   ).toBeInViewport();
@@ -56,4 +61,10 @@ test('allows keyboard dismissal on a small screen and keeps direct editor paths 
   await page.keyboard.press('Escape');
   await expect(welcome).toHaveCount(0);
   await expect(page.getByRole('main')).toBeFocused();
+
+  await page.goto('/studio/w/default/settings');
+  await expect(
+    page.getByRole('heading', { name: 'Settings', exact: true }),
+  ).toBeVisible();
+  await expect(welcome).toHaveCount(0);
 });
