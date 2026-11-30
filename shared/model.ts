@@ -117,11 +117,36 @@ export type StudioOperator = {
   email: string;
   role: 'owner' | 'editor';
   name?: string;
+  photo?: string;
 };
 export type StudioWorkspace = {
   id: string;
   publication: string;
   role: StudioOperator['role'];
+};
+export type WorkspaceRoleChange = {
+  id: string;
+  actorEmail: string;
+  memberEmail: string;
+  previousRole: StudioOperator['role'];
+  nextRole: StudioOperator['role'] | null;
+  changedAt: string;
+};
+export type ConnectionTestStatus =
+  'sending' | 'accepted' | 'delivered' | 'failed' | 'unconfirmed';
+export type ProviderConnections = {
+  available: boolean;
+  openai: {
+    source: 'installation' | 'studio' | null;
+    model: string;
+    needsReconnect?: boolean;
+  };
+  resend: {
+    source: 'installation' | 'studio' | null;
+    domain?: string | null;
+    needsReconnect?: boolean;
+    test: ConnectionTestStatus | null;
+  };
 };
 export interface Settings {
   mailMode?: 'capture' | 'resend';

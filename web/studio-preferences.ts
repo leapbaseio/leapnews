@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 export type StudioTheme = 'dark' | 'light';
 
 export function readStudioPreference(key: string) {
@@ -14,4 +16,15 @@ export function writeStudioPreference(key: string, value: string) {
   } catch {
     // Allow preferences for the current tab when browser storage is restricted.
   }
+}
+
+export function useStudioDismissal(key: string) {
+  const [dismissed, setDismissed] = useState(
+    () => readStudioPreference(key) === 'dismissed',
+  );
+  const dismiss = () => {
+    writeStudioPreference(key, 'dismissed');
+    setDismissed(true);
+  };
+  return [dismissed, dismiss] as const;
 }

@@ -32,6 +32,7 @@ export async function fixture(
     resendKey = true,
     workspace = false,
     northResendKey = true,
+    studioConnections = false,
     beforeWorkspaceMigration,
   } = {},
 ) {
@@ -132,6 +133,9 @@ export async function fixture(
             ...(mailMode && { MAIL_MODE: mailMode }),
             PUBLIC_ORIGIN: origin,
             BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
+            ...(studioConnections && {
+              INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+            }),
             ...(resendKey && { RESEND_API_KEY: 'fixture-only' }),
             ...(workspace && {
               RESEND_SENDER_DOMAINS: 'example.org',
@@ -207,13 +211,17 @@ export async function fixture(
               );
             }
             if (url.origin === 'https://api.openai.com') {
-              assert.equal(openAI, true);
+              assert.ok(openAI || studioConnections);
               assert.equal(url.pathname, '/v1/responses');
               assert.equal(req.method, 'POST');
-              assert.equal(
-                req.headers.get('Authorization'),
-                'Bearer openai-fixture-only',
+              assert.ok(
+                req.headers.get('Authorization') ===
+                  'Bearer openai-fixture-only' ||
+                  (studioConnections &&
+                    req.headers.get('Authorization') ===
+                      'Bearer sk-studio_fixture_key_only'),
               );
+
               controls.openAIRequests.push(await req.json());
               return controls.openAIResponse();
             }
@@ -222,7 +230,12 @@ export async function fixture(
               .get('Authorization')
               ?.replace(/^Bearer /, '');
             const north = workspace && providerKey === 'north-fixture-only';
-            assert.ok(north || providerKey === 'fixture-only');
+            assert.ok(
+              north ||
+                providerKey === 'fixture-only' ||
+                (studioConnections &&
+                  providerKey === 're_studio_fixture_key_only'),
+            );
             assert.match(req.headers.get('User-Agent'), /^LeapNews\//);
             if (url.pathname === '/domains') {
               if (controls.domainStatus !== 200)

@@ -1,86 +1,260 @@
 import { expect, test } from '@playwright/test';
-import { readApi } from './support';
+import { chooseOption, readApi, selectControl } from './support';
 import type { Settings } from '../../shared/model';
 
-test('edits settings in place and preserves another editor’s sender changes', async ({
+test('saves publication and sending separately and prevents stale sender edits', async ({
   page,
   request,
 }) => {
-  const original = await readApi<Settings>(request, '/api/w/default/settings');
+  const path = '/api/w/default/settings';
+  const original = await readApi<Settings>(request, path);
   const patches: Record<string, unknown>[] = [];
   page.on('request', (req) => {
-    if (
-      new URL(req.url()).pathname === '/api/w/default/settings' &&
-      req.method() === 'PATCH'
-    )
+    if (new URL(req.url()).pathname === path && req.method() === 'PATCH')
       patches.push(req.postDataJSON());
   });
-  await page.route('**/api/w/default/settings/senders', (route) =>
-    route.fulfill({ json: { domains: [] } }),
-  );
   try {
     await page.goto('/studio/w/default/settings');
-    await expect(page.getByRole('textbox')).toHaveCount(0);
-    const details = page.getByRole('region', { name: 'Publication details' });
-    await details
-      .getByRole('button', { name: 'Edit publication details' })
-      .click();
-    await details.getByLabel('Publication footer').fill('Cancelled change');
-    await details.getByRole('button', { name: 'Cancel' }).click();
-    await expect(
-      details.getByRole('button', { name: 'Edit publication details' }),
-    ).toBeFocused();
-    await expect(details.getByText('Cancelled change')).toHaveCount(0);
-    expect(patches).toHaveLength(0);
-    await details
-      .getByRole('button', { name: 'Edit publication details' })
-      .click();
-    await details.getByLabel('Publication footer').fill('A local test footer');
-    await details.getByRole('button', { name: 'Save changes' }).click();
-    await expect(details.getByText('A local test footer')).toBeVisible();
-    expect(patches[0]).toEqual({ footer: 'A local test footer' });
-    const defaults = page.getByRole('region', { name: 'Sending defaults' });
-    await defaults.getByRole('button', { name: 'Add sender' }).click();
-    const form = defaults.getByRole('form', { name: 'Add sender' });
-    await form.getByLabel('Sender name').fill('Weekend');
-    await form
-      .getByLabel('Sender email', { exact: true })
-      .fill('weekend@example.test');
-    await expect(form.getByText('Domain unverified')).toBeVisible();
-    await form.getByRole('button', { name: 'Save changes' }).click();
-    const edit = defaults.getByRole('button', {
-      name: 'Edit weekend@example.test',
+    const publication = page.getByRole('form', {
+      name: 'Publication settings',
     });
-    await edit.click();
-    await defaults.getByLabel('Sender name').fill('Sundays');
-    const saved = await readApi<Settings>(request, '/api/w/default/settings');
+    const tabs = page.getByRole('navigation', { name: 'Settings sections' });
+    const sendingTab = tabs.getByRole('link', { name: 'Sending', exact: true });
+    const publicationTab = tabs.getByRole('link', {
+      name: 'Publication',
+      exact: true,
+    });
+    const footer = publication.getByLabel('Publication footer');
+    const publicationSave = publication.getByRole('button', {
+      name: 'Save changes',
+    });
+    await expect(publicationSave).toBeDisabled();
+    await footer.fill('Cancelled change');
+    await publication.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(footer).toHaveValue(original.footer);
+    expect(patches).toHaveLength(0);
+    await footer.fill('A local test footer');
+    await sendingTab.click();
+    await expect(sendingTab).toHaveAttribute('aria-current', 'page');
+    await expect(publication).toBeHidden();
+    const form = page.getByRole('form', { name: 'Sending settings' });
+    const senders = form.getByRole('region', { name: 'Senders' });
+    const save = form.getByRole('button', { name: 'Save changes' });
+    await expect(save).toBeDisabled();
+    await chooseOption(
+      form,
+      'Default broadcast audience',
+      'First available audience',
+    );
+    await senders.getByRole('button', { name: 'Add sender' }).click();
+    const added = senders.getByRole('group', {
+      name: 'Alternate sender ' + ((original.senders?.length ?? 0) + 1),
+    });
+    await added.getByLabel('Name', { exact: true }).fill('Weekend');
+    await added
+      .getByLabel('Email', { exact: true })
+      .fill('weekend@example.test');
+    await publicationTab.click();
+    await expect(footer).toHaveValue('A local test footer');
+    await publicationSave.click();
+    await expect(publication.getByText('Changes saved.')).toBeVisible();
+    expect(patches).toEqual([{ footer: 'A local test footer' }]);
+    await sendingTab.click();
+    await expect(added.getByLabel('Name', { exact: true })).toHaveValue(
+      'Weekend',
+    );
+    await save.click();
+    await expect(form.getByText('Changes saved.')).toBeVisible();
+    expect(patches).toHaveLength(2);
+    expect(patches[1]).toEqual({
+      defaultAudienceId: null,
+      senders: [
+        ...(original.senders ?? []),
+        { name: 'Weekend', email: 'weekend@example.test' },
+      ],
+      expectedSenders: original.senders ?? [],
+    });
+    await page.reload();
+    await expect(sendingTab).toHaveAttribute('aria-current', 'page');
+    await expect(selectControl(form, 'Default broadcast audience')).toHaveText(
+      'First available audience',
+    );
+    await added.getByLabel('Name', { exact: true }).fill('Sundays');
+    const saved = await readApi<Settings>(request, path);
     const concurrent = { name: 'Dispatch desk', email: 'desk@example.test' };
-    await request.patch('/api/w/default/settings', {
+    await request.patch(path, {
       data: { senders: [...(saved.senders ?? []), concurrent] },
     });
-    await defaults.getByRole('button', { name: 'Save changes' }).click();
-    await expect(defaults.getByRole('alert')).toContainText(
-      'sender list changed',
-    );
-    await defaults.getByRole('button', { name: 'Cancel' }).click();
-    await expect(defaults.getByText('Dispatch desk')).toBeVisible();
-    await edit.click();
-    await defaults.getByLabel('Sender name').fill('Sundays');
-    await defaults.getByRole('button', { name: 'Save changes' }).click();
-    await expect(defaults.getByText('Sundays')).toBeVisible();
-    await defaults
-      .getByRole('button', { name: 'Remove weekend@example.test' })
+    await save.click();
+    await expect(form.getByRole('alert')).toContainText('sender list changed');
+    await form.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(
+      senders.getByRole('group').last().getByLabel('Name', { exact: true }),
+    ).toHaveValue('Dispatch desk');
+    await added
+      .getByRole('button', { name: /Remove alternate sender/ })
       .click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Remove sender' })
-      .click();
-    await expect(edit).toHaveCount(0);
-    await expect(defaults.getByText('Dispatch desk')).toBeVisible();
+    await save.click();
+    await expect(form.getByText('Changes saved.')).toBeVisible();
+    const final = await readApi<Settings>(request, path);
+    expect(final.senders).toContainEqual(concurrent);
+    expect(
+      final.senders?.some((sender) => sender.email === 'weekend@example.test'),
+    ).toBe(false);
   } finally {
-    await request.patch('/api/w/default/settings', {
-      data: { footer: original.footer, senders: original.senders },
+    await request.patch(path, {
+      data: {
+        footer: original.footer,
+        defaultAudienceId: original.defaultAudienceId,
+        senders: original.senders,
+      },
     });
+  }
+});
+
+test('keeps URL and uploaded logos in the same publication card', async ({
+  page,
+  request,
+}) => {
+  const path = '/api/w/default/settings';
+  const original = await readApi<Settings>(request, path);
+  const url = 'https://example.test/publication-logo.png';
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lfoAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.route(url, (route) =>
+    route.fulfill({ contentType: 'image/png', body: png }),
+  );
+  try {
+    await request.patch(path, { data: { logo: url } });
+    await page.goto('/studio/w/default/settings');
+    const form = page.getByRole('form', { name: 'Publication settings' });
+    const card = form.getByRole('region', { name: 'Publication details' });
+    const save = card.getByRole('button', { name: 'Save changes' });
+    const remoteLogo = card.getByLabel('Logo URL', { exact: true });
+    await expect(page.getByRole('region', { name: 'Senders' })).toBeHidden();
+    await expect(form.locator('.settings-section')).toHaveCount(1);
+    await expect(remoteLogo).toHaveValue(url);
+
+    await remoteLogo.fill('mailto:logo@example.test');
+    await expect(
+      card.getByRole('img', { name: 'Publication logo preview' }),
+    ).toHaveCount(0);
+    await save.click();
+    await expect(card.getByRole('alert')).toHaveText(
+      'Enter a valid image URL.',
+    );
+    const replacement = '/brand/monogram.svg';
+    await remoteLogo.fill(replacement);
+    await save.click();
+    await expect(card.getByText('Changes saved.')).toBeVisible();
+    await page.reload();
+    await expect(remoteLogo).toHaveValue(replacement);
+
+    const upload = card.getByRole('button', { name: 'Upload image' });
+    await upload.click();
+    await expect(save).toBeDisabled();
+    const imageFile = card.getByLabel('Upload logo', { exact: true });
+    await imageFile.setInputFiles({
+      name: 'logo.png',
+      mimeType: 'image/png',
+      buffer: png,
+    });
+    await expect(save).toBeEnabled();
+    await card.getByRole('button', { name: 'Image URL' }).click();
+    await expect(remoteLogo).toHaveValue(replacement);
+    await expect(save).toBeDisabled();
+    await upload.click();
+    await imageFile.setInputFiles({
+      name: 'logo.png',
+      mimeType: 'image/png',
+      buffer: png,
+    });
+    await save.click();
+    await expect(card.getByText('Changes saved.')).toBeVisible();
+    const uploaded = (await readApi<Settings>(request, path)).logo!;
+    expect(uploaded).toMatch(/^\/media\/[a-f0-9-]+\.png$/);
+    const asset = await request.get(uploaded);
+    expect(await asset.body()).toEqual(png);
+    await page.reload();
+    await expect(upload).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      card.getByRole('img', { name: 'Publication logo preview' }),
+    ).toHaveAttribute('src', uploaded);
+    await card.getByRole('button', { name: 'Remove logo' }).click();
+    await save.click();
+    await expect(card.getByText('Changes saved.')).toBeVisible();
+    expect((await readApi<Settings>(request, path)).logo).toBe('');
+  } finally {
+    await request.patch(path, { data: { logo: original.logo ?? '' } });
+  }
+});
+
+test('opens provider setup directly and cancels it in one step', async ({
+  page,
+}) => {
+  await page.route('**/api/w/default/settings/connections', (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        openai: { source: null, model: 'example-model' },
+        resend: { source: null, test: null },
+      },
+    }),
+  );
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        transport: 'disconnected',
+        assistantProvider: null,
+        githubSourceRepo: null,
+      },
+    });
+  });
+  await page.goto('/studio/w/default/settings/integrations');
+  const connections = page.getByRole('region', { name: 'Connections' });
+  await expect(
+    connections.getByRole('heading', { name: 'GitHub' }),
+  ).toBeVisible();
+  await expect(connections.getByText('No repository assigned')).toBeVisible();
+  await expect(
+    connections.getByRole('button', { name: 'Manage GitHub' }),
+  ).toHaveCount(0);
+  for (const { provider, keyLabel, otherField } of [
+    { provider: 'OpenAI', keyLabel: 'OpenAI project key', otherField: 'Model' },
+    {
+      provider: 'Resend',
+      keyLabel: 'Resend API key',
+      otherField: 'Sender email',
+    },
+  ]) {
+    const connect = connections.getByRole('button', {
+      name: 'Connect ' + provider,
+    });
+    const cancel = connections.getByRole('button', {
+      name: 'Cancel ' + provider,
+    });
+    const key = connections.getByLabel(keyLabel);
+    await connect.click();
+    await expect(key).toBeFocused();
+    await expect(connections.getByLabel(otherField)).toBeVisible();
+    await expect(
+      connections.getByRole('button', { name: /^Cancel/ }),
+    ).toHaveCount(1);
+    await expect(
+      connections.getByRole('button', { name: 'Close ' + provider }),
+    ).toHaveCount(0);
+    await key.fill('unsaved-test-value');
+    await cancel.click();
+    await expect(key).toHaveCount(0);
+    await expect(connect).toBeFocused();
+    await connect.click();
+    await expect(key).toHaveValue('');
+    await cancel.click();
   }
 });
 
@@ -119,7 +293,7 @@ test('keeps provider diagnostics and switch failures beside the affected control
   await page.getByRole('button', { name: 'Retry sender domains' }).click();
   await expect(page.getByText('Domains verified')).toBeVisible();
   const tracking = page.getByRole('switch', {
-    name: 'Record engagement from Resend',
+    name: 'Track opens and clicks',
   });
   const original = await tracking.isChecked();
   await tracking.click();
@@ -164,12 +338,15 @@ test('lists members first and keeps invitations and expired invites separate on 
     }
     return route.fulfill({ json: members });
   });
+  await page.route('**/api/w/default/studio/team/role-history', (route) =>
+    route.fulfill({ status: 404, json: { error: 'Unknown API route.' } }),
+  );
   await page.goto('/studio/w/default/settings/team');
   await expect(
     page
       .getByRole('navigation', { name: 'Settings sections' })
       .getByRole('link'),
-  ).toHaveText(['Publication', 'Integrations', 'Team', 'Profile']);
+  ).toHaveText(['Publication', 'Sending', 'Integrations', 'Team', 'Account']);
   const team = page.getByRole('region', { name: 'Members', exact: true });
   await expect(team.getByText('owner@example.test')).toBeVisible();
   await expect(team.getByRole('textbox')).toHaveCount(0);
@@ -186,4 +363,75 @@ test('lists members first and keeps invitations and expired invites separate on 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  await page.getByText('Role history', { exact: true }).click();
+  await expect(
+    page.getByText('Role history is unavailable on this server version.'),
+  ).toBeVisible();
+  await expect(page.getByText('Unknown API route.')).toHaveCount(0);
+});
+
+test('promotes an active teammate from Team and shows the role history', async ({
+  page,
+}) => {
+  const ownerEmail = 'owner@example.test';
+  const editorEmail = 'alex@example.test';
+  const members = [
+    { email: ownerEmail, role: 'owner', status: 'active' },
+    { email: editorEmail, role: 'editor', status: 'active' },
+  ];
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), operator: members[0] },
+    });
+  });
+  await page.route('**/api/w/default/studio/team', (route) =>
+    route.fulfill({ json: members }),
+  );
+  await page.route('**/api/w/default/studio/team/*', (route) => {
+    if (route.request().method() === 'PATCH') {
+      expect(decodeURIComponent(new URL(route.request().url()).pathname)).toBe(
+        '/api/w/default/studio/team/' + editorEmail,
+      );
+      expect(route.request().postDataJSON()).toEqual({ role: 'owner' });
+      members[1].role = 'owner';
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json:
+        members[1].role === 'owner'
+          ? [
+              {
+                id: 'example-change',
+                actorEmail: ownerEmail,
+                memberEmail: editorEmail,
+                previousRole: 'editor',
+                nextRole: 'owner',
+                changedAt: '2026-11-30T12:00:00.000Z',
+              },
+            ]
+          : [],
+    });
+  });
+  await page.goto('/studio/w/default/settings/team');
+  const section = page.getByRole('region', { name: 'Members' });
+  const owner = section.getByRole('listitem').filter({ hasText: ownerEmail });
+  const editor = section.getByRole('listitem').filter({ hasText: editorEmail });
+  await expect(owner.getByText('Owner', { exact: true })).toBeVisible();
+  await expect(owner.getByRole('button')).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Make owner' }).click();
+  const promotion = page.getByRole('dialog', {
+    name: 'Make this teammate an owner?',
+  });
+  await expect(
+    promotion.getByText(/manage teammates and provider connections/),
+  ).toBeVisible();
+  await promotion.getByRole('button', { name: 'Make owner' }).click();
+  await expect(editor.getByText('Owner', { exact: true })).toBeVisible();
+  await expect(owner.getByRole('button', { name: 'Step down' })).toBeVisible();
+  await page.getByText('Role history', { exact: true }).click();
+  await expect(
+    page.getByText(/changed alex@example.test from Editor to Owner/),
+  ).toBeVisible();
 });

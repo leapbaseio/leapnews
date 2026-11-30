@@ -44,7 +44,20 @@ test('one verified identity receives scoped invitations, roles and revocation', 
   }
 
   const editor = 'north-editor@example.org';
+  const ownerPath = north + '/team/' + owner;
+  const editorPath = north + '/team/' + editor;
+  const roleHistory = north + '/team/role-history';
+  assert.equal(
+    (await post(ownerPath, { role: 'editor' }, 'PATCH')).status,
+    409,
+  );
+  assert.equal((await post(ownerPath, undefined, 'DELETE')).status, 409);
+  assert.deepEqual(await read(roleHistory), []);
   assert.equal((await post(north + '/team', { email: editor })).status, 201);
+  assert.equal(
+    (await post(editorPath, { role: 'owner' }, 'PATCH')).status,
+    404,
+  );
   assert.match(controls.authMail.at(-1).html, /North Journal/);
   const cookie = sessionToken(await confirm(link(editor).code));
   const get = (path) =>
@@ -59,6 +72,11 @@ test('one verified identity receives scoped invitations, roles and revocation', 
   assert.equal((await get('/api/issues')).status, 403);
   assert.equal((await get(original + '/session')).status, 403);
   assert.equal((await get(north + '/team')).status, 403);
+  assert.equal((await get(roleHistory)).status, 403);
+  assert.equal(
+    (await post(editorPath, { role: 'owner' }, 'PATCH', { cookie })).status,
+    403,
+  );
   assert.deepEqual(await read(original + '/team'), [
     { email: owner, role: 'owner', status: 'active' },
   ]);
@@ -68,19 +86,56 @@ test('one verified identity receives scoped invitations, roles and revocation', 
     ),
   );
 
-  // The same account can be an owner in one workspace and an editor in another.
-  await db.batch([
-    db
-      .prepare(
-        "UPDATE member SET role='editor' WHERE organizationId='north' AND userId=(SELECT id FROM user WHERE email=?)",
-      )
-      .bind(owner),
-    db
-      .prepare(
-        "UPDATE member SET role='owner' WHERE organizationId='north' AND userId=(SELECT id FROM user WHERE email=?)",
-      )
-      .bind(editor),
-  ]);
+  // Existing sessions receive role changes on their next workspace request.
+  assert.equal(
+    (
+      await post(editorPath, { role: 'owner' }, 'PATCH', {
+        origin: 'https://elsewhere.example',
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await post(editorPath, { role: 'owner' }, 'PATCH')).status,
+    200,
+  );
+  assert.equal(
+    (await post(editorPath, { role: 'owner' }, 'PATCH')).status,
+    200,
+  );
+  assert.equal(
+    (await read(north + '/team')).filter((m) => m.role === 'owner').length,
+    2,
+  );
+  assert.deepEqual(await read(original + '/team/role-history'), []);
+  assert.equal(
+    (await post(ownerPath, { role: 'editor' }, 'PATCH')).status,
+    200,
+  );
+  assert.deepEqual(
+    (await (await get(roleHistory)).json()).map(
+      ({ actorEmail, memberEmail, previousRole, nextRole }) => ({
+        actorEmail,
+        memberEmail,
+        previousRole,
+        nextRole,
+      }),
+    ),
+    [
+      {
+        actorEmail: owner,
+        memberEmail: owner,
+        previousRole: 'owner',
+        nextRole: 'editor',
+      },
+      {
+        actorEmail: owner,
+        memberEmail: editor,
+        previousRole: 'editor',
+        nextRole: 'owner',
+      },
+    ],
+  );
   assert.equal((await get(north + '/team')).status, 200);
   assert.equal((await post(north + '/team', undefined, 'GET')).status, 403);
   assert.equal((await post(original + '/team', { email: editor })).status, 201);
@@ -141,6 +196,73 @@ test('one verified identity receives scoped invitations, roles and revocation', 
     (await post(original + '/team', undefined, 'GET', { cookie: auth })).status,
     200,
   );
+});
+
+test('concurrent owner changes preserve a verified owner and audit only committed changes', async (t) => {
+  const { post, owner, confirm, link, sessionToken, read } = await fixture(t, {
+    workspace: true,
+  });
+  const team = '/api/w/north/studio/team';
+  const peer = 'peer-owner@example.org';
+  const peerPath = team + '/' + peer;
+  const ownerPath = team + '/' + owner;
+  assert.equal((await post(team, { email: peer })).status, 201);
+  const cookie = sessionToken(await confirm(link(peer).code));
+  assert.equal(
+    (await post('/api/w/north/studio/session', undefined, 'GET', { cookie }))
+      .status,
+    200,
+  );
+  assert.equal((await post(peerPath, { role: 'owner' }, 'PATCH')).status, 200);
+  const outcomes = await Promise.all([
+    post(peerPath, { role: 'editor' }, 'PATCH'),
+    post(ownerPath, { role: 'editor' }, 'PATCH', { cookie }),
+  ]);
+  assert.deepEqual(outcomes.map((result) => result.status).sort(), [200, 403]);
+  const firstOwnerStayed = outcomes[0].ok;
+  const elected = firstOwnerStayed ? owner : peer;
+  const credentials = firstOwnerStayed ? {} : { cookie };
+  const remaining = await post(team, undefined, 'GET', credentials);
+  const members = await remaining.json();
+  assert.deepEqual(
+    members
+      .filter((member) => member.role === 'owner')
+      .map((member) => member.email),
+    [elected],
+  );
+  const electedPath = team + '/' + elected;
+  assert.equal(
+    (await post(electedPath, undefined, 'DELETE', credentials)).status,
+    409,
+  );
+  const former = team + '/' + (firstOwnerStayed ? peer : owner);
+  assert.equal(
+    (await post(former, { role: 'owner' }, 'PATCH', credentials)).status,
+    200,
+  );
+  assert.equal(
+    (await post(former, undefined, 'DELETE', credentials)).status,
+    200,
+  );
+  const history = await post(
+    team + '/role-history',
+    undefined,
+    'GET',
+    credentials,
+  );
+  assert.deepEqual(
+    (await history.json()).map(({ previousRole, nextRole }) => [
+      previousRole,
+      nextRole,
+    ]),
+    [
+      ['owner', null],
+      ['editor', 'owner'],
+      ['owner', 'editor'],
+      ['editor', 'owner'],
+    ],
+  );
+  assert.equal((await read('/api/w/default/studio/team'))[0].role, 'owner');
 });
 
 test('code sign-in reuses a migrated mixed-case owner account and its profile', async (t) => {

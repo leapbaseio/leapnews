@@ -29,7 +29,7 @@ export function StudioWordmark() {
     <span className="studio-wordmark">
       <img src="/brand/monogram.svg" alt="" width={28} height={26} />
       <span className="studio-wordmark-text">
-        <span>leapbase</span>
+        <span className="studio-wordmark-name">leapbase</span>
         <span className="studio-wordmark-divider" aria-hidden="true" />
         <span className="studio-wordmark-product">News</span>
       </span>
@@ -372,6 +372,8 @@ type DialogProps = {
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
+  artwork?: ReactNode;
 };
 
 export function Modal(props: DialogProps) {
@@ -388,7 +390,14 @@ export function Modal(props: DialogProps) {
   );
 }
 
-function StudioDialog({ title, children, onClose, wide = false }: DialogProps) {
+function StudioDialog({
+  title,
+  children,
+  onClose,
+  wide = false,
+  className,
+  artwork,
+}: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -407,13 +416,16 @@ function StudioDialog({ title, children, onClose, wide = false }: DialogProps) {
   return (
     <dialog
       ref={dialog}
-      className={wide ? 'dialog dialog--wide' : 'dialog'}
+      className={['dialog', wide && 'dialog--wide', className]
+        .filter(Boolean)
+        .join(' ')}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
         close.current();
       }}
     >
+      {artwork}
       <header className="dialog-header">
         <h2 id={titleId}>{title}</h2>
         <IconButton label="Close dialog" onClick={onClose}>
@@ -433,12 +445,14 @@ export function Confirm({
   title,
   children,
   action = 'Remove',
+  variant = 'danger',
   onClose,
   onConfirm,
 }: {
   title: string;
   children: ReactNode;
   action?: string;
+  variant?: 'primary' | 'danger';
   onClose: () => void;
   onConfirm: () => Promise<unknown>;
 }) {
@@ -451,7 +465,7 @@ export function Confirm({
         <div className="actions">
           <Button onClick={onClose}>Cancel</Button>
           <Button
-            variant="danger"
+            variant={variant}
             disabled={job.busy}
             onClick={() =>
               void job.run(async () => {

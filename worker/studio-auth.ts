@@ -6,10 +6,11 @@ import { magicLink } from 'better-auth/plugins/magic-link';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings, StudioOperator } from './env';
-import type { StudioWorkspace } from '../shared/model';
-import { workspaceBindings, withWorkspace } from './workspace';
+import type { StudioWorkspace, WorkspaceRoleChange } from '../shared/model';
+import { workspaceBindings } from './workspace';
 import { escapeHtml } from './core/render';
-import { normalizeEmail, validEmail } from './core/values';
+import { formData, uploadedImage } from './core/images';
+import { CoreError, normalizeEmail, validEmail } from './core/values';
 import {
   publicationOrigin,
   reserveResendSlot,
@@ -194,6 +195,7 @@ export async function signedInOperator(
       email: session.user.email,
       role: membership,
       ...(session.user.name && { name: session.user.name }),
+      ...(photoKey(session.user.image) && { photo: session.user.image! }),
     }
   );
 }
@@ -233,6 +235,70 @@ function owner(operator: StudioOperator) {
     throw new HTTPException(403, {
       message: 'Only the publication owner can manage the team.',
     });
+}
+
+const workspaceOwner = `SELECT 1 FROM member JOIN user ON user.id=member.userId
+  WHERE organizationId=? AND user.email=? COLLATE NOCASE AND role='owner'
+    AND user.emailVerified=1`;
+
+async function requireCurrentOwner(
+  db: D1Database,
+  workspaceId: string,
+  actor: string,
+) {
+  if (!(await db.prepare(workspaceOwner).bind(workspaceId, actor).first()))
+    throw new HTTPException(403, {
+      message: 'Only a workspace owner can change team access.',
+    });
+}
+
+// Stage the audit entry and mutate its exact membership in the same D1 batch.
+// Recheck the actor's role inside that batch to serialize concurrent owner changes.
+function recordRoleChange(
+  db: D1Database,
+  id: string,
+  workspaceId: string,
+  actor: string,
+  email: string,
+  role: WorkspaceRoleChange['nextRole'],
+) {
+  return db
+    .prepare(
+      `INSERT INTO workspace_role_changes
+      (id,organization_id,member_id,actor_email,member_email,previous_role,next_role,changed_at)
+     SELECT ?,organizationId,member.id,?,user.email,member.role,?,?
+     FROM member JOIN user ON user.id=member.userId
+     WHERE organizationId=? AND user.email=? COLLATE NOCASE
+       AND (? IS NULL OR (user.emailVerified=1 AND member.role<>?))
+       AND EXISTS (${workspaceOwner})`,
+    )
+    .bind(
+      id,
+      actor,
+      role,
+      new Date().toISOString(),
+      workspaceId,
+      email,
+      role,
+      role,
+      workspaceId,
+      actor,
+    );
+}
+
+async function mutateTeam(db: D1Database, statements: D1PreparedStatement[]) {
+  try {
+    return await db.batch(statements);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('workspace_last_owner')
+    )
+      throw new HTTPException(409, {
+        message: 'This workspace must keep at least one verified owner.',
+      });
+    throw error;
+  }
 }
 
 export const studioAccounts = new Hono<AppEnv>();
@@ -326,25 +392,82 @@ studioAccounts.post('/api/studio/sign-out', (c) =>
 );
 studioAccounts.get('/api/studio/session', (c) => c.json(c.get('operator')));
 
+function photoKey(value: string | null | undefined) {
+  return value?.match(
+    /^\/api\/studio\/photo\?v=([a-f0-9-]{36}\.(?:png|jpg|gif|webp|avif))$/,
+  )?.[1];
+}
+
+studioAccounts.get('/api/studio/photo', async (c) => {
+  const key = photoKey(c.get('operator').photo);
+  if (!key || c.req.query('v') !== key) return c.notFound();
+  const image = await c.env.IMAGES.get('account/' + key);
+  if (!image) return c.notFound();
+  const headers = new Headers({ 'X-Content-Type-Options': 'nosniff' });
+  image.writeHttpMetadata(headers);
+  return new Response(image.body, { headers });
+});
+
 studioAccounts.patch('/api/studio/profile', async (c) => {
-  const input = await c.req.json();
-  if (typeof input?.name !== 'string' || input.name.trim().length > 80)
+  const multipart = c.req
+    .header('Content-Type')
+    ?.startsWith('multipart/form-data');
+  const { email, role, photo } = c.get('operator');
+  let input: unknown;
+  let image: Awaited<ReturnType<typeof uploadedImage>> | undefined;
+  let remove = false;
+  try {
+    if (multipart) {
+      const form = await formData(c.req.raw);
+      input = form.get('name');
+      remove = form.get('removePhoto') === 'true';
+      const file = form.get('photo');
+      if (file) image = await uploadedImage(file);
+    } else {
+      input = (await c.req.json())?.name;
+    }
+  } catch (error) {
+    if (error instanceof CoreError)
+      return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+  if (typeof input !== 'string' || input.trim().length > 80)
     return c.json(
       { error: 'Enter a display name of up to 80 characters.' },
       400,
     );
-  const name = input.name.trim();
-  const { email, role } = c.get('operator');
-  const response = await studioAuth(c.env).api.updateUser({
-    headers: c.req.raw.headers,
-    body: { name },
-    asResponse: true,
-  });
-  if (!response.ok) return response;
+  const name = input.trim();
+  const key = image && `${crypto.randomUUID()}.${image.extension}`;
+  if (key && image)
+    await c.env.IMAGES.put('account/' + key, image.bytes, {
+      httpMetadata: { contentType: image.type },
+    });
+  const next = key ? '/api/studio/photo?v=' + key : remove ? null : photo;
+  let response: Response;
+  try {
+    response = await studioAuth(c.env).api.updateUser({
+      headers: c.req.raw.headers,
+      body: { name, ...(next !== photo && { image: next }) },
+      asResponse: true,
+    });
+  } catch (error) {
+    if (key) await c.env.IMAGES.delete('account/' + key).catch(() => {});
+    throw error;
+  }
+  if (!response.ok) {
+    if (key) await c.env.IMAGES.delete('account/' + key).catch(() => {});
+    return response;
+  }
+  const old = photoKey(photo);
+  if (old && next !== photo)
+    await c.env.IMAGES.delete('account/' + old).catch(() => {});
   const headers = new Headers({ 'Cache-Control': 'private, no-store' });
   for (const cookie of response.headers.getSetCookie())
     headers.append('Set-Cookie', cookie);
-  return Response.json({ email, role, ...(name && { name }) }, { headers });
+  return Response.json(
+    { email, role, ...(name && { name }), ...(next && { photo: next }) },
+    { headers },
+  );
 });
 
 studioAccounts.get('/api/studio/workspaces', async (c) => {
@@ -378,6 +501,19 @@ studioAccounts.get('/api/studio/team', async (c) => {
   )
     .bind(c.get('workspaceId'), new Date().toISOString(), c.get('workspaceId'))
     .all();
+  return c.json(results);
+});
+
+studioAccounts.get('/api/studio/team/role-history', async (c) => {
+  owner(c.get('operator'));
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, actor_email AS actorEmail, member_email AS memberEmail,
+      previous_role AS previousRole, next_role AS nextRole, changed_at AS changedAt
+     FROM workspace_role_changes WHERE organization_id=?
+     ORDER BY changed_at DESC, rowid DESC LIMIT 20`,
+  )
+    .bind(c.get('workspaceId'))
+    .all<WorkspaceRoleChange>();
   return c.json(results);
 });
 
@@ -436,12 +572,10 @@ studioAccounts.post('/api/studio/team', async (c) => {
     throw error;
   }
   try {
-    await withWorkspace(c.env, 'default', () =>
-      studioAuth(c.env).api.signInMagicLink({
-        body: { email, metadata: { invitation: true, workspaceId } },
-        headers: c.req.raw.headers,
-      }),
-    );
+    await studioAuth(c.env).api.signInMagicLink({
+      body: { email, metadata: { invitation: true, workspaceId } },
+      headers: c.req.raw.headers,
+    });
   } catch {
     return c.json(
       {
@@ -454,39 +588,77 @@ studioAccounts.post('/api/studio/team', async (c) => {
   return c.json({ ok: true }, 201);
 });
 
-studioAccounts.delete('/api/studio/team/:email', async (c) => {
-  owner(c.get('operator'));
+studioAccounts.patch('/api/studio/team/:email', async (c) => {
+  const operator = c.get('operator');
+  owner(operator);
   const email = normalizeEmail(c.req.param('email'));
+  const input = await c.req.json<{ role?: unknown }>().catch(() => null);
+  const role = input?.role;
+  if (role !== 'owner' && role !== 'editor')
+    return c.json({ error: 'Choose Owner or Editor.' }, 400);
+  if (!validEmail(email))
+    return c.json({ error: 'Enter a valid email address.' }, 400);
   const workspaceId = c.get('workspaceId');
   const { DB: db } = c.env;
-  const auth = studioAuth(c.env);
-  const headers = c.req.raw.headers;
-  const invitation = await db
-    .prepare(
-      "SELECT id FROM invitation WHERE organizationId=? AND email=? AND status='pending'",
-    )
-    .bind(workspaceId, email)
-    .first<string>('id');
-  if (invitation)
-    await auth.api.cancelInvitation({
-      headers,
-      body: { invitationId: invitation },
-    });
-  // An invite could have been accepted as the owner canceled it. Resolve the
-  // current membership after cancellation, then revoke any resulting editor seat.
-  const member = await db
-    .prepare(
-      "SELECT member.id FROM member JOIN user ON user.id=member.userId WHERE organizationId=? AND user.email=? COLLATE NOCASE AND role='editor'",
-    )
-    .bind(workspaceId, email)
-    .first<string>('id');
-  if (member)
-    await auth.api.removeMember({
-      headers,
-      body: { organizationId: workspaceId, memberIdOrEmail: member },
-    });
-  if (!member && !invitation)
+  const change = crypto.randomUUID();
+  const [recorded] = await mutateTeam(db, [
+    recordRoleChange(db, change, workspaceId, operator.email, email, role),
+    db
+      .prepare(
+        `UPDATE member SET role=? WHERE id=(
+        SELECT member_id FROM workspace_role_changes WHERE id=?
+      )`,
+      )
+      .bind(role, change),
+  ]);
+  if (!recorded.meta.changes) {
+    await requireCurrentOwner(db, workspaceId, operator.email);
+    const current = await db
+      .prepare(
+        `SELECT member.role FROM member JOIN user ON user.id=member.userId
+       WHERE organizationId=? AND user.email=? COLLATE NOCASE AND user.emailVerified=1`,
+      )
+      .bind(workspaceId, email)
+      .first<StudioOperator['role']>('role');
+    if (!current)
+      return c.json({ error: 'Only active teammates can change roles.' }, 404);
+    if (current !== role)
+      return c.json({ error: 'The teammate’s role changed. Try again.' }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+studioAccounts.delete('/api/studio/team/:email', async (c) => {
+  const operator = c.get('operator');
+  owner(operator);
+  const email = normalizeEmail(c.req.param('email'));
+  if (!validEmail(email))
+    return c.json({ error: 'Enter a valid email address.' }, 400);
+  const workspaceId = c.get('workspaceId');
+  const { DB: db } = c.env;
+  const change = crypto.randomUUID();
+  // Revoke invitations and seats inside the same transaction as invitation acceptance.
+  const [invitation, recorded] = await mutateTeam(db, [
+    db
+      .prepare(
+        `UPDATE invitation SET status='canceled'
+       WHERE organizationId=? AND email=? AND status='pending'
+         AND EXISTS (${workspaceOwner})`,
+      )
+      .bind(workspaceId, email, workspaceId, operator.email),
+    recordRoleChange(db, change, workspaceId, operator.email, email, null),
+    db
+      .prepare(
+        `DELETE FROM member WHERE id=(
+        SELECT member_id FROM workspace_role_changes WHERE id=?
+      )`,
+      )
+      .bind(change),
+  ]);
+  if (!invitation.meta.changes && !recorded.meta.changes) {
+    await requireCurrentOwner(db, workspaceId, operator.email);
     return c.json({ error: 'That teammate could not be removed.' }, 404);
+  }
   await db
     .prepare(
       `DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE email=? COLLATE NOCASE)

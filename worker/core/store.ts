@@ -209,7 +209,7 @@ export async function updateSettings(
       .run();
     if (compareSenders && !result.meta.changes)
       throw new CoreError(
-        'The sender list changed. Cancel and reopen the sender to use the latest list.',
+        'The sender list changed. Discard changes to load the latest list.',
         409,
       );
   }

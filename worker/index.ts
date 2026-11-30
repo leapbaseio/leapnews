@@ -22,6 +22,7 @@ const app = new Hono<AppEnv>(workspaceRouterOptions);
 const globalPrivate = new Set([
   '/api/studio/workspaces',
   '/api/studio/profile',
+  '/api/studio/photo',
 ]);
 const fixtureRoute =
   /^\/api\/(?:lab|crm)(?:\/|$)|^\/api\/audiences\/[^/]+\/import-crm\/?$|^\/api\/provider\/events$|^\/studio\/lab(?:\/|$)/;
@@ -53,7 +54,11 @@ app.use('*', async (c, next) => {
 
   const { id, kind, path } = workspaceRoute(c.req.raw);
   if (kind === 'invalid' || fixtureRoute.test(path)) return c.notFound();
-  if (kind === 'legacy' && unavailableIntegration(path, installationConfig))
+  if (
+    kind === 'legacy' &&
+    !installationConfig.INTEGRATION_ENCRYPTION_KEY &&
+    unavailableIntegration(path, installationConfig)
+  )
     return c.notFound();
   if (kind === 'legacy' && installationAsset(path)) return next();
 

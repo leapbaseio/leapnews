@@ -72,6 +72,44 @@ export async function resendWebhook(db: D1Database, request: Request) {
   if (!Number.isFinite(date.getTime()))
     throw new HTTPException(400, { message: 'Invalid event occurrence.' });
   const at = date.toISOString();
+  if (
+    type === 'delivered' ||
+    type === 'hard-bounce' ||
+    type === 'soft-bounce' ||
+    type === 'complaint'
+  ) {
+    const recipients = event.data?.to ?? [];
+    const check = await db
+      .prepare(
+        `
+      SELECT request_id,recipient FROM resend_connection_test
+      WHERE id=1 AND (receipt=? OR (receipt IS NULL AND request_id=?))
+    `,
+      )
+      .bind(receipt, tag || '')
+      .first<{ request_id: string; recipient: string }>();
+    if (
+      check &&
+      recipients.some((email) => email.toLowerCase() === check.recipient)
+    ) {
+      await db
+        .prepare(
+          `
+        UPDATE resend_connection_test SET receipt=coalesce(receipt,?),
+          status=CASE WHEN status='failed' THEN status ELSE ? END
+        WHERE request_id=? AND (receipt IS NULL OR receipt=?)
+      `,
+        )
+        .bind(
+          receipt,
+          type === 'delivered' ? 'delivered' : 'failed',
+          check.request_id,
+          receipt,
+        )
+        .run();
+      return { received: true };
+    }
+  }
   const delivery = await db
     .prepare(
       `SELECT id,email,issue_id,kind,provider_id,first_attempt_at FROM deliveries

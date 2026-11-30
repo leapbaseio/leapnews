@@ -144,7 +144,8 @@ const members = execute(
   UPDATE invitation SET status='canceled' WHERE organizationId='${id}' AND email=${owner} AND status='pending'
     AND EXISTS (SELECT 1 FROM member JOIN user ON user.id=member.userId
                 WHERE organizationId='${id}' AND role='owner' AND user.email=${owner} COLLATE NOCASE);
-  SELECT user.email FROM member JOIN user ON user.id=member.userId WHERE organizationId='${id}' AND role='owner';
+  SELECT user.email FROM member JOIN user ON user.id=member.userId
+    WHERE organizationId='${id}' AND role='owner' AND user.email=${owner} COLLATE NOCASE;
 `,
 );
 if (members[0]?.email?.toLowerCase() !== email)

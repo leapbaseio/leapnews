@@ -9,6 +9,20 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: process.env.PILOT_URL,
+    // Workflow tests exercise an already-open studio. First-run tests start without preferences.
+    storageState: process.env.PILOT_URL
+      ? {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(process.env.PILOT_URL).origin,
+              localStorage: [
+                { name: 'leapnews.welcome.v1', value: 'dismissed' },
+              ],
+            },
+          ],
+        }
+      : undefined,
     headless: true,
     viewport: { width: 1440, height: 960 },
     screenshot: 'only-on-failure',

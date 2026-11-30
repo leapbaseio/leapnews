@@ -409,8 +409,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await expect(
     page.getByRole('heading', { name: repository, exact: true }),
   ).toBeVisible();
-  await page.getByLabel('Search commit subjects').fill('paper samples');
-  await page.getByRole('button', { name: 'Search activity' }).click();
+  await page.getByText('View recent commits', { exact: true }).click();
+  await page.getByLabel('Filter commits').fill('paper samples');
   await expect(
     page.getByText('Revise the folio release notes and paper samples'),
   ).toBeVisible();

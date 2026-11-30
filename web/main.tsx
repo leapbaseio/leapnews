@@ -23,6 +23,7 @@ import { globalApi, workspaceAccessEvent } from './api';
 import { retainWorkspaceReads } from './studio-cache';
 import { useStudioData } from './studio-data';
 import { WorkspaceSwitcher } from './workspace-switcher';
+import { SidebarPromo, StudioWelcome } from './studio-welcome';
 import {
   WorkspaceContext,
   useWorkspace,
@@ -31,6 +32,7 @@ import {
 } from './workspace';
 import {
   readStudioPreference,
+  useStudioDismissal,
   writeStudioPreference,
   type StudioTheme,
 } from './studio-preferences';
@@ -62,6 +64,9 @@ const nav = [
 ];
 
 function App() {
+  const [welcomeDismissed, dismissWelcome] = useStudioDismissal('welcome.v1');
+  const [promoDismissed, dismissPromo] =
+    useStudioDismissal('leapbase-promo.v1');
   const route = useRoute();
   const url = new URL(route, window.location.origin);
   const path = url.pathname.replace(/\/$/, '') || '/';
@@ -111,6 +116,15 @@ function App() {
           path={scoped.path}
           search={url.search}
           workspaces={data}
+          dismissWelcome={
+            !welcomeDismissed &&
+            ['/studio', '/studio/overview', '/studio/mail'].includes(
+              scoped.path,
+            )
+              ? dismissWelcome
+              : undefined
+          }
+          dismissPromo={promoDismissed ? undefined : dismissPromo}
         />
       </WorkspaceContext.Provider>
     );
@@ -155,11 +169,15 @@ function Studio({
   path,
   search,
   workspaces,
+  dismissWelcome,
+  dismissPromo,
 }: {
   route: string;
   path: string;
   search: string;
   workspaces: StudioWorkspace[];
+  dismissWelcome?: () => void;
+  dismissPromo?: () => void;
 }) {
   const main = useRef<HTMLElement>(null);
   const workspace = useWorkspace();
@@ -170,6 +188,14 @@ function Studio({
   const [theme, setTheme] = useState<StudioTheme>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   );
+  const changeTheme = (next: StudioTheme) => {
+    document.documentElement.dataset.theme = next;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', next === 'light' ? '#ffffff' : '#0d0d10');
+    writeStudioPreference('theme', next);
+    setTheme(next);
+  };
   const parts = path.split('/').filter(Boolean);
   const current = nav.find(
     ({ path: candidate }) =>
@@ -206,7 +232,15 @@ function Studio({
   else if (parts[1] === 'audience') content = <AudiencePage search={search} />;
   else if (parts[1] === 'automations')
     content = id ? <FlowEditor key={id} id={id} /> : <Automations />;
-  else if (parts[1] === 'settings') content = <SettingsPage tab={id} />;
+  else if (parts[1] === 'settings')
+    content = (
+      <SettingsPage
+        tab={id}
+        workspaces={workspaces}
+        theme={theme}
+        onTheme={changeTheme}
+      />
+    );
   else
     content = (
       <Empty title="Page unavailable">
@@ -235,7 +269,12 @@ function Studio({
             <Menu size={16} />
             Menu
           </button>
-          <span className="rail-label">Workspace</span>
+          <WorkspaceSwitcher
+            route={route}
+            section={current?.path ?? '/studio/mail'}
+            publication={publication}
+            workspaces={workspaces}
+          />
           <nav id="workspace-nav" className="sidebar-nav" aria-label="Studio">
             {nav.map(({ path: itemPath, title, icon: Icon }) => (
               <Link
@@ -251,6 +290,7 @@ function Studio({
               </Link>
             ))}
           </nav>
+          {dismissPromo && <SidebarPromo onDismiss={dismissPromo} />}
         </aside>
         <div className="app-content">
           <header className="topbar">
@@ -275,15 +315,6 @@ function Studio({
                   <PanelLeftClose size={17} />
                 )}
               </IconButton>
-              <WorkspaceSwitcher
-                route={route}
-                section={current?.path ?? '/studio/mail'}
-                publication={publication}
-                workspaces={workspaces}
-              />
-              <span className="breadcrumb-slash" aria-hidden="true">
-                /
-              </span>
               <strong>{active}</strong>
             </div>
             <div className="topbar-actions">
@@ -291,17 +322,7 @@ function Studio({
                 <StudioAccount
                   operator={operator}
                   theme={theme}
-                  onTheme={(next) => {
-                    document.documentElement.dataset.theme = next;
-                    document
-                      .querySelector('meta[name="theme-color"]')
-                      ?.setAttribute(
-                        'content',
-                        next === 'light' ? '#ffffff' : '#0d0d10',
-                      );
-                    writeStudioPreference('theme', next);
-                    setTheme(next);
-                  }}
+                  onTheme={changeTheme}
                 />
               )}
             </div>
@@ -325,6 +346,16 @@ function Studio({
           </main>
         </div>
       </div>
+      {dismissWelcome && (
+        <StudioWelcome
+          onClose={() => {
+            dismissWelcome();
+            requestAnimationFrame(() =>
+              main.current?.focus({ preventScroll: true }),
+            );
+          }}
+        />
+      )}
     </>
   );
 }
