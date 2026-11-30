@@ -51,7 +51,11 @@ export async function createIssue(page: Page) {
   return identifier(page);
 }
 
-export async function addBlock(page: Page, kind: string, where = 'Add block') {
+export async function addBlock(
+  page: Page,
+  kind: string,
+  where = 'Append a block',
+) {
   await page.getByRole('button', { name: where, exact: true }).click();
   await modal(page, 'Add a block')
     .getByRole('button', { name: kind, exact: true })
@@ -59,7 +63,7 @@ export async function addBlock(page: Page, kind: string, where = 'Add block') {
 }
 
 export async function saveIssue(page: Page) {
-  await page.getByRole('button', { name: 'Save now' }).click();
+  await page.keyboard.press('Control+s');
   await expect(
     page.getByRole('status').filter({ hasText: /^Saved$/ }),
   ).toBeVisible();

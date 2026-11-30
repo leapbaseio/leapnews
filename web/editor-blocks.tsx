@@ -7,7 +7,6 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
-  type ReactNode,
 } from 'react';
 import {
   ArrowDown,
@@ -72,12 +71,10 @@ type BlocksProps = {
   settings?: Settings;
   readOnly: boolean;
   mobile: boolean;
-  aside: ReactNode;
   onChange: (value: (latest: Content) => Content, key?: string) => void;
   onAssist?: (id: string) => void;
 };
 
-const compactInspector = () => window.matchMedia('(max-width: 760px)').matches;
 const inlineStyle = (style: string): CSSProperties =>
   Object.fromEntries(
     style
@@ -106,7 +103,6 @@ export function Blocks({
   settings,
   readOnly,
   mobile,
-  aside,
   onChange,
   onAssist,
 }: BlocksProps) {
@@ -118,8 +114,6 @@ export function Blocks({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const theme = themeFor(issue, mobile);
   const displayId = primaryDisplayId(content);
-  const inspectorId = useId();
-  const canvasId = useId();
   const selectedIndex = content.blocks.findIndex(
     (block) => block.id === selectedId,
   );
@@ -141,13 +135,7 @@ export function Blocks({
   const select = (block: Block, inline = false) => {
     setSelectedId(block.id);
     setInlineId(inline ? block.id : undefined);
-    if (!inline) {
-      if (compactInspector()) setDetailsOpen(true);
-      else
-        window.requestAnimationFrame(() =>
-          document.getElementById(inspectorId)?.focus({ preventScroll: true }),
-        );
-    }
+    setDetailsOpen(!inline);
   };
   const insert = (kind: BlockKind) => {
     const block: Block = { id: crypto.randomUUID(), kind, text: '' };
@@ -208,40 +196,8 @@ export function Blocks({
   const logo = safeUrl(settings?.logo, undefined, true);
   const outer = pagePadding(theme, mobile, issue.mobileTheme);
   return (
-    <div className="author-workspace">
-      <section
-        className="canvas-workspace"
-        aria-label="Message canvas"
-        tabIndex={-1}
-        id={canvasId}
-      >
-        <header className="canvas-toolbar">
-          <h2>Email canvas</h2>
-          <div className="row-actions">
-            <Button
-              variant="quiet"
-              className="canvas-inspector-jump"
-              onClick={() => {
-                const sidebar = document.getElementById(inspectorId);
-                (
-                  sidebar?.querySelector<HTMLElement>('.author-design') ??
-                  sidebar
-                )?.focus();
-              }}
-            >
-              Controls
-            </Button>
-            {!readOnly && (
-              <Button
-                disabled={content.blocks.length >= 200}
-                onClick={() => setInsertAt(content.blocks.length)}
-              >
-                <Plus size={16} aria-hidden="true" />
-                Add block
-              </Button>
-            )}
-          </div>
-        </header>
+    <>
+      <section className="canvas-workspace" aria-label="Message canvas">
         <div
           className="canvas-stage"
           data-mobile={mobile}
@@ -443,24 +399,6 @@ export function Blocks({
           </div>
         </div>
       </section>
-      <div id={inspectorId} tabIndex={-1} className="author-sidebar">
-        {!detailsOpen && inspector && (
-          <section
-            className="panel stack canvas-details"
-            aria-label="Selected block"
-          >
-            {inspector}
-          </section>
-        )}
-        {aside}
-        <Button
-          variant="quiet"
-          className="canvas-inspector-jump"
-          onClick={() => document.getElementById(canvasId)?.focus()}
-        >
-          Back to canvas
-        </Button>
-      </div>
       {detailsOpen && selected && inspector && (
         <Modal title="Block details" onClose={() => setDetailsOpen(false)}>
           {inspector}
@@ -497,7 +435,7 @@ export function Blocks({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 

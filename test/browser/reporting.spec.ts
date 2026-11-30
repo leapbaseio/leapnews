@@ -258,9 +258,9 @@ test('explains a missed send, shows bounce details and cancels a removed schedul
   await expect(
     page.getByRole('button', { name: 'Save as template' }),
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Review & send' })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toHaveCount(0);
   await page
     .getByLabel('Preview text')
     .fill('Updated for a test after the campaign');

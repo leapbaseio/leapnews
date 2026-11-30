@@ -154,7 +154,6 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     ).body(),
   ).toEqual(image);
 
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
   await page.getByLabel('Background', { exact: true }).fill('#fffbeb');
   await page.getByLabel('Title size', { exact: true }).fill('52');
   await expect(
@@ -173,8 +172,8 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     '999',
   );
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
-  const preview = modal(page, 'Issue preview');
-  await preview.getByRole('button', { name: 'Desktop', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'Issue preview' });
+  await page.getByRole('button', { name: 'Desktop', exact: true }).click();
   const desktop = preview.frameLocator('iframe[title="Desktop email preview"]');
   await expect(
     desktop.getByRole('heading', { name: 'Notes for Avery' }),
@@ -211,15 +210,10 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     desktop.getByRole('link', { name: 'Unsubscribe', exact: true }),
   ).toBeVisible();
   await expect(desktop.locator('input, textarea, button')).toHaveCount(0);
-  await preview.getByText('Preview as a sample reader').click();
-  await preview.getByLabel('Sample first name').clear();
-  await expect(
-    desktop.getByRole('heading', { name: 'Notes for friend' }),
-  ).toBeVisible();
-  await preview.getByRole('button', { name: 'Mobile', exact: true }).click();
+  await page.getByRole('button', { name: 'Mobile', exact: true }).click();
   const mobile = preview.frameLocator('iframe[title="Mobile email preview"]');
   await expect(
-    mobile.getByRole('heading', { name: 'Notes for friend' }),
+    mobile.getByRole('heading', { name: 'Notes for Avery' }),
   ).toHaveCSS('font-size', '32px');
   await expect(mobile.locator('.nl-column').first()).toHaveCSS(
     'display',
@@ -234,7 +228,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     path: previewScreenshot,
     contentType: 'image/png',
   });
-  await closeModal(preview);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
   const template = 'Press proof ' + runId;
   await page.getByRole('button', { name: 'Save as template' }).click();
@@ -279,7 +273,6 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   expect(adoptedUrl).not.toContain(id);
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
   await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
     '#fffbeb',
   );
@@ -300,7 +293,6 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page).toHaveURL(adoptedUrl);
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
-  await page.getByRole('button', { name: 'Design', exact: true }).click();
   await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
     '#fffbeb',
   );
@@ -417,7 +409,6 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
 
   await page.goBack();
   await expect(page).toHaveURL(editorUrl);
-  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await page.getByRole('button', { name: 'Add context' }).click();
   await page.getByRole('menuitem', { name: 'Include recent commits' }).click();
   await page
@@ -442,7 +433,6 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(page);
   await page.reload();
   await expect(page.getByLabel('Message heading')).toHaveValue(revised);
-  await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await expect(
     page.getByText(
       'Draft an issue about activity in the configured repositories.',
@@ -482,16 +472,16 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   ).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await canvas.getByRole('button', { name: 'Controls', exact: true }).click();
   const design = page.getByRole('region', { name: 'Issue design controls' });
   await expect(
-    design.getByRole('button', { name: 'Mobile', exact: true }),
+    page.getByRole('button', { name: 'Mobile', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
   await chooseOption(design, 'Heading font', 'Sans serif');
   await chooseOption(design, 'Body font', 'Monospace');
   await design
     .getByRole('spinbutton', { name: 'Title size', exact: true })
     .fill('36');
+  await page.getByRole('button', { name: 'Canvas', exact: true }).click();
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),
   ).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');

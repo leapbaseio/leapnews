@@ -1,15 +1,11 @@
-import { Select, Option } from './select';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
-  Eye,
   Monitor,
   Redo2,
   Send,
   Smartphone,
-  Sparkles,
   Undo2,
 } from 'lucide-react';
 import type { Issue, Template } from '../shared/model';
@@ -20,12 +16,7 @@ import { Assistant } from './editor-assistant';
 import { Blocks } from './editor-blocks';
 import { Design } from './editor-design';
 import { SendDialog } from './delivery';
-import {
-  CampaignStatus,
-  flowPath,
-  issuePath,
-  usePageTitle,
-} from './publication';
+import { flowPath, issuePath, usePageTitle } from './publication';
 import {
   Button,
   Feedback,
@@ -42,26 +33,45 @@ import {
 } from './ui';
 import './editor.css';
 
-export function Editor({ id }: { id: string }) {
+export function Editor({
+  id,
+  navigation,
+}: {
+  id: string;
+  navigation: ReactNode;
+}) {
   const { getIssue } = useWorkspaceApi();
   const result = useData(() => getIssue(id), id);
   if (result.error && !result.data)
     return <LoadError error={result.error} retry={result.refresh} />;
   if (!result.data) return <Pending label="Opening issue…" />;
-  return <IssueEditor key={result.data.id} seed={result.data} />;
+  return (
+    <IssueEditor
+      key={result.data.id}
+      seed={result.data}
+      navigation={navigation}
+    />
+  );
 }
 
-function IssueEditor({ seed }: { seed: Issue }) {
+function IssueEditor({
+  seed,
+  navigation,
+}: {
+  seed: Issue;
+  navigation: ReactNode;
+}) {
   const navigate = useWorkspaceNavigate();
   const draft = useDraft(seed);
   const { issue } = draft;
   const readOnly = issue.status === 'sending';
   const hasReport = ['sending', 'sent', 'failed'].includes(issue.status);
-  const [screen, setScreen] = useState<'edit' | 'design' | 'assistant'>('edit');
+  const [preview, setPreview] = useState(false);
+  const [pane, setPane] = useState<'canvas' | 'chat' | 'design'>('canvas');
   const [device, setDevice] = useState<'desktop' | 'mobile'>(() =>
     window.matchMedia('(max-width: 760px)').matches ? 'mobile' : 'desktop',
   );
-  const [dialog, setDialog] = useState<'preview' | 'send' | 'template'>();
+  const [dialog, setDialog] = useState<'send' | 'template'>();
   const [targets, setTargets] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const route = issuePath(issue.id);
@@ -70,15 +80,11 @@ function IssueEditor({ seed }: { seed: Issue }) {
     new URL(location, window.location.origin).searchParams.get('view') ===
     'delivery';
   const canOpenDelivery = !readOnly;
-  const audiences = useStudioData('audiences');
   const settings = useStudioData('settings');
-  const showAssistant =
-    settings.data?.assistantProvider === 'openai' &&
-    settings.data.assistantEnabled !== false;
-  const activeScreen =
-    screen === 'assistant' && !showAssistant ? 'edit' : screen;
-  const audienceId = issue.audienceId || settings.data?.defaultAudienceId || '';
-  const audience = audiences.data?.find((list) => list.id === audienceId);
+  const canAssist =
+    !!settings.data?.assistantProvider &&
+    settings.data.assistantEnabled !== false &&
+    !!settings.data.assistantAvailable;
   const back = issue.flowId ? flowPath(issue.flowId) : '/studio/mail';
   usePageTitle(issue.subject || 'Untitled issue');
   useEffect(() => {
@@ -111,289 +117,265 @@ function IssueEditor({ seed }: { seed: Issue }) {
     return () => window.removeEventListener('keydown', listener);
   }, [draft.flush, draft.restore, readOnly]);
   return (
-    <>
-      <Link
-        className="text-link back-link"
-        href={back}
-        onClick={(event) => {
-          if (
-            readOnly ||
-            draft.saveState === 'saved' ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.shiftKey
-          )
-            return;
-          event.preventDefault();
-          void draft
-            .flush()
-            .then(() => navigate(back))
-            .catch(() => undefined);
-        }}
-      >
-        <ArrowLeft size={16} aria-hidden="true" />
-        {issue.flowId ? 'Back to flow' : 'All campaigns'}
-      </Link>
-      <div className="editor-heading">
-        <div>
-          <div className="editor-meta">
-            <CampaignStatus issue={issue} />
-            <span className="save-state" role="status">
-              {draft.saveState === 'saved' && (
-                <Check size={14} aria-hidden="true" />
-              )}
+    <div className="issue-editor" data-pane={pane}>
+      <header className="issue-bar">
+        <div className="issue-identity">
+          {navigation}
+          <Link
+            href={back}
+            className="icon-button"
+            aria-label={issue.flowId ? 'Back to flow' : 'All campaigns'}
+            title={issue.flowId ? 'Back to flow' : 'All campaigns'}
+            onClick={(event) => {
+              if (
+                readOnly ||
+                draft.saveState === 'saved' ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              )
+                return;
+              event.preventDefault();
+              void draft
+                .flush()
+                .then(() => navigate(back))
+                .catch(() => undefined);
+            }}
+          >
+            <ArrowLeft size={16} />
+          </Link>
+          <span className="issue-kind">{issue.flowId ? 'Flow' : 'Mail'}</span>
+          <h1 title={issue.subject}>{issue.subject || 'Untitled issue'}</h1>
+          <span className="save-state" role="status">
+            {
               {
-                {
-                  saved: 'Saved',
-                  unsaved: 'Unsaved changes',
-                  saving: 'Saving…',
-                  error: 'Save failed',
-                }[draft.saveState]
-              }
-            </span>
-          </div>
-          <h1>{issue.subject || 'Untitled issue'}</h1>
+                saved: 'Saved',
+                unsaved: 'Unsaved changes',
+                saving: 'Saving…',
+                error: 'Save failed',
+              }[draft.saveState]
+            }
+          </span>
         </div>
-        <div className="heading-actions">
-          <Button onClick={() => setDialog('preview')}>
-            <Eye size={17} aria-hidden="true" />
-            Preview
-          </Button>
-          {canOpenDelivery && (
-            <Button
-              variant={hasReport ? 'secondary' : 'primary'}
-              onClick={() => setDialog('send')}
+        <div className="issue-actions">
+          <div className="editor-history">
+            <IconButton
+              label="Undo"
+              disabled={readOnly || !draft.historyCount.undo}
+              onClick={() => draft.restore('undo')}
             >
-              <Send size={16} aria-hidden="true" />
+              <Undo2 size={16} />
+            </IconButton>
+            <IconButton
+              label="Redo"
+              disabled={readOnly || !draft.historyCount.redo}
+              onClick={() => draft.restore('redo')}
+            >
+              <Redo2 size={16} />
+            </IconButton>
+          </div>
+          <div
+            className="editor-segment device-toggle"
+            role="group"
+            aria-label="Canvas width"
+          >
+            <IconButton
+              label="Desktop"
+              aria-pressed={device === 'desktop'}
+              onClick={() => setDevice('desktop')}
+            >
+              <Monitor size={16} />
+            </IconButton>
+            <IconButton
+              label="Mobile"
+              aria-pressed={device === 'mobile'}
+              onClick={() => setDevice('mobile')}
+            >
+              <Smartphone size={16} />
+            </IconButton>
+          </div>
+          {!readOnly && (
+            <Button
+              variant="quiet"
+              aria-label="Save as template"
+              onClick={() => setDialog('template')}
+            >
+              Save as…
+            </Button>
+          )}
+          {canOpenDelivery && (
+            <Button variant="primary" onClick={() => setDialog('send')}>
+              <Send size={14} />
               {issue.flowId || hasReport
                 ? 'Send test'
                 : issue.status === 'scheduled'
                   ? 'Manage send'
-                  : 'Review & send'}
+                  : 'Send'}
             </Button>
           )}
           {hasReport && !issue.flowId && (
-            <Link className="button button--primary" href={route + '/report'}>
-              Delivery results <ArrowRight size={16} aria-hidden="true" />
+            <Link className="button button--secondary" href={route + '/report'}>
+              Delivery results <ArrowRight size={14} />
             </Link>
           )}
-        </div>
-      </div>
-      <div className="toolbar editor-toolbar">
-        <nav className="tabs" aria-label="Issue workspace">
-          {(['edit', 'design', 'assistant'] as const)
-            .filter((section) => section !== 'assistant' || showAssistant)
-            .map((section) => (
-              <button
-                type="button"
-                key={section}
-                aria-pressed={activeScreen === section}
-                onClick={() => {
-                  setScreen(section);
-                }}
-              >
-                {section === 'assistant' && (
-                  <Sparkles size={15} aria-hidden="true" />
-                )}
-                {section === 'edit'
-                  ? 'Compose'
-                  : section.charAt(0).toUpperCase() + section.slice(1)}
-              </button>
-            ))}
-        </nav>
-        <div className="editor-segment" role="group" aria-label="Canvas width">
-          {(['desktop', 'mobile'] as const).map((value) => (
+          <div
+            className="editor-segment mode-toggle"
+            role="group"
+            aria-label="Editor mode"
+          >
             <button
               type="button"
-              key={value}
-              aria-pressed={device === value}
-              onClick={() => setDevice(value)}
+              aria-pressed={!preview}
+              onClick={() => {
+                setPreview(false);
+                setPane('canvas');
+              }}
             >
-              {value === 'desktop' ? 'Desktop' : 'Mobile'}
+              Edit
             </button>
-          ))}
-        </div>
-        {!readOnly && (
-          <div className="row-actions">
-            <IconButton
-              label="Undo"
-              disabled={!draft.historyCount.undo}
-              onClick={() => draft.restore('undo')}
+            <button
+              type="button"
+              aria-pressed={preview}
+              onClick={() => {
+                setPreview(true);
+                setPane('canvas');
+              }}
             >
-              <Undo2 size={17} />
-            </IconButton>
-            <IconButton
-              label="Redo"
-              disabled={!draft.historyCount.redo}
-              onClick={() => draft.restore('redo')}
-            >
-              <Redo2 size={17} />
-            </IconButton>
-            <Button variant="quiet" onClick={() => setDialog('template')}>
-              Save as template
-            </Button>
-            <Button
-              onClick={() => void draft.flush().catch(() => undefined)}
-              disabled={draft.saveState === 'saving'}
-            >
-              Save now
-            </Button>
+              Preview
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      </header>
       <Feedback error={draft.saveError} note={draft.conflict || note} />
+      {draft.saveError && (
+        <Button onClick={() => void draft.flush().catch(() => undefined)}>
+          Retry save
+        </Button>
+      )}
       {issue.deliveryDetail && <Feedback note={issue.deliveryDetail} />}
-      {activeScreen !== 'assistant' && (
-        <Blocks
-          issue={issue}
-          settings={settings.data}
-          readOnly={readOnly}
-          mobile={device === 'mobile'}
-          onChange={(change, key) =>
-            draft.change(
-              (current) => ({ ...current, content: change(current.content) }),
-              key,
-            )
+      <nav className="editor-pane-tabs" aria-label="Editor panels">
+        {(['chat', 'canvas', 'design'] as const).map((tab) => (
+          <button
+            type="button"
+            key={tab}
+            aria-pressed={pane === tab}
+            onClick={() => setPane(tab)}
+          >
+            {tab === 'chat'
+              ? 'Assistant'
+              : tab === 'canvas'
+                ? 'Canvas'
+                : 'Design'}
+          </button>
+        ))}
+      </nav>
+      <div className="editor-layout">
+        <div className="editor-chat-rail">
+          {settings.data ? (
+            <Assistant
+              issue={issue}
+              settings={settings.data}
+              readOnly={readOnly}
+              targets={targets}
+              onRemoveTarget={(id) =>
+                setTargets((items) => items.filter((item) => item !== id))
+              }
+              prepareIssue={draft.flush}
+              onApply={(starting, proposal) =>
+                draft.change((current) => ({
+                  ...current,
+                  ...authored(reconcile(starting, proposal, current)),
+                }))
+              }
+            />
+          ) : settings.error ? (
+            <LoadError error={settings.error} retry={settings.refresh} />
+          ) : (
+            <Pending label="Opening assistant…" />
+          )}
+        </div>
+        <div
+          className="editor-center"
+          style={
+            {
+              '--email-width': issue.theme.width + 'px',
+            } as React.CSSProperties
           }
-          onAssist={
-            showAssistant
-              ? (id) => {
-                  setTargets((ids) => (ids.includes(id) ? ids : [...ids, id]));
-                  setScreen('assistant');
-                }
-              : undefined
-          }
-          aside={
-            activeScreen === 'design' ? (
-              <Design
-                issue={issue}
-                readOnly={readOnly}
-                device={device}
-                onChange={(patch, key) =>
-                  draft.change((current) => ({ ...current, ...patch }), key)
-                }
-              />
-            ) : (
-              <aside className="editor-aside" aria-label="Inbox details">
-                <section className="panel stack audience-card">
-                  <h2>Recipients</h2>
-                  <Select
-                    label="Audience"
-                    value={audienceId}
-                    disabled={
-                      hasReport ||
-                      !!issue.flowId ||
-                      !!issue.inactivityDays ||
-                      !audiences.data
-                    }
-                    onChange={(choice) =>
+        >
+          {preview ? (
+            <Preview issue={issue} device={device} />
+          ) : (
+            <div className="editor-document" data-device={device}>
+              <section className="editor-envelope" aria-label="Inbox details">
+                <div>
+                  <span>Subject</span>
+                  <strong>{issue.subject || 'Untitled issue'}</strong>
+                </div>
+                <label>
+                  <span>Preview text</span>
+                  <input
+                    value={issue.preheader ?? ''}
+                    readOnly={readOnly}
+                    placeholder="Shown after the subject in the inbox"
+                    maxLength={150}
+                    onChange={(e) =>
                       draft.change(
                         (current) => ({
                           ...current,
-                          audienceId: choice,
+                          preheader: e.target.value,
                         }),
-                        'audience',
+                        'preheader',
                       )
                     }
-                  >
-                    <Option value="" disabled>
-                      Choose an audience
-                    </Option>
-                    {audiences.data?.map((list) => (
-                      <Option key={list.id} value={list.id}>
-                        {list.name}
-                      </Option>
-                    ))}
-                  </Select>
-                  {audiences.error && (
-                    <LoadError
-                      error={audiences.error}
-                      retry={audiences.refresh}
-                    />
-                  )}
-                  {audience && (
-                    <div className="contact-total">
-                      <span>Confirmed contacts</span>
-                      <strong>{audience.subscribed}</strong>
-                    </div>
-                  )}
-                </section>
-                <section className="panel stack">
-                  <h2>Inbox details</h2>
-                  <div className="mini-envelope">
-                    <small>{settings.data?.senderName || 'LeapNews'}</small>
-                    <strong>{issue.subject || 'Untitled campaign'}</strong>
-                    <span>{issue.preheader}</span>
-                  </div>
-                  <Field
-                    label="Preview text"
-                    hint={(issue.preheader?.length ?? 0) + '/150 characters'}
-                  >
-                    <textarea
-                      rows={4}
-                      maxLength={150}
-                      value={issue.preheader ?? ''}
-                      readOnly={readOnly}
-                      onChange={(event) =>
-                        draft.change(
-                          (current) => ({
-                            ...current,
-                            preheader: event.target.value,
-                          }),
-                          'preheader',
-                        )
+                  />
+                </label>
+                <p>
+                  Personalize text with <code>{'{{first_name|there}}'}</code>,{' '}
+                  <code>{'{{last_name}}'}</code> or <code>{'{{email}}'}</code>.
+                  Preview uses a sample reader.
+                </p>
+              </section>
+              <Blocks
+                issue={issue}
+                settings={settings.data}
+                readOnly={readOnly}
+                mobile={device === 'mobile'}
+                onChange={(change, key) =>
+                  draft.change(
+                    (current) => ({
+                      ...current,
+                      content: change(current.content),
+                    }),
+                    key,
+                  )
+                }
+                onAssist={
+                  canAssist
+                    ? (id) => {
+                        setTargets((ids) =>
+                          ids.includes(id) ? [...ids] : [...ids, id],
+                        );
+                        setPane('chat');
                       }
-                    />
-                  </Field>
-                </section>
-                <details className="panel tokens">
-                  <summary>Personalization fields</summary>
-                  <p>
-                    Use a reader’s name with a fallback, for example{' '}
-                    <code>{'{{ first_name | friend }}'}</code>.
-                  </p>
-                  <ul>
-                    {['first_name', 'last_name', 'email'].map((key) => (
-                      <li key={key}>
-                        <code>{'{{ ' + key + ' }}'}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              </aside>
-            )
-          }
-        />
-      )}
-
-      {activeScreen === 'assistant' && settings.data && (
-        <Assistant
-          issue={issue}
-          settings={settings.data}
-          prepareIssue={draft.flush}
-          targets={targets}
-          readOnly={readOnly}
-          onRemoveTarget={(id) =>
-            setTargets((items) => items.filter((item) => item !== id))
-          }
-          onApply={(starting, proposal) => {
-            draft.change((current) => ({
-              ...current,
-              ...authored(reconcile(starting, proposal, current)),
-            }));
-            setNote('Assistant changes applied.');
-          }}
-        />
-      )}
-      {dialog === 'preview' && (
-        <Preview
-          issue={issue}
-          startingDevice={device}
-          onClose={() => setDialog(undefined)}
-        />
-      )}
+                    : undefined
+                }
+              />
+            </div>
+          )}
+        </div>
+        <aside className="editor-design-rail" aria-label="Design inspector">
+          <Design
+            issue={issue}
+            device={device}
+            readOnly={readOnly}
+            onChange={(patch, key) =>
+              draft.change((current) => ({ ...current, ...patch }), key)
+            }
+          />
+        </aside>
+      </div>
       {dialog === 'template' && (
         <SaveTemplate
           issue={issue}
@@ -416,7 +398,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -433,8 +415,7 @@ function SaveTemplate({
 }) {
   const action = useAction();
   const { request } = useWorkspaceApi();
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [name, setName] = useState(issue.subject.slice(0, 90));
   return (
     <Modal title="Save as template" onClose={onClose}>
       <form
@@ -442,11 +423,11 @@ function SaveTemplate({
         onSubmit={(event) => {
           event.preventDefault();
           void action.run(async () => {
-            await flush();
+            const saved = await flush();
             const template = await request<Template>('/api/templates', 'POST', {
               issueId: issue.id,
+              revision: saved.revision,
               name,
-              description,
             });
             onSaved(template.name);
           });
@@ -458,14 +439,6 @@ function SaveTemplate({
             maxLength={90}
             value={name}
             onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Field label="Description">
-          <textarea
-            rows={3}
-            maxLength={240}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
           />
         </Field>
         <Feedback error={action.error} />
@@ -482,100 +455,56 @@ function SaveTemplate({
 
 function Preview({
   issue,
-  startingDevice,
-  onClose,
+  device,
 }: {
   issue: Issue;
-  startingDevice: 'desktop' | 'mobile';
-  onClose: () => void;
+  device: 'desktop' | 'mobile';
 }) {
   const { request } = useWorkspaceApi();
-  const [device, setDevice] = useState(startingDevice);
-  const [recipient, setRecipient] = useState({
+  const recipient = {
     firstName: 'Avery',
     lastName: 'Park',
     email: 'avery@example.test',
-  });
+  };
   const result = useData(
     () =>
       request<{ html: string }>('/api/preview', 'POST', { issue, recipient }),
-    JSON.stringify({ issue, recipient }),
+    JSON.stringify(authored(issue)),
   );
+  const frame = useRef<HTMLIFrameElement>(null);
+  const observer = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => observer.current?.disconnect(), []);
   return (
-    <Modal title="Issue preview" onClose={onClose} wide>
-      <div className="stack">
-        <div className="toolbar preview-toolbar">
-          <div className="segmented" aria-label="Preview device">
-            <Button
-              variant="quiet"
-              aria-pressed={device === 'desktop'}
-              onClick={() => setDevice('desktop')}
-            >
-              <Monitor size={16} aria-hidden="true" />
-              Desktop
-            </Button>
-            <Button
-              variant="quiet"
-              aria-pressed={device === 'mobile'}
-              onClick={() => setDevice('mobile')}
-            >
-              <Smartphone size={16} aria-hidden="true" />
-              Mobile
-            </Button>
-          </div>
-          <span className="muted">
-            {device === 'desktop' ? 'Desktop width' : '390 px wide'}
-          </span>
-        </div>
-        <details className="disclosure">
-          <summary>Preview as a sample reader</summary>
-          <div className="form-grid">
-            <Field label="Sample first name">
-              <input
-                value={recipient.firstName}
-                onChange={(event) =>
-                  setRecipient({ ...recipient, firstName: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Sample last name">
-              <input
-                value={recipient.lastName}
-                onChange={(event) =>
-                  setRecipient({ ...recipient, lastName: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Sample email">
-              <input
-                type="email"
-                value={recipient.email}
-                onChange={(event) =>
-                  setRecipient({ ...recipient, email: event.target.value })
-                }
-              />
-            </Field>
-          </div>
-        </details>
-        {result.error && (
-          <LoadError error={result.error} retry={result.refresh} />
-        )}
-        {result.loading && !result.data && <Pending label="Rendering issue…" />}
-        {result.data && (
-          <div className="preview-stage">
-            <iframe
-              title={
-                device === 'desktop'
-                  ? 'Desktop email preview'
-                  : 'Mobile email preview'
-              }
-              className={'email-frame email-frame--' + device}
-              srcDoc={result.data.html}
-              sandbox=""
-            />
-          </div>
-        )}
-      </div>
-    </Modal>
+    <section
+      className="editor-preview"
+      aria-label="Issue preview"
+      data-device={device}
+    >
+      {result.error && (
+        <LoadError error={result.error} retry={result.refresh} />
+      )}
+      {!result.data && !result.error && <Pending label="Rendering issue…" />}
+      {result.data && (
+        <iframe
+          ref={frame}
+          sandbox="allow-same-origin"
+          title={
+            (device === 'mobile' ? 'Mobile' : 'Desktop') + ' email preview'
+          }
+          srcDoc={result.data.html}
+          onLoad={() => {
+            observer.current?.disconnect();
+            const element = frame.current;
+            const body = element?.contentDocument?.body;
+            if (!element || !body) return;
+            observer.current = new ResizeObserver(() => {
+              element.style.height =
+                Math.ceil(body.getBoundingClientRect().height) + 'px';
+            });
+            observer.current.observe(body);
+          }}
+        />
+      )}
+    </section>
   );
 }

@@ -39,7 +39,7 @@ test('targets several blocks from the inspector and edits the draft from a chat 
   await expect(
     page.getByRole('button', { name: 'Remove block 1 from context' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Compose', exact: true }).click();
+  await page.getByRole('button', { name: 'Canvas', exact: true }).click();
   await page
     .getByRole('button', { name: 'Details for markdown text block 2' })
     .click();

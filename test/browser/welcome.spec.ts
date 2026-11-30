@@ -198,9 +198,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await page
     .getByLabel('Markdown', { exact: true })
     .fill('Thank you for reading the print edition.');
-  await page
-    .getByRole('button', { name: 'Review & send', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Send test', exact: true }).click();
   const delivery = modal(page, 'Review & send');
   await delivery.getByRole('button', { name: 'Send now', exact: true }).click();
   await chooseOption(delivery, 'Audience', listName);
