@@ -204,6 +204,18 @@ function IssueEditor({ seed }: { seed: Issue }) {
               </button>
             ))}
         </nav>
+        <div className="editor-segment" role="group" aria-label="Canvas width">
+          {(['desktop', 'mobile'] as const).map((value) => (
+            <button
+              type="button"
+              key={value}
+              aria-pressed={device === value}
+              onClick={() => setDevice(value)}
+            >
+              {value === 'desktop' ? 'Desktop' : 'Mobile'}
+            </button>
+          ))}
+        </div>
         {!readOnly && (
           <div className="row-actions">
             <IconButton
@@ -260,7 +272,6 @@ function IssueEditor({ seed }: { seed: Issue }) {
                 issue={issue}
                 readOnly={readOnly}
                 device={device}
-                onDevice={setDevice}
                 onChange={(patch, key) =>
                   draft.change((current) => ({ ...current, ...patch }), key)
                 }

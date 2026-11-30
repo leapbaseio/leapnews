@@ -155,20 +155,20 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   ).toEqual(image);
 
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await page.getByLabel('Issue background', { exact: true }).fill('#fffbeb');
-  await page.getByLabel('Display size', { exact: true }).fill('52');
+  await page.getByLabel('Background', { exact: true }).fill('#fffbeb');
+  await page.getByLabel('Title size', { exact: true }).fill('52');
   await expect(
     page
       .getByRole('region', { name: 'Message canvas' })
       .getByLabel('Message heading'),
   ).toHaveCSS('font-size', '52px');
   await page.getByRole('button', { name: 'Mobile', exact: true }).click();
-  await page.getByLabel('Display size', { exact: true }).fill('32');
+  await page.getByLabel('Title size', { exact: true }).fill('32');
   await page.getByLabel('Body size', { exact: true }).fill('999');
   await expect(
     page.getByText('Enter a value between 11 and 32.'),
   ).toBeVisible();
-  await page.getByRole('heading', { name: 'Basic controls' }).click();
+  await page.getByRole('heading', { name: 'Typography' }).click();
   await expect(page.getByLabel('Body size', { exact: true })).not.toHaveValue(
     '999',
   );
@@ -280,10 +280,10 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await expect(
-    page.getByLabel('Issue background', { exact: true }),
-  ).toHaveValue('#fffbeb');
-  await expect(page.getByLabel('Display size', { exact: true })).toHaveValue(
+  await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
+    '#fffbeb',
+  );
+  await expect(page.getByLabel('Title size', { exact: true })).toHaveValue(
     '52',
   );
   await openSection(page, 'Templates');
@@ -301,9 +301,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openBlock(page, 'Markdown text');
   await expect(markdown).toHaveValue(body);
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await expect(
-    page.getByLabel('Issue background', { exact: true }),
-  ).toHaveValue('#fffbeb');
+  await expect(page.getByLabel('Background', { exact: true })).toHaveValue(
+    '#fffbeb',
+  );
   await page.goForward();
   await expect(
     page.getByRole('heading', { name: 'Templates', exact: true }),
@@ -493,10 +493,10 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   await expect(
     design.getByRole('button', { name: 'Mobile', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await chooseOption(design, 'Heading typeface', 'Sans serif');
-  await chooseOption(design, 'Body typeface', 'Monospace');
+  await chooseOption(design, 'Heading font', 'Sans serif');
+  await chooseOption(design, 'Body font', 'Monospace');
   await design
-    .getByRole('spinbutton', { name: 'Display size', exact: true })
+    .getByRole('spinbutton', { name: 'Title size', exact: true })
     .fill('36');
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),

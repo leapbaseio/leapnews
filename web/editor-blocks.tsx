@@ -1,4 +1,4 @@
-import { NumberInput } from './input-controls';
+import { NumberField, ColorField } from './editor-fields';
 import { Select, Option } from './select';
 import {
   useEffect,
@@ -716,104 +716,6 @@ function InsertButton({
     </div>
   );
 }
-export function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  onChange,
-  readOnly = false,
-}: {
-  label: string;
-  value?: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number | undefined) => void;
-  readOnly?: boolean;
-}) {
-  const [editing, setEditing] = useState<string>();
-  const reset = () => setEditing(undefined);
-  const valid = (input: string) =>
-    input !== '' &&
-    Number.isFinite(Number(input)) &&
-    Number(input) >= min &&
-    Number(input) <= max;
-  return (
-    <Field
-      label={label}
-      hint={
-        editing !== undefined && editing !== '' && !valid(editing)
-          ? 'Enter a value between ' + min + ' and ' + max + '.'
-          : undefined
-      }
-    >
-      <NumberInput
-        label={label}
-
-        value={editing ?? value ?? ''}
-        readOnly={readOnly}
-        min={min}
-        max={max}
-        step={step}
-        onBlur={() => {
-          if (editing === '') onChange(undefined);
-          reset();
-        }}
-        onValueChange={(input) => {
-          setEditing(input);
-          if (valid(input)) onChange(Number(input));
-        }}
-      />
-    </Field>
-  );
-}
-
-export function ColorField({
-  label,
-  value,
-  onChange,
-  required = false,
-  fallback,
-  disabled = false,
-}: {
-  label: string;
-  value?: string;
-  onChange: (value: string | undefined) => void;
-  required?: boolean;
-  fallback?: string;
-  disabled?: boolean;
-}) {
-  const [editing, setEditing] = useState<string>();
-  const valid = (input: string) => /^#[\da-f]{6}$/i.test(input);
-  return (
-    <Field
-      label={label}
-      hint={
-        editing && !valid(editing)
-          ? 'Use a six-digit hex color, such as #26211d.'
-          : undefined
-      }
-    >
-      <input
-        className="color-text"
-        type="text"
-        disabled={disabled}
-        value={editing ?? value ?? ''}
-        placeholder={fallback ?? (required ? '#26211d' : 'Inherit')}
-        onBlur={() => setEditing(undefined)}
-        onChange={(event) => {
-          const input = event.target.value;
-          setEditing(input);
-          if (valid(input) || (!required && !input))
-            onChange(input || undefined);
-        }}
-      />
-    </Field>
-  );
-}
-
 function ImageUpload({
   label,
   onUploaded,

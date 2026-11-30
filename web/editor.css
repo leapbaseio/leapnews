@@ -300,3 +300,143 @@ textarea.canvas-masthead::placeholder {
     padding: 10px 11px;
   }
 }
+.design-panel {
+  background: var(--sheet);
+  min-width: 0;
+}
+.design-navigation {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--sheet);
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.design-navigation input {
+  width: 100%;
+}
+.editor-segment {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  padding: 3px;
+  background: var(--inset);
+  gap: 2px;
+}
+.editor-segment button {
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 10px;
+  min-height: 28px;
+  font: inherit;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.editor-segment button[aria-pressed='true'] {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.design-navigation .editor-segment button {
+  flex: 1;
+}
+.design-groups {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 16px;
+  display: grid;
+  gap: 23px;
+}
+.design-groups h3 {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 10px;
+  font-weight: 550;
+}
+.design-row {
+  min-width: 0;
+  padding: 5px 0;
+}
+.design-row .field,
+.design-row .design-switch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.design-row .field :is(label, span):first-child {
+  font-weight: 450;
+}
+.design-row .field > small {
+  grid-column: 1/-1;
+}
+.design-row .choice-trigger {
+  max-width: 132px;
+}
+.design-row .number-field {
+  width: 78px;
+}
+.design-row :is(input, .choice-trigger) {
+  min-height: 30px;
+}
+.design-row .color-text {
+  width: 100px;
+}
+.editor-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 118px;
+  padding: 3px 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--control);
+}
+.editor-color input {
+  border: 0;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  padding: 2px;
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+  min-height: 20px;
+}
+.editor-color:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.editor-color-swatch {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 4px;
+  border: 1px solid var(--rule-strong);
+  cursor: pointer;
+}
+.editor-color-picker {
+  padding: 12px;
+  width: 190px;
+}
+.editor-color-picker .react-aria-ColorArea {
+  height: 130px;
+  border-radius: 4px;
+}
+.editor-color-picker .react-aria-SliderTrack {
+  margin-top: 12px;
+  height: 12px;
+  border-radius: 6px;
+}
+.editor-color-picker .react-aria-ColorThumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 100%;
+  box-shadow: 0 0 0 1px #333;
+}
