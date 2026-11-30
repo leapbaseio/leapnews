@@ -19,8 +19,18 @@
       "database_id": "00000000-0000-0000-0000-000000000001",
       "migrations_dir": "../../migrations",
     },
+    {
+      "binding": "WS_NORTH_DB",
+      "database_name": "leapnews-tests-north",
+      "database_id": "00000000-0000-0000-0000-000000000002",
+      "migrations_dir": "../../migrations",
+    },
   ],
   "r2_buckets": [
+    {
+      "binding": "WS_NORTH_IMAGES",
+      "bucket_name": "leapnews-tests-north-images",
+    },
     {
       "binding": "IMAGES",
       "bucket_name": "leapnews-tests-images",

@@ -10,6 +10,7 @@ export interface Bindings {
   GITHUB_SOURCES_PRIVATE_KEY?: string;
   MAIL_MODE?: string;
   RESEND_API_KEY?: string;
+  RESEND_SENDER_DOMAINS?: string;
   RESEND_WEBHOOK_SECRET?: string;
   PUBLIC_ORIGIN?: string;
   BETTER_AUTH_SECRET?: string;
@@ -20,5 +21,5 @@ export interface Bindings {
 }
 export type AppEnv = {
   Bindings: Bindings;
-  Variables: { operator: StudioOperator };
+  Variables: { operator: StudioOperator; workspaceId: string };
 };

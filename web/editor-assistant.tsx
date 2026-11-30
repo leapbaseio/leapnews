@@ -1,7 +1,8 @@
+import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { GitHubSource, Issue, Settings } from '../shared/model';
-import { api, localPath, request } from './api';
+import { localPath, useWorkspaceApi } from './api';
 import {
   Button,
   Feedback,
@@ -49,6 +50,7 @@ export function Assistant({
   onUndo: () => void;
   undoable: boolean;
 }) {
+  const { api, request } = useWorkspaceApi();
   const history = useData(
     () => api<Reply[]>('/api/issues/' + localPath(issue.id) + '/assistant'),
     issue.id,
@@ -158,19 +160,14 @@ export function Assistant({
             });
           }}
         >
-          <Field label="Request type">
-            <select
-              value={mode}
-              onChange={(event) => setMode(event.target.value)}
-            >
-              <option value="">Choose from prompt</option>
-              <option value="draft">Draft an issue</option>
-              <option value="rewrite">Revise copy</option>
-              <option value="design">Adjust design</option>
-              <option value="subject">Suggest a subject</option>
-              <option value="preheader">Write preview text</option>
-            </select>
-          </Field>
+          <Select label="Request type" value={mode} onChange={setMode}>
+            <Option value="">Choose from prompt</Option>
+            <Option value="draft">Draft an issue</Option>
+            <Option value="rewrite">Revise copy</Option>
+            <Option value="design">Adjust design</Option>
+            <Option value="subject">Suggest a subject</Option>
+            <Option value="preheader">Write preview text</Option>
+          </Select>
           {issue.content.blocks.length > 0 && (
             <fieldset className="plain-fieldset stack" disabled={disabled}>
               <legend>Blocks to edit</legend>
@@ -233,6 +230,7 @@ export function Assistant({
               <label className="check">
                 <input
                   type="checkbox"
+                  role="switch"
                   checked={includeGitHub}
                   disabled={disabled}
                   onChange={(event) => setIncludeGitHub(event.target.checked)}
@@ -265,6 +263,7 @@ export function Assistant({
               <label className="check">
                 <input
                   type="checkbox"
+                  role="switch"
                   checked={insertImage}
                   disabled={disabled}
                   onChange={(event) => setInsertImage(event.target.checked)}

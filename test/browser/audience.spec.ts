@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type { Member } from '../../shared/model';
 import {
+  chooseOption,
+  selectControl,
   closeModal,
   createAudience,
   modal,
@@ -22,7 +24,7 @@ test('maps two CSV files, retains consent evidence, exports confirmed and withdr
   const needsProof = 'pending-' + runId + '@example.test';
   const withdrawn = 'withdrawn-' + runId + '@example.test';
   const evidence = 'Reader signed "yes";\ncard scanned in April.';
-  const membersPath = '/api/audiences/' + id + '/members';
+  const membersPath = '/api/w/default/audiences/' + id + '/members';
   await expect(
     page.getByRole('heading', { name: 'No members in this audience' }),
   ).toBeVisible();
@@ -49,23 +51,19 @@ test('maps two CSV files, retains consent evidence, exports confirmed and withdr
       ),
     },
   ]);
-  const file = csv.getByLabel('File to review');
-  await expect(file.locator('option')).toHaveCount(2);
+  const file = selectControl(csv, 'File to review');
+  await file.click();
+  await expect(csv.getByRole('option')).toHaveCount(2);
+  await page.keyboard.press('Escape');
   await expect(
     csv.getByRole('button', { name: 'Import this file' }),
   ).toBeDisabled();
-  await csv.getByLabel('Email column', { exact: true }).selectOption('Mailbox');
-  await csv
-    .getByLabel('First name column', { exact: true })
-    .selectOption('Given');
-  await csv
-    .getByLabel('Status column', { exact: true })
-    .selectOption('Setting');
-  await csv
-    .getByLabel('Consent evidence column', { exact: true })
-    .selectOption('Notes');
+  await chooseOption(csv, 'Email column', 'Mailbox');
+  await chooseOption(csv, 'First name column', 'Given');
+  await chooseOption(csv, 'Status column', 'Setting');
+  await chooseOption(csv, 'Consent evidence column', 'Notes');
   await csv.getByText('Map status values').click();
-  await csv.getByLabel('When status is “yes”').selectOption('subscribed');
+  await chooseOption(csv, 'When status is “yes”', 'Confirmed');
   await csv.getByRole('button', { name: 'Preview mapped rows' }).click();
   await expect(csv.getByText('Preview updated.')).toBeVisible();
   await csv.getByText('Preview row notes (2)', { exact: true }).click();
@@ -80,10 +78,12 @@ test('maps two CSV files, retains consent evidence, exports confirmed and withdr
   await expect(
     csv.getByRole('heading', { name: 'Import outcome' }),
   ).toBeVisible();
-  await expect(file.locator('option:checked')).toHaveText(
-    'paper-cards.csv · 3/3 imported',
+  await expect(file).toHaveText('paper-cards.csv · 3/3 imported');
+  await chooseOption(
+    csv,
+    'File to review',
+    'past-withdrawals.tsv · 1/1 imported',
   );
-  await file.selectOption({ label: 'past-withdrawals.tsv · 1/1 imported' });
   await expect(
     csv.getByRole('heading', { name: 'Import outcome' }),
   ).toBeVisible();
@@ -139,9 +139,12 @@ test('browses and filters members past the first 200 results', async ({
     (_, index) =>
       `member-${String(index + 1).padStart(3, '0')}@example.test,${index >= 200 ? 'unsubscribed' : 'pending'}`,
   );
-  const seeded = await request.post('/api/audiences/' + id + '/import', {
-    data: { csv: 'email,status\n' + rows.join('\n') },
-  });
+  const seeded = await request.post(
+    '/api/w/default/audiences/' + id + '/import',
+    {
+      data: { csv: 'email,status\n' + rows.join('\n') },
+    },
+  );
   expect(seeded.ok()).toBeTruthy();
   await page.reload();
 
@@ -164,9 +167,7 @@ test('browses and filters members past the first 200 results', async ({
   await expect(
     page.getByRole('button', { name: 'member-181@example.test', exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole('combobox', { name: 'Filter member status' })
-    .selectOption('unsubscribed');
+  await chooseOption(page, 'Filter member status', 'Unsubscribed');
   await expect(
     page.getByRole('button', { name: 'member-201@example.test', exact: true }),
   ).toBeVisible();
@@ -208,7 +209,10 @@ test('mounts the signup widget in a legacy host and keeps that audience when the
       frame.getByRole('heading', { name: 'Check your inbox' }),
     ).toBeVisible();
     expect(
-      await readApi<Member[]>(request, '/api/audiences/' + id + '/members'),
+      await readApi<Member[]>(
+        request,
+        '/api/w/default/audiences/' + id + '/members',
+      ),
     ).toEqual([
       expect.objectContaining({ email, firstName: 'Ida', status: 'pending' }),
     ]);
@@ -234,9 +238,7 @@ test('previews and imports a CSV larger than 5,000 rows and two million characte
     mimeType: 'text/csv',
     buffer: Buffer.from('email,status,padding\n' + rows.join('\n')),
   });
-  await expect(dialog.getByLabel('Email column', { exact: true })).toHaveValue(
-    'email',
-  );
+  await expect(selectControl(dialog, 'Email column')).toHaveText('email');
   await dialog.getByRole('button', { name: 'Preview mapped rows' }).click();
   await expect(dialog.getByText('Preview updated.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Import this file' }).click();
@@ -245,7 +247,7 @@ test('previews and imports a CSV larger than 5,000 rows and two million characte
   ).toBeVisible({ timeout: 30_000 });
   const last = await readApi<Member[]>(
     request,
-    '/api/audiences/' + id + '/members?q=csv-large-5000',
+    '/api/w/default/audiences/' + id + '/members?q=csv-large-5000',
   );
   expect(last.map((member) => member.email)).toEqual([
     'csv-large-5000@example.test',

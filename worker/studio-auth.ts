@@ -1,15 +1,19 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
+import { organization } from 'better-auth/plugins/organization';
+import { memberAc, ownerAc } from 'better-auth/plugins/organization/access';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings, StudioOperator } from './env';
-import { getSettings } from './core/store';
+import type { StudioWorkspace } from '../shared/model';
+import { workspaceBindings, withWorkspace } from './workspace';
 import { escapeHtml } from './core/render';
 import { normalizeEmail, validEmail } from './core/values';
 import {
   publicationOrigin,
   reserveResendSlot,
-  sendViaResend,
+  sendStudioMail,
 } from './provider/resend';
 
 const accessWindow = 24 * 60 * 60 * 1000;
@@ -20,14 +24,55 @@ const entryPoints = new Set(['/api/studio/sign-in', '/api/studio/confirm']);
 export const studioAuthPublic = (path: string) =>
   authPages.has(path) || entryPoints.has(path);
 
-function permitted(db: D1Database, email: string, now = Date.now()) {
+function permitted(db: D1Database, email: string) {
   return db
     .prepare(
-      `SELECT email,role,joined_at FROM studio_members WHERE email=?
-    AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?)`,
+      `SELECT 1 FROM member JOIN user ON user.id=member.userId WHERE user.email=? COLLATE NOCASE
+     UNION ALL
+     SELECT 1 FROM invitation WHERE email=? AND status='pending' AND expiresAt>? LIMIT 1`,
     )
-    .bind(email, now)
-    .first<StudioOperator & { joined_at: number | null }>();
+    .bind(email, email, new Date().toISOString())
+    .first();
+}
+
+// Accept invitations for this verified mailbox in one D1 transaction. Multiple
+// tabs may arrive together. The session's activeOrganizationId is never needed.
+async function claimInvitations(
+  db: D1Database,
+  account: { id: string; email: string },
+) {
+  const now = new Date().toISOString();
+  const pending = "email=? AND status='pending' AND expiresAt>?";
+  if (
+    !(await db
+      .prepare(`SELECT 1 FROM invitation WHERE ${pending} LIMIT 1`)
+      .bind(account.email, now)
+      .first())
+  )
+    return;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO member(id,organizationId,userId,role,createdAt)
+      SELECT lower(hex(randomblob(16))),organizationId,?,role,? FROM invitation WHERE ${pending}
+      ON CONFLICT(organizationId,userId) DO NOTHING`,
+      )
+      .bind(account.id, now, account.email, now),
+    db
+      .prepare(`UPDATE invitation SET status='accepted' WHERE ${pending}`)
+      .bind(account.email, now),
+  ]);
+}
+
+async function publicationName(env: Bindings, id: string): Promise<string> {
+  const name = await workspaceBindings(env, id)
+    .DB.prepare('SELECT publication FROM settings WHERE id=1')
+    .first<string>('publication');
+  if (!name)
+    throw new HTTPException(503, {
+      message: 'Publication settings are unavailable.',
+    });
+  return name;
 }
 
 function studioAuth(env: Bindings) {
@@ -68,6 +113,12 @@ function studioAuth(env: Bindings) {
       },
     },
     plugins: [
+      organization({
+        allowUserToCreateOrganization: false,
+        roles: { owner: ownerAc, editor: memberAc },
+        invitationExpiresIn: accessWindow / 1000,
+        requireEmailVerificationOnInvitation: true,
+      }),
       magicLink({
         expiresIn: linkMinutes * 60,
         storeToken: 'hashed',
@@ -88,7 +139,7 @@ function studioAuth(env: Bindings) {
             : 'Your LeapNews sign-in code';
           const action = invite ? 'Join the studio' : 'Open sign-in';
           const publication = invite
-            ? (await getSettings(env.DB)).publication
+            ? await publicationName(env, String(metadata?.workspaceId))
             : '';
           const html =
             '<p>' +
@@ -106,7 +157,7 @@ function studioAuth(env: Bindings) {
             ' minutes. You can request a new code from the studio sign-in page while your invitation is active.</p>';
           if (await reserveResendSlot(env.DB))
             throw new Error('Studio email is temporarily busy.');
-          const result = await sendViaResend(
+          const result = await sendStudioMail(
             env.DB,
             {
               subject,
@@ -126,25 +177,22 @@ function studioAuth(env: Bindings) {
 export async function signedInOperator(
   env: Bindings,
   headers: Headers,
+  workspaceId?: string,
 ): Promise<StudioOperator | null> {
   if (!headers.has('Cookie')) return null;
   const session = await studioAuth(env).api.getSession({ headers });
   if (!session?.user.emailVerified) return null;
-  const now = Date.now();
-  const operator = await permitted(env.DB, session.user.email, now);
-  if (!operator) return null;
-  const membership =
-    operator.joined_at != null
-      ? { email: operator.email, role: operator.role }
-      : await env.DB.prepare(
-          `UPDATE studio_members SET joined_at=coalesce(joined_at, ?),expires_at=NULL
-    WHERE email=? AND (role='owner' OR joined_at IS NOT NULL OR expires_at>?) RETURNING email,role`,
-        )
-          .bind(now, operator.email, now)
-          .first<StudioOperator>();
+  await claimInvitations(env.DB, session.user);
+  const membership = await env.DB.prepare(
+    `SELECT role FROM member WHERE userId=? ${workspaceId === undefined ? '' : 'AND organizationId=?'}
+     ORDER BY (organizationId='default') DESC,organizationId LIMIT 1`,
+  )
+    .bind(session.user.id, ...(workspaceId === undefined ? [] : [workspaceId]))
+    .first<StudioOperator['role']>('role');
   return (
     membership && {
-      ...membership,
+      email: session.user.email,
+      role: membership,
       ...(session.user.name && { name: session.user.name }),
     }
   );
@@ -299,14 +347,36 @@ studioAccounts.patch('/api/studio/profile', async (c) => {
   return Response.json({ email, role, ...(name && { name }) }, { headers });
 });
 
+studioAccounts.get('/api/studio/workspaces', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT organization.id,organization.name AS publication,member.role FROM member
+     JOIN organization ON organization.id=member.organizationId JOIN user ON user.id=member.userId
+     WHERE user.email=? ORDER BY (organizationId='default') DESC,organizationId`,
+  )
+    .bind(c.get('operator').email)
+    .all<StudioWorkspace>();
+  return c.json(
+    await Promise.all(
+      results.map(async (workspace) => ({
+        ...workspace,
+        publication: await publicationName(c.env, workspace.id).catch(
+          () => workspace.publication,
+        ),
+      })),
+    ),
+  );
+});
+
 studioAccounts.get('/api/studio/team', async (c) => {
   owner(c.get('operator'));
   const { results } = await c.env.DB.prepare(
-    `SELECT email,role,
-    CASE WHEN joined_at IS NOT NULL THEN 'active' WHEN expires_at<=? THEN 'expired' ELSE 'invited' END AS status
-    FROM studio_members ORDER BY role DESC, email`,
+    `SELECT user.email,member.role,CASE WHEN user.emailVerified=1 THEN 'active' ELSE 'invited' END AS status
+     FROM member JOIN user ON user.id=member.userId WHERE organizationId=?
+     UNION ALL
+     SELECT email,role,CASE WHEN expiresAt<=? THEN 'expired' ELSE 'invited' END FROM invitation
+     WHERE organizationId=? AND status='pending' ORDER BY role DESC,email`,
   )
-    .bind(Date.now())
+    .bind(c.get('workspaceId'), new Date().toISOString(), c.get('workspaceId'))
     .all();
   return c.json(results);
 });
@@ -318,8 +388,15 @@ studioAccounts.post('/api/studio/team', async (c) => {
   if (!validEmail(email))
     return c.json({ error: 'Enter a valid email address.' }, 400);
   const db = c.env.DB;
-  const now = Date.now();
-  if (!(await underLimit(db, 'invite:' + (await keyFor(email)), 1, 60_000))) {
+  const workspaceId = c.get('workspaceId');
+  if (
+    !(await underLimit(
+      db,
+      'invite:' + workspaceId + ':' + (await keyFor(email)),
+      1,
+      60_000,
+    ))
+  ) {
     return c.json(
       { error: 'Wait a minute before resending this invitation.' },
       429,
@@ -330,21 +407,41 @@ studioAccounts.post('/api/studio/team', async (c) => {
       { error: 'Wait a minute before sending more invitations.' },
       429,
     );
-  const result = await db
+  // The plugin resends current invitations. Retire expired ones before reissuing.
+  await db
     .prepare(
-      `INSERT INTO studio_members(email,role,invited_at,expires_at) VALUES(?,'editor',?,?)
-    ON CONFLICT(email) DO UPDATE SET invited_at=excluded.invited_at,expires_at=excluded.expires_at
-    WHERE role='editor' AND joined_at IS NULL`,
+      "UPDATE invitation SET status='canceled' WHERE organizationId=? AND email=? AND status='pending' AND expiresAt<=?",
     )
-    .bind(email, now, now + accessWindow)
+    .bind(workspaceId, email, new Date().toISOString())
     .run();
-  if (!result.meta.changes)
-    return c.json({ error: 'This person already has studio access.' }, 409);
   try {
-    await studioAuth(c.env).api.signInMagicLink({
-      body: { email, metadata: { invitation: true } },
+    await studioAuth(c.env).api.createInvitation({
       headers: c.req.raw.headers,
+      body: {
+        organizationId: workspaceId,
+        email,
+        role: 'editor',
+        resend: true,
+      },
     });
+  } catch (error) {
+    if (error instanceof APIError && error.statusCode < 500) {
+      if (error.body?.code === 'USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION')
+        return c.json({ error: 'This person already has studio access.' }, 409);
+      return c.json(
+        { error: 'The invitation could not be created.' },
+        error.statusCode === 403 ? 403 : 400,
+      );
+    }
+    throw error;
+  }
+  try {
+    await withWorkspace(c.env, 'default', () =>
+      studioAuth(c.env).api.signInMagicLink({
+        body: { email, metadata: { invitation: true, workspaceId } },
+        headers: c.req.raw.headers,
+      }),
+    );
   } catch {
     return c.json(
       {
@@ -360,15 +457,43 @@ studioAccounts.post('/api/studio/team', async (c) => {
 studioAccounts.delete('/api/studio/team/:email', async (c) => {
   owner(c.get('operator'));
   const email = normalizeEmail(c.req.param('email'));
-  const [removed] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      "DELETE FROM studio_members WHERE email=? AND role='editor'",
-    ).bind(email),
-    c.env.DB.prepare(
-      'DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE email=?) AND NOT EXISTS (SELECT 1 FROM studio_members WHERE email=?)',
-    ).bind(email, email),
-  ]);
-  if (!removed.meta.changes)
+  const workspaceId = c.get('workspaceId');
+  const { DB: db } = c.env;
+  const auth = studioAuth(c.env);
+  const headers = c.req.raw.headers;
+  const invitation = await db
+    .prepare(
+      "SELECT id FROM invitation WHERE organizationId=? AND email=? AND status='pending'",
+    )
+    .bind(workspaceId, email)
+    .first<string>('id');
+  if (invitation)
+    await auth.api.cancelInvitation({
+      headers,
+      body: { invitationId: invitation },
+    });
+  // An invite could have been accepted as the owner canceled it. Resolve the
+  // current membership after cancellation, then revoke any resulting editor seat.
+  const member = await db
+    .prepare(
+      "SELECT member.id FROM member JOIN user ON user.id=member.userId WHERE organizationId=? AND user.email=? COLLATE NOCASE AND role='editor'",
+    )
+    .bind(workspaceId, email)
+    .first<string>('id');
+  if (member)
+    await auth.api.removeMember({
+      headers,
+      body: { organizationId: workspaceId, memberIdOrEmail: member },
+    });
+  if (!member && !invitation)
     return c.json({ error: 'That teammate could not be removed.' }, 404);
+  await db
+    .prepare(
+      `DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE email=? COLLATE NOCASE)
+    AND NOT EXISTS(SELECT 1 FROM member WHERE member.userId=session.userId)
+    AND NOT EXISTS(SELECT 1 FROM invitation WHERE email=? AND status='pending' AND expiresAt>?)`,
+    )
+    .bind(email, email, new Date().toISOString())
+    .run();
   return c.json({ ok: true });
 });

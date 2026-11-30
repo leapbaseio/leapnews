@@ -1,3 +1,5 @@
+import { NumberInput } from './input-controls';
+import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import {
   Archive,
@@ -16,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { Flow, FlowStep, Issue } from '../shared/model';
 import { useStudioData } from './studio-data';
-import { api, dateLabel, getIssue, localPath, request } from './api';
+import { dateLabel, localPath, useWorkspaceApi } from './api';
 import { flowPath, issuePath, usePageTitle } from './publication';
 import {
   AddButton,
@@ -33,7 +35,7 @@ import {
   PageHeading,
   Pending,
   Stats,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
@@ -56,6 +58,7 @@ type FlowEvent = {
 const pathFor = (id: string) => '/api/flows/' + localPath(id);
 
 export function Automations() {
+  const { api } = useWorkspaceApi();
   const flows = useData(() => api<StudioFlow[]>('/api/flows'));
   const audiences = useStudioData('audiences');
   const [starting, setStarting] = useState(false);
@@ -68,7 +71,9 @@ export function Automations() {
         }
       />
       {flows.error && <LoadError error={flows.error} retry={flows.refresh} />}
-      {flows.loading && !flows.data && <Pending label="Loading automations…" />}
+      {flows.loading && !flows.data?.length && (
+        <Pending label="Loading automations…" />
+      )}
       {flows.data?.length ? (
         <div className="table-wrap">
           <table>
@@ -104,13 +109,13 @@ export function Automations() {
           </table>
         </div>
       ) : (
-        flows.data && (
+        flows.data &&
+        !flows.loading &&
+        !flows.error && (
           <Empty
-            title="Your first welcome flow"
-            description="Start with a blank sequence or a three-email welcome series."
-          >
-            <AddButton onClick={() => setStarting(true)}>New flow</AddButton>
-          </Empty>
+            title="No welcome flows yet"
+            description="Choose “New flow” to start with a blank sequence or a three-email welcome series."
+          />
         )
       )}
       {starting && <NewFlow onClose={() => setStarting(false)} />}
@@ -119,6 +124,8 @@ export function Automations() {
 }
 
 function NewFlow({ onClose }: { onClose: () => void }) {
+  const { request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const audiences = useStudioData('audiences');
   const action = useAction();
   const [name, setName] = useState('');
@@ -149,39 +156,33 @@ function NewFlow({ onClose }: { onClose: () => void }) {
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
-        <Field label="Audience">
-          <select
-            value={audience || audiences.data?.[0]?.id || ''}
-            onChange={(event) => setAudience(event.target.value)}
-          >
-            {audiences.data?.map((list) => (
-              <option value={list.id} key={list.id}>
-                {list.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <Select
+          label="Audience"
+          value={audience || audiences.data?.[0]?.id || ''}
+          onChange={setAudience}
+        >
+          {audiences.data?.map((list) => (
+            <Option value={list.id} key={list.id}>
+              {list.name}
+            </Option>
+          ))}
+        </Select>
         {audiences.error && (
           <LoadError error={audiences.error} retry={audiences.refresh} />
         )}
-        <Field
+        <Select
           label="Starting flow"
           hint={
             starter === 'welcome'
               ? 'Three ready emails on days 0, 3, and 7. Review the copy before activating.'
               : 'A confirmation trigger and an End step.'
           }
+          value={starter}
+          onChange={(choice) => setStarter(choice as 'welcome' | 'blank')}
         >
-          <select
-            value={starter}
-            onChange={(event) =>
-              setStarter(event.target.value as 'welcome' | 'blank')
-            }
-          >
-            <option value="welcome">Welcome series</option>
-            <option value="blank">Blank flow</option>
-          </select>
-        </Field>
+          <Option value="welcome">Welcome series</Option>
+          <Option value="blank">Blank flow</Option>
+        </Select>
         <Feedback error={action.error} />
         <div className="actions">
           <Button onClick={onClose}>Cancel</Button>
@@ -198,6 +199,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
 }
 
 export function FlowEditor({ id }: { id: string }) {
+  const { api, request } = useWorkspaceApi();
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
   const activity = useData(() => api<FlowEvent[]>(address + '/activity'), id);
@@ -503,26 +505,23 @@ export function FlowEditor({ id }: { id: string }) {
                 onChange={(event) => setName(event.target.value)}
               />
             </Field>
-            <Field
+            <Select
               label="Audience"
               hint={
                 flow.enrolled > 0
                   ? 'The audience is locked after the first enrollment.'
                   : undefined
               }
+              value={audience}
+              disabled={frozen || flow.enrolled > 0}
+              onChange={setAudience}
             >
-              <select
-                value={audience}
-                disabled={frozen || flow.enrolled > 0}
-                onChange={(event) => setAudience(event.target.value)}
-              >
-                {audiences.data?.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+              {audiences.data?.map((item) => (
+                <Option value={item.id} key={item.id}>
+                  {item.name}
+                </Option>
+              ))}
+            </Select>
             <div>
               <Button type="submit" disabled={frozen || action.busy}>
                 Save flow settings
@@ -648,6 +647,7 @@ function duration(minutes: number) {
 }
 
 function StepEmail({ step }: { step: Step }) {
+  const { getIssue } = useWorkspaceApi();
   const issue = useData<Issue>(
     () => getIssue(step.issueId ?? ''),
     step.issueId,
@@ -714,39 +714,36 @@ function StepModal({
         }}
       >
         {initial === undefined && (
-          <Field label="Step type">
-            <select
-              value={kind}
-              onChange={(event) =>
-                setKind(event.target.value as 'email' | 'delay')
-              }
-            >
-              <option value="email">Email</option>
-              <option value="delay">Wait</option>
-            </select>
-          </Field>
+          <Select
+            label="Step type"
+            value={kind}
+            onChange={(choice) => setKind(choice as 'email' | 'delay')}
+          >
+            <Option value="email">Email</Option>
+            <Option value="delay">Wait</Option>
+          </Select>
         )}
         {kind === 'delay' && (
           <div className="form-grid">
             <Field label="Wait length">
-              <input
+              <NumberInput
+                label="Wait length"
                 required
                 min={1}
-                type="number"
+
                 value={length}
-                onChange={(event) => setLength(event.target.value)}
+                onValueChange={setLength}
               />
             </Field>
-            <Field label="Time unit">
-              <select
-                value={unit}
-                onChange={(event) => setUnit(Number(event.target.value))}
-              >
-                <option value={1}>Minutes</option>
-                <option value={60}>Hours</option>
-                <option value={1440}>Days</option>
-              </select>
-            </Field>
+            <Select
+              label="Time unit"
+              value={unit}
+              onChange={(choice) => setUnit(Number(choice))}
+            >
+              <Option value={1}>Minutes</Option>
+              <Option value={60}>Hours</Option>
+              <Option value={1440}>Days</Option>
+            </Select>
           </div>
         )}
         <Feedback error={action.error} />

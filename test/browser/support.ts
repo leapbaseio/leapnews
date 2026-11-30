@@ -65,6 +65,20 @@ export async function saveIssue(page: Page) {
   ).toBeVisible();
 }
 
+export function selectControl(scope: Page | Locator, label: string) {
+  return scope.getByRole('button', { name: new RegExp(label + '$') });
+}
+
+export async function chooseOption(
+  scope: Page | Locator,
+  label: string,
+  option: string,
+) {
+  await selectControl(scope, label).click();
+  const page = 'page' in scope ? scope.page() : scope;
+  await page.getByRole('option', { name: option, exact: true }).click();
+}
+
 export async function createAudience(page: Page, name: string) {
   await openSection(page, 'Audience');
   await page
@@ -74,9 +88,8 @@ export async function createAudience(page: Page, name: string) {
   const dialog = modal(page, 'New audience');
   await dialog.getByLabel('Audience name').fill(name);
   await dialog.getByRole('button', { name: 'Create audience' }).click();
-  const selected = page.getByLabel('Selected audience');
-  await expect(selected.locator('option:checked')).toHaveText(name);
-  return selected.inputValue();
+  await expect(selectControl(page, 'Selected audience')).toHaveText(name);
+  return new URL(page.url()).searchParams.get('list')!;
 }
 
 export async function readApi<T>(
@@ -130,7 +143,7 @@ export async function messageFor(
 }
 
 export async function connectedSettings(page: Page, repo?: string) {
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/w/default/settings', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,

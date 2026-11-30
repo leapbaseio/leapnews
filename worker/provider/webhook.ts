@@ -1,3 +1,4 @@
+import { currentWorkspace } from '../workspace';
 import { Webhook } from 'standardwebhooks';
 import { HTTPException } from 'hono/http-exception';
 import { recordEvent } from '../delivery/events';
@@ -52,9 +53,20 @@ export async function resendWebhook(db: D1Database, request: Request) {
   const receipt = event.data?.email_id;
   if (!type || !receipt) return { ignored: true };
   const tags = event.data?.tags;
-  const tag = Array.isArray(tags)
-    ? tags.find((t) => t.name === 'delivery')?.value
-    : tags?.delivery;
+  const readTag = (name: string) =>
+    Array.isArray(tags)
+      ? tags.find((t) => t.name === name)?.value
+      : tags?.[name];
+  const workspace = currentWorkspace()?.id ?? 'default';
+  const taggedWorkspace = readTag('workspace');
+  if (taggedWorkspace !== undefined && taggedWorkspace !== workspace)
+    return { ignored: true };
+  // Shared Resend teams send each endpoint events for the whole team. Only reconcile
+  // a missing receipt by delivery tag when the sending workspace also matches.
+  const tag =
+    (taggedWorkspace ?? 'default') === workspace
+      ? readTag('delivery')
+      : undefined;
   const now = new Date().toISOString();
   const date = new Date(event.created_at || now);
   if (!Number.isFinite(date.getTime()))
@@ -63,7 +75,7 @@ export async function resendWebhook(db: D1Database, request: Request) {
   const delivery = await db
     .prepare(
       `SELECT id,email,issue_id,kind,provider_id,first_attempt_at FROM deliveries
-    WHERE attempts>0 AND first_attempt_at IS NOT NULL AND (provider_id=? OR id=?) LIMIT 1`,
+    WHERE attempts>0 AND first_attempt_at IS NOT NULL AND (provider_id=? OR (provider_id IS NULL AND id=?)) ORDER BY provider_id IS NOT NULL DESC LIMIT 1`,
     )
     .bind(receipt, tag || '')
     .first<{

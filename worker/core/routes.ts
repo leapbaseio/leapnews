@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import { githubSourcesConfig } from '../provider/github';
 import { openAIConfig } from '../provider/openai';
 import {
@@ -435,7 +436,7 @@ core.post('/api/images', async (c) => {
   await c.env.IMAGES.put(key, bytes, {
     httpMetadata: { contentType: image.type },
   });
-  return c.json({ url: `/media/${key}` }, 201);
+  return c.json({ url: publicPath(`/media/${key}`) }, 201);
 });
 core.get('/media/:key', async (c) => {
   const object = await c.env.IMAGES.get(c.req.param('key'));
@@ -457,7 +458,7 @@ core.get('/widget.js', (c) => {
   function mount(host) {
     if (host !== script && host.querySelector('iframe[data-newsletter-widget]')) return;
     const frame = document.createElement('iframe');
-    const url = new URL('/signup', ${JSON.stringify(origin)});
+    const url = new URL(${JSON.stringify(publicPath('/signup'))}, ${JSON.stringify(origin)});
     const audience = host.dataset.audience || host.dataset.audienceId || script.dataset.audience || script.dataset.audienceId;
     if (audience) url.searchParams.set('audienceId', audience);
     url.searchParams.set('embedded', '1');
@@ -493,7 +494,7 @@ core.get('/signup', async (c) => {
       c.env.DB,
       'Join the mailing list',
       `<p>New editions and occasional notes, sent by email.</p>
-<form action="/api/subscribe" method="post">
+<form action="${publicPath('/api/subscribe')}" method="post">
 <input name="audienceId" type="hidden" value="${escapeHtml(audience)}">
 ${c.req.query('embedded') === '1' ? '<input name="embedded" type="hidden" value="1">' : ''}
 <label>Email address <input name="email" type="email" autocomplete="email" required></label>
@@ -540,7 +541,7 @@ core.post('/api/subscribe', async (c) => {
     if (form && error instanceof CoreError) {
       c.header('Content-Security-Policy', subscriptionPagePolicy);
       const retry = retryPath
-        ? `<p><a href="${escapeHtml(retryPath)}">Try again</a></p>`
+        ? `<p><a href="${escapeHtml(publicPath(retryPath))}">Try again</a></p>`
         : '';
       return c.html(
         await publicPage(
@@ -565,12 +566,15 @@ core.on(['GET', 'POST'], '/api/confirm', (c) => {
   const token = /^(?:[a-f0-9]{32}|[a-f0-9]{48})$/.test(value)
     ? value
     : 'expired';
-  return c.redirect('/confirm/' + token, 307);
+  return c.redirect(publicPath('/confirm/' + token), 307);
 });
 core.on(['GET', 'POST'], '/api/unsubscribe', (c) => {
   const value = c.req.query('c') ?? '';
   const token = originalContactId.test(value) ? value : 'expired';
-  return c.redirect('/unsubscribe/' + encodeURIComponent(token), 307);
+  return c.redirect(
+    publicPath('/unsubscribe/' + encodeURIComponent(token)),
+    307,
+  );
 });
 core.get('/confirm/:token', async (c) => {
   c.header('Content-Security-Policy', subscriptionPagePolicy);
@@ -589,7 +593,7 @@ core.get('/confirm/:token', async (c) => {
       c.env.DB,
       'Confirm your subscription',
       `<p>Choose Confirm subscription to receive future editions.</p>
-<form method="post" action="/confirm/${encodeURIComponent(token)}"><button type="submit">Confirm subscription</button></form>`,
+<form method="post" action="${publicPath('/confirm/' + encodeURIComponent(token))}"><button type="submit">Confirm subscription</button></form>`,
     ),
   );
 });
@@ -630,7 +634,7 @@ core.get('/unsubscribe/:token', async (c) => {
       c.env.DB,
       'Unsubscribe',
       `<p>Choose Unsubscribe to stop future mail from this list.</p>
-<form method="post" action="/unsubscribe/${encodeURIComponent(token)}"><button type="submit">Unsubscribe</button></form>`,
+<form method="post" action="${publicPath('/unsubscribe/' + encodeURIComponent(token))}"><button type="submit">Unsubscribe</button></form>`,
     ),
   );
 });

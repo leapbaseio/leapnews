@@ -118,6 +118,11 @@ export type StudioOperator = {
   role: 'owner' | 'editor';
   name?: string;
 };
+export type StudioWorkspace = {
+  id: string;
+  publication: string;
+  role: StudioOperator['role'];
+};
 export interface Settings {
   mailMode?: 'capture' | 'resend';
   publication: string;

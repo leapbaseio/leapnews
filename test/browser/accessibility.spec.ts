@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
-import { modal, navigation, openSection } from './support';
+import { selectControl, modal, navigation, openSection } from './support';
 
 async function audit(page: Page, label: string) {
   await page.evaluate(() => document.fonts.ready);
@@ -51,7 +51,18 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   page,
 }, testInfo) => {
   const operator = { email: 'editor@example.test', role: 'editor', name: '' };
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/studio/workspaces', async (route) => {
+    const response = await route.fetch();
+    const memberships = await response.json();
+    await route.fulfill({
+      response,
+      json: memberships.map((membership: { id: string }) => ({
+        ...membership,
+        role: operator.role,
+      })),
+    });
+  });
+  await page.route('**/api/w/default/settings', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -64,11 +75,20 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
     await route.fulfill({ json: operator });
   });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/studio/overview');
+  await page.goto('/studio/w/default/overview');
   await page.getByRole('button', { name: /account menu/i }).waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expectAlignedHeader(page);
   await expect(page.locator('.topbar')).not.toContainText(/local simulation/i);
+  const brandCenters = await page
+    .locator('.studio-wordmark-text > span')
+    .evaluateAll((parts) =>
+      parts.map((part) => {
+        const box = part.getBoundingClientRect();
+        return box.top + box.height / 2;
+      }),
+    );
+  expect(Math.max(...brandCenters) - Math.min(...brandCenters)).toBeLessThan(1);
   const header = await page.locator('.topbar').boundingBox();
   await page.screenshot({
     path: testInfo.outputPath('studio-header.png'),
@@ -125,24 +145,32 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await openSection(page, 'Settings');
   const profileLink = page.getByRole('link', { name: 'Profile', exact: true });
   await profileLink.click();
-  await expect(page).toHaveURL(/\/studio\/settings\/profile$/);
+  await expect(page).toHaveURL(/\/studio\/w\/default\/settings\/profile$/);
   await expect(profileLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const profile = page.getByRole('form', { name: 'Profile' });
+  const profile = page.getByRole('region', { name: 'Personal profile' });
   await expect(profile.getByText(operator.email)).toBeVisible();
-  const submit = profile.getByRole('button', { name: 'Save profile' });
+  await profile.getByRole('button', { name: 'Edit display name' }).click();
+  const submit = profile.getByRole('button', { name: 'Save changes' });
   await expect(submit).toBeDisabled();
-  await profile.getByLabel('Display name').fill('Preview Editor');
+  await profile
+    .getByRole('textbox', { name: 'Display name' })
+    .fill('Preview Editor');
   await submit.click();
-  await expect(profile.getByRole('status')).toHaveText('Profile saved.');
-  await expect(submit).toBeDisabled();
+  await expect(
+    profile.getByText('Preview Editor', { exact: true }),
+  ).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  await expect(
+    profile.getByRole('button', { name: 'Edit display name' }),
+  ).toBeFocused();
   await expect(account).toContainText('Preview Editor');
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(profile.getByLabel('Display name')).toHaveValue(
-    'Preview Editor',
-  );
+  await expect(
+    profile.getByText('Preview Editor', { exact: true }),
+  ).toBeVisible();
   await expect(account).toContainText('Preview Editor');
   await audit(page, 'light profile settings');
   await page.goBack();
@@ -173,7 +201,85 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   });
 });
 
+test('keeps the page title and content aligned between short and scrolling views', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/overview');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1920, 1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const positions = [];
+    for (const [view, ready] of [
+      ['Overview', 'Recent campaigns'],
+      ['Templates', 'Letterpress'],
+      ['Settings', 'Publication details'],
+    ]) {
+      await openSection(page, view);
+      await expect(
+        page.getByRole('heading', { name: ready, exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('html')).toHaveCSS('scrollbar-gutter', 'auto');
+      const rightGap = await page
+        .locator('.topbar')
+        .evaluate(
+          (header) =>
+            document.documentElement.clientWidth -
+            header.getBoundingClientRect().right,
+        );
+      expect(Math.abs(rightGap)).toBeLessThan(1);
+      const heading = page.getByRole('heading', { name: view, level: 1 });
+      positions.push(
+        await heading.evaluate((title) => {
+          const { x, y } = title.getBoundingClientRect();
+          const content = title.closest('.page-heading')!.nextElementSibling!;
+          const { top, right } = content.getBoundingClientRect();
+          const accountRight = document
+            .querySelector('.topbar-actions')!
+            .getBoundingClientRect().right;
+          return { x, y, top, right, accountRight };
+        }),
+      );
+    }
+    expect(positions[1], `Templates at ${width}px`).toEqual(positions[0]);
+    expect(positions[2], `Settings at ${width}px`).toEqual(positions[0]);
+  }
+});
+
 for (const theme of ['dark', 'light'] as const) {
+  test(`uses themed menus and keyboard switches in ${theme} mode`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      (value) => localStorage.setItem('leapnews.theme', value),
+      theme,
+    );
+    await page.goto('/studio/w/default/settings');
+    await page
+      .getByRole('button', { name: 'Edit default broadcast audience' })
+      .click();
+    const audience = selectControl(page, 'Default broadcast audience');
+    await audience.press('Enter');
+    const list = page.getByRole('listbox');
+    await expect(list.getByRole('option', { selected: true })).toBeVisible();
+    await expect(page.locator('.choice-menu')).toHaveCSS(
+      'background-color',
+      theme === 'dark' ? 'rgb(32, 32, 32)' : 'rgb(255, 255, 255)',
+    );
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(audience).toHaveText('First available audience');
+    await expect(audience).toBeFocused();
+    await page.getByRole('link', { name: 'Integrations' }).click();
+    await page.getByRole('button', { name: 'Manage Resend' }).click();
+    const tracking = page.getByRole('switch', {
+      name: 'Record engagement from Resend',
+    });
+    await expect(tracking).toHaveCSS('appearance', 'none');
+    const wasChecked = await tracking.isChecked();
+    await tracking.press('Space');
+    await expect(tracking).toBeChecked({ checked: !wasChecked });
+  });
+
   test(`keeps ${theme} glass navigation visible when scrolling and respects display preferences`, async ({
     page,
   }) => {
@@ -182,7 +288,7 @@ for (const theme of ['dark', 'light'] as const) {
       theme,
     );
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/studio/templates');
+    await page.goto('/studio/w/default/templates');
     await expect(
       page.getByRole('heading', { name: 'Letterpress' }),
     ).toBeVisible();
@@ -245,15 +351,19 @@ test('keeps studio navigation and native dialogs accessible by keyboard at 390 p
   await page.keyboard.press('Enter');
   const newIssue = modal(page, 'New campaign');
   await expect(newIssue).toBeVisible();
-  await expect(
-    newIssue.getByLabel('Starting layout').locator('option'),
-  ).toHaveCount(8);
   await audit(page, 'open New campaign dialog');
   await expect(
     newIssue.getByRole('button', { name: 'Close dialog' }),
   ).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(newIssue.getByLabel('Starting layout')).toBeFocused();
+  const layout = selectControl(newIssue, 'Starting layout');
+  await expect(layout).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(newIssue.getByRole('option')).toHaveCount(8);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Escape');
+  await expect(layout).toBeFocused();
+  await expect(layout).toHaveText('Blank issue');
   await page.keyboard.press('Tab');
   await expect(newIssue.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.keyboard.press('Tab');

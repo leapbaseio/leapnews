@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import { publicationOrigin } from '../provider/resend';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -214,7 +215,7 @@ app.get('/keep/:token', async (c) => {
 app.get('/api/keep', (c) => {
   const value = c.req.query('c') ?? '';
   const token = originalContactId.test(value) ? value : 'expired';
-  return c.redirect('/keep/' + encodeURIComponent(token), 307);
+  return c.redirect(publicPath('/keep/' + encodeURIComponent(token)), 307);
 });
 
 export async function runJob(db: D1Database, job: Job, now: string) {

@@ -1,3 +1,4 @@
+import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
@@ -12,7 +13,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { Issue, Template } from '../shared/model';
-import { api, authored, getIssue, reconcile, request } from './api';
+import { authored, reconcile, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
 import { useDraft } from './draft';
 import { Assistant } from './editor-assistant';
@@ -34,7 +35,7 @@ import {
   LoadError,
   Modal,
   Pending,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
   useRoute,
@@ -42,6 +43,7 @@ import {
 import './editor.css';
 
 export function Editor({ id }: { id: string }) {
+  const { getIssue } = useWorkspaceApi();
   const result = useData(() => getIssue(id), id);
   if (result.error && !result.data)
     return <LoadError error={result.error} retry={result.refresh} />;
@@ -50,6 +52,7 @@ export function Editor({ id }: { id: string }) {
 }
 
 function IssueEditor({ seed }: { seed: Issue }) {
+  const navigate = useWorkspaceNavigate();
   const draft = useDraft(seed);
   const { issue } = draft;
   const readOnly = issue.status === 'sending';
@@ -266,35 +269,34 @@ function IssueEditor({ seed }: { seed: Issue }) {
               <aside className="editor-aside" aria-label="Inbox details">
                 <section className="panel stack audience-card">
                   <h2>Recipients</h2>
-                  <Field label="Audience">
-                    <select
-                      value={audienceId}
-                      disabled={
-                        hasReport ||
-                        !!issue.flowId ||
-                        !!issue.inactivityDays ||
-                        !audiences.data
-                      }
-                      onChange={(event) =>
-                        draft.change(
-                          (current) => ({
-                            ...current,
-                            audienceId: event.target.value,
-                          }),
-                          'audience',
-                        )
-                      }
-                    >
-                      <option value="" disabled>
-                        Choose an audience
-                      </option>
-                      {audiences.data?.map((list) => (
-                        <option key={list.id} value={list.id}>
-                          {list.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
+                  <Select
+                    label="Audience"
+                    value={audienceId}
+                    disabled={
+                      hasReport ||
+                      !!issue.flowId ||
+                      !!issue.inactivityDays ||
+                      !audiences.data
+                    }
+                    onChange={(choice) =>
+                      draft.change(
+                        (current) => ({
+                          ...current,
+                          audienceId: choice,
+                        }),
+                        'audience',
+                      )
+                    }
+                  >
+                    <Option value="" disabled>
+                      Choose an audience
+                    </Option>
+                    {audiences.data?.map((list) => (
+                      <Option key={list.id} value={list.id}>
+                        {list.name}
+                      </Option>
+                    ))}
+                  </Select>
                   {audiences.error && (
                     <LoadError
                       error={audiences.error}
@@ -420,6 +422,7 @@ function SaveTemplate({
   onSaved: (name: string) => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   return (
@@ -476,6 +479,7 @@ function Preview({
   startingDevice: 'desktop' | 'mobile';
   onClose: () => void;
 }) {
+  const { request } = useWorkspaceApi();
   const [device, setDevice] = useState(startingDevice);
   const [recipient, setRecipient] = useState({
     firstName: 'Avery',

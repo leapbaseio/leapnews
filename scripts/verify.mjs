@@ -55,6 +55,20 @@ try {
     'test/fixtures/publication.sql',
     ...extra,
   ]);
+  if (group === 'browser') {
+    await run([wrangler, 'd1', 'migrations', 'apply', 'WS_NORTH_DB', ...extra]);
+    await run([
+      wrangler,
+      'd1',
+      'execute',
+      'WS_NORTH_DB',
+      '--command',
+      `UPDATE settings SET publication='North Journal' WHERE id=1;
+       INSERT INTO issues(id,subject,content,audience_id)
+       VALUES('issue-shelf','Northern edition','{"title":"Northern edition","eyebrow":"","deck":"","blocks":[]}','fieldnotes-readers')`,
+      ...extra,
+    ]);
+  }
   const port = await unusedPort();
   env.PILOT_URL = 'http://127.0.0.1:' + port;
   worker = spawn(

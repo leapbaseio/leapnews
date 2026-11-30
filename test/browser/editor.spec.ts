@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import {
+  chooseOption,
   addBlock,
   closeModal,
   createIssue,
@@ -24,7 +25,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
   request,
 }, testInfo) => {
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   await expect(
     page.getByRole('heading', { name: 'Campaigns', exact: true }),
   ).toBeVisible();
@@ -109,7 +110,9 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   });
   await expect(page.getByRole('alert')).toContainText('Use a PNG');
   await page.getByLabel('Alt text').fill('A lilac color swatch');
-  await page.getByLabel('Image width (%)').fill('50');
+  await page
+    .getByRole('spinbutton', { name: 'Image width (%)', exact: true })
+    .fill('50');
   await upload.setInputFiles({
     name: 'swatch.png',
     mimeType: 'image/png',
@@ -246,7 +249,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
   await openBlock(page, 'Image');
   await expect(page.getByLabel('Alt text')).toHaveValue('A lilac color swatch');
-  const original = await readApi<Issue>(request, '/api/issues/' + id);
+  const original = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(original.theme.surface).toBe('#fffbeb');
   expect(original.mobileTheme).toEqual({ titleSize: 32 });
 
@@ -319,7 +322,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   context,
   request,
 }) => {
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   const id = await createIssue(page);
   await page.getByLabel('Message heading').fill('Two editors at the press');
   await addBlock(page, 'Markdown text');
@@ -346,7 +349,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(page);
   const rejected = second.waitForResponse(
     (response) =>
-      response.url().endsWith('/api/issues/' + id) && response.status() === 409,
+      response.url().endsWith('/api/w/default/issues/' + id) &&
+      response.status() === 409,
   );
   await second
     .getByLabel('Quote', { exact: true })
@@ -373,7 +377,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(page);
   const overlap = second.waitForResponse(
     (response) =>
-      response.url().endsWith('/api/issues/' + id) && response.status() === 409,
+      response.url().endsWith('/api/w/default/issues/' + id) &&
+      response.status() === 409,
   );
   await second
     .getByLabel('Markdown', { exact: true })
@@ -394,7 +399,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await connectedSettings(page, repository);
   await page.reload();
   await openSection(page, 'Settings');
-  await page.getByRole('link', { name: 'Sources', exact: true }).click();
+  await page.getByRole('link', { name: 'Integrations', exact: true }).click();
+  await page.getByRole('button', { name: 'Manage GitHub' }).click();
   await expect(page.getByLabel('Repository', { exact: true })).toHaveValue(
     repository,
   );
@@ -413,7 +419,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await expect(page).toHaveURL(editorUrl);
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
   await page.getByLabel('Include recent commits', { exact: false }).check();
-  await page.getByLabel('Request type').selectOption('draft');
+  await chooseOption(page, 'Request type', 'Draft an issue');
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Draft an issue about activity in the configured repositories.');
@@ -449,7 +455,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
       { exact: true },
     ),
   ).toBeVisible();
-  const issue = await readApi<Issue>(request, '/api/issues/' + id);
+  const issue = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(issue.content.blocks[0].text).toContain(repository);
 });
 
@@ -458,7 +464,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   request,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   const id = await createIssue(page);
   const canvas = page.getByRole('region', { name: 'Message canvas' });
   await addBlock(page, 'Heading');
@@ -469,7 +475,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
     .getByRole('button', { name: 'Details for markdown text block 2' })
     .click();
   const details = modal(page, 'Block details');
-  await details.getByLabel('Text preset').selectOption('display');
+  await chooseOption(details, 'Text preset', 'Display');
   await details.getByText('Block style').click();
   await details.getByLabel('Padding', { exact: true }).fill('19');
   await details.getByLabel('Block background').fill('#f7e1ce');
@@ -487,9 +493,11 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   await expect(
     design.getByRole('button', { name: 'Mobile', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
-  await design.getByLabel('Heading typeface').selectOption('sans');
-  await design.getByLabel('Body typeface').selectOption('mono');
-  await design.getByLabel('Display size').fill('36');
+  await chooseOption(design, 'Heading typeface', 'Sans serif');
+  await chooseOption(design, 'Body typeface', 'Monospace');
+  await design
+    .getByRole('spinbutton', { name: 'Display size', exact: true })
+    .fill('36');
   await expect(
     canvas.getByRole('heading', { level: 2, name: 'Display lead' }),
   ).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
@@ -533,7 +541,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   ).toBeVisible();
   await expect(converted.locator('[style*="padding:19px"]')).toHaveCount(1);
   await saveIssue(page);
-  const saved = await readApi<Issue>(request, '/api/issues/' + id);
+  const saved = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(saved.content.blocks[1]).toEqual({
     id: saved.content.blocks[1].id,
     kind: 'html',

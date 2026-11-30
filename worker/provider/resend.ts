@@ -1,3 +1,5 @@
+import { currentWorkspace } from '../workspace';
+import { validEmail } from '../core/values';
 import { liveMail } from '#mail-bindings';
 export { liveMail };
 import { HTTPException } from 'hono/http-exception';
@@ -19,6 +21,19 @@ export function publicationOrigin(requestOrigin: string) {
     });
   }
   return url.origin;
+}
+
+function domainAllowed(domain: string) {
+  const assigned = liveMail()?.RESEND_SENDER_DOMAINS;
+  if (assigned === undefined)
+    return (currentWorkspace()?.id ?? 'default') === 'default';
+  return assigned
+    .split(',')
+    .some((name) => name.trim().toLowerCase() === domain.toLowerCase());
+}
+
+export function senderDomainAllowed(email: string) {
+  return validEmail(email) && domainAllowed(email.split('@')[1]);
 }
 
 export function providerFetch(path: string, options: RequestInit = {}) {
@@ -97,11 +112,37 @@ function retryDelay(headers: Headers, now: number) {
   );
 }
 
+export function formatPublicationSender(name: string, email: string): string {
+  const displayName = name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  const quoted = /[,<>@"\\;:()\[\]]/.test(displayName)
+    ? '"' + displayName.replace(/["\\]/g, '\\$&') + '"'
+    : displayName;
+  return quoted + ' <' + email + '>';
+}
+
 export type Envelope = { subject: string; html: string; headers: string };
-export async function sendViaResend(
+export function sendViaResend(
   db: D1Database,
   envelope: Envelope,
   key: string,
+  tag?: string,
+): Promise<Handoff> {
+  return handoff(db, envelope, key, false, tag);
+}
+
+export function sendStudioMail(
+  db: D1Database,
+  envelope: Envelope,
+  key: string,
+): Promise<Handoff> {
+  return handoff(db, envelope, key, true);
+}
+
+async function handoff(
+  db: D1Database,
+  envelope: Envelope,
+  key: string,
+  studio: boolean,
   tag?: string,
 ): Promise<Handoff> {
   const {
@@ -109,6 +150,39 @@ export async function sendViaResend(
     To: to,
     ...allHeaders
   } = JSON.parse(envelope.headers) as Record<string, string>;
+  const workspace = currentWorkspace()?.id ?? 'default';
+  if (studio) {
+    if (
+      workspace !== 'default' ||
+      !validEmail(from) ||
+      liveMail()?.STUDIO_AUTH_FROM !== from
+    )
+      return {
+        state: 'failed',
+        detail: 'Configure the installation’s studio sender.',
+      };
+  } else if (
+    workspace !== 'default' ||
+    liveMail()?.RESEND_SENDER_DOMAINS !== undefined
+  ) {
+    // The database stores the exact envelope used for retries. Authorize it again at handoff.
+    // Old envelopes may use an unquoted display name such as "Fieldnotes, Inc.".
+    // An unquoted name must never introduce another email address or angle mailbox.
+    const parts =
+      /^(?:"(?:[^"\\\x00-\x1f\x7f]|\\["\\])*"|[^<>@\x00-\x1f\x7f]+) <([^<>\s]+)>$/.exec(
+        from,
+      );
+    if (!parts || !senderDomainAllowed(parts[1]))
+      return {
+        state: 'failed',
+        detail: 'This sender domain is not assigned to this workspace.',
+      };
+  }
+  const tags = tag ? [{ name: 'delivery', value: tag }] : [];
+  if (workspace !== 'default')
+    tags.push({ name: 'workspace', value: workspace });
+  const providerKey =
+    workspace === 'default' ? key : 'workspace-' + workspace + ':' + key;
   const headers = Object.fromEntries(
     Object.entries(allHeaders).filter(([name]) =>
       name.startsWith('List-Unsubscribe'),
@@ -120,13 +194,16 @@ export async function sendViaResend(
     subject: envelope.subject,
     html: envelope.html,
     headers,
-    ...(tag ? { tags: [{ name: 'delivery', value: tag }] } : {}),
+    ...(tags.length ? { tags } : {}),
   };
   let response: Response;
   try {
     response = await providerFetch('/emails', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': providerKey,
+      },
       body: JSON.stringify(body),
     });
   } catch {
@@ -234,7 +311,10 @@ export async function verifiedSenderDomains() {
   )) {
     verified.push(
       ...page
-        .filter((domain) => domain.status === 'verified')
+        .filter(
+          (domain) =>
+            domain.status === 'verified' && domainAllowed(domain.name),
+        )
         .map((domain) => domain.name.toLowerCase()),
     );
   }
@@ -242,6 +322,11 @@ export async function verifiedSenderDomains() {
 }
 
 export async function domainAssessment(email: string) {
+  if (!senderDomainAllowed(email))
+    return {
+      status: 'unverified',
+      detail: 'This sender domain is not assigned to this workspace.',
+    } as const;
   const domain = email.toLowerCase().split('@')[1];
   try {
     for await (const page of resendPages<Domain>(

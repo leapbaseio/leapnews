@@ -1,0 +1,309 @@
+.field > label {
+  font-weight: 650;
+}
+.field .field-hint {
+  font-size: 0.84em;
+  font-weight: 400;
+  color: var(--muted);
+}
+.choice-trigger,
+.schedule-field {
+  min-inline-size: 0;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  background: var(--input);
+  color: var(--ink);
+  border: 1px solid var(--input-line);
+  border-radius: 5px;
+  text-align: start;
+}
+.choice-trigger > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.choice-trigger svg {
+  color: var(--muted);
+}
+.choice-trigger[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.choice-trigger:disabled {
+  opacity: 0.63;
+}
+.choice-trigger:not(:disabled):hover {
+  border-color: var(--muted);
+}
+.control-popover {
+  z-index: 5;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-radius: 7px;
+  box-shadow: 0 6px 18px var(--panel-shadow);
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.choice-menu {
+  width: max-content;
+  min-width: var(--trigger-width);
+  max-width: min(34rem, calc(100vw - 24px));
+  padding: 4px;
+}
+.choice-menu [role='listbox'] {
+  outline: none;
+}
+.choice-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 9px;
+  min-height: 32px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.choice-option[data-selected] {
+  font-weight: 650;
+}
+.choice-option[data-focused],
+.choice-option[data-hovered] {
+  background: var(--hover);
+}
+.choice-option[data-focus-visible] {
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
+}
+.choice-option[data-disabled] {
+  color: var(--muted);
+  cursor: default;
+}
+.choice-section {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 9px 2px;
+}
+input[type='checkbox'] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border: 1px solid var(--input-line);
+  border-radius: 4px;
+  background: var(--input);
+  cursor: pointer;
+}
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type='checkbox']:checked::before {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid var(--on-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input[role='switch'] {
+  inline-size: 30px;
+  block-size: 18px;
+  padding: 2px;
+  border-radius: 99px;
+  justify-items: start;
+  background: var(--control);
+}
+input[role='switch']::before,
+input[role='switch']:checked::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: var(--muted);
+  border: none;
+  border-radius: 50%;
+  transform: none;
+}
+input[role='switch']:checked::before {
+  justify-self: end;
+  background: var(--on-accent);
+}
+input[type='checkbox']:disabled {
+  cursor: not-allowed;
+}
+input[type='file']::file-selector-button {
+  margin-inline-end: 9px;
+  padding: 3px 9px;
+  font: inherit;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--control);
+  color: var(--ink);
+  cursor: pointer;
+}
+input[type='file']:not(:disabled):hover::file-selector-button {
+  background: var(--hover);
+}
+summary {
+  display: list-item;
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px 9px;
+  vertical-align: 0.15em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.schedule-field {
+  padding-block: 1px;
+}
+.schedule-segments {
+  display: flex;
+  flex-wrap: wrap;
+}
+.schedule-segments [contenteditable] {
+  padding-inline: 1px;
+  border-radius: 3px;
+}
+.schedule-segments [contenteditable]:focus {
+  background: var(--accent);
+  color: var(--on-accent);
+  outline: none;
+}
+.schedule-calendar {
+  padding: 8px;
+}
+.schedule-calendar header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.schedule-calendar h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.schedule-calendar table {
+  border-spacing: 0;
+  width: auto;
+  min-width: 0;
+}
+.schedule-calendar th,
+.schedule-calendar td {
+  padding: 0;
+  border: none;
+  text-align: center;
+}
+.schedule-calendar th {
+  color: var(--muted);
+  font-size: 11px;
+}
+.schedule-calendar td > [role='button'] {
+  padding: 6px;
+  min-width: 30px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.schedule-calendar [data-hovered] {
+  background: var(--hover);
+}
+.schedule-calendar [data-selected] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.schedule-calendar [data-outside-month] {
+  visibility: hidden;
+}
+@media (forced-colors: active) {
+  input[type='checkbox'] {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: Canvas;
+  }
+  input[type='checkbox']:checked {
+    border-color: Highlight;
+    background: Highlight;
+  }
+  input[type='checkbox']:checked::before {
+    border-color: HighlightText;
+  }
+  input[role='switch']::before {
+    background: ButtonText;
+  }
+  input[role='switch']:checked::before {
+    background: HighlightText;
+  }
+  .choice-option[data-focused],
+  .schedule-calendar [data-selected] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+.search-field,
+.number-field {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.search-field input,
+.number-field input {
+  width: 100%;
+  padding-inline-end: 30px;
+}
+.search-field input::-webkit-search-cancel-button,
+.number-field input::-webkit-inner-spin-button,
+.number-field input::-webkit-outer-spin-button {
+  appearance: none;
+}
+.number-field input {
+  appearance: textfield;
+}
+.search-field button,
+.number-steps button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+}
+.search-field button:hover,
+.number-steps button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.search-field button {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block: 4px;
+  width: 24px;
+}
+.number-steps {
+  position: absolute;
+  inset-inline-end: 3px;
+  inset-block: 2px;
+  display: grid;
+}
+.number-steps button {
+  width: 23px;
+}

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { NumberInput, SearchInput } from './input-controls';
+import { Select, Option } from './select';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Clipboard,
@@ -9,16 +11,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Audience, Issue, Member } from '../shared/model';
-import {
-  api,
-  apiPage,
-  dateLabel,
-  localPath,
-  memberNames,
-  request,
-} from './api';
+import { dateLabel, localPath, memberNames, useWorkspaceApi } from './api';
 import type { StudioReads } from './studio-cache';
 import { useStudioData } from './studio-data';
+import { useWorkspace, workspacePublicPath } from './workspace';
 import { CsvImport } from './imports';
 import { issuePath } from './publication';
 import {
@@ -33,11 +29,12 @@ import {
   Link,
   LoadError,
   Modal,
+  NoMatches,
   PageHeading,
   Pager,
   Pending,
   Stats,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
@@ -61,6 +58,7 @@ type Inactivity = {
 const audiencePath = (id: string) => '/api/audiences/' + localPath(id);
 
 export function AudiencePage({ search }: { search: string }) {
+  const navigate = useWorkspaceNavigate();
   const list = useStudioData('audiences');
   const settings = useStudioData('settings');
   const [showNew, setShowNew] = useState(false);
@@ -78,25 +76,22 @@ export function AudiencePage({ search }: { search: string }) {
         }
       />
       {list.error && <LoadError error={list.error} retry={list.refresh} />}
-      {list.loading && !list.data && <Pending label="Loading audiences…" />}
+      {list.loading && !current && <Pending label="Loading audiences…" />}
       {current && (
         <div className="toolbar audience-picker">
-          <Field label="Selected audience">
-            <select
-              value={current.id}
-              onChange={(event) =>
-                navigate(
-                  '/studio/audience?list=' + localPath(event.target.value),
-                )
-              }
-            >
-              {list.data?.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <Select
+            label="Selected audience"
+            value={current.id}
+            onChange={(choice) =>
+              navigate('/studio/audience?list=' + localPath(choice))
+            }
+          >
+            {list.data?.map((item) => (
+              <Option value={item.id} key={item.id}>
+                {item.name}
+              </Option>
+            ))}
+          </Select>
         </div>
       )}
       {current ? (
@@ -106,13 +101,13 @@ export function AudiencePage({ search }: { search: string }) {
           refreshList={list.refresh}
         />
       ) : (
-        list.data && (
+        list.data &&
+        !list.loading &&
+        !list.error && (
           <Empty
-            title="Create your first audience"
-            description="Create a list to collect confirmed readers."
-          >
-            <AddButton onClick={() => setShowNew(true)}>New audience</AddButton>
-          </Empty>
+            title="No audiences yet"
+            description="Choose “New audience” to start collecting readers."
+          />
         )
       )}
       {showNew && (
@@ -135,6 +130,7 @@ function CreateAudience({
   onSaved: (id: string) => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [name, setName] = useState('');
   return (
     <Modal title="New audience" onClose={onClose}>
@@ -178,8 +174,10 @@ function AudienceDetail({
   list: List;
   refreshList: () => void;
 }) {
+  const { apiPage, apiUrl, request } = useWorkspaceApi();
   const [screen, setScreen] = useState('people');
   const [query, setQuery] = useState('');
+  const searchField = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [add, setAdd] = useState(false);
@@ -262,7 +260,7 @@ function AudienceDetail({
               </Button>
 
               <a
-                href={route + '/export'}
+                href={apiUrl(route + '/export')}
                 download
                 className="button button--secondary"
               >
@@ -277,36 +275,36 @@ function AudienceDetail({
           </div>
           <Feedback error={action.error} note={action.note} />
           <div className="toolbar search-toolbar">
-            <input
-              type="search"
+            <SearchInput
               value={query}
               aria-label="Search members"
+              inputRef={searchField}
               placeholder="Search by name or email"
-              onChange={(event) => {
-                setQuery(event.target.value);
+              onValueChange={(text) => {
+                setQuery(text);
                 setPage(1);
               }}
             />
-            <select
+            <Select
               value={status}
               aria-label="Filter member status"
-              onChange={(event) => {
-                setStatus(event.target.value);
+              onChange={(choice) => {
+                setStatus(choice);
                 setPage(1);
               }}
             >
-              <option value="">All statuses</option>
+              <Option value="">All statuses</Option>
               {Object.entries(memberNames).map(([key, label]) => (
-                <option key={key} value={key}>
+                <Option key={key} value={key}>
                   {label}
-                </option>
+                </Option>
               ))}
-            </select>
+            </Select>
           </div>
           {members.error && (
             <LoadError error={members.error} retry={members.refresh} />
           )}
-          {members.loading && !currentPage && (
+          {members.loading && !currentPage?.items.length && (
             <Pending label="Loading members…" />
           )}
           {!!currentPage?.items.length && (
@@ -392,20 +390,26 @@ function AudienceDetail({
           {!!count && (
             <Pager page={safePage} total={count} size={size} onPage={setPage} />
           )}
-          {!count && currentPage && (
-            <Empty
-              title={
-                query || status
-                  ? 'No matching members'
-                  : 'No members in this audience'
-              }
-              description={
-                query || status
-                  ? 'Try another search or status.'
-                  : 'Add a pending reader or share this audience’s signup form.'
-              }
-            />
-          )}
+          {!count &&
+            currentPage &&
+            !members.loading &&
+            !members.error &&
+            (list.total > 0 && (query || status) ? (
+              <NoMatches
+                title="No matching members"
+                onClear={() => {
+                  setQuery('');
+                  setStatus('');
+                  setPage(1);
+                  searchField.current?.focus();
+                }}
+              />
+            ) : (
+              <Empty
+                title="No members in this audience"
+                description="Add a member or share this audience’s signup form."
+              />
+            ))}
         </>
       )}
       {screen === 'signup' && <SignupForms list={list} />}
@@ -486,6 +490,7 @@ function AddMember({
   onSaved: () => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [contact, setContact] = useState({
     email: '',
     firstName: '',
@@ -549,13 +554,16 @@ function AddMember({
 }
 
 function SignupForms({ list }: { list: Audience }) {
+  const { id } = useWorkspace();
   const action = useAction();
   const form =
-    window.location.origin + '/signup?audienceId=' + localPath(list.id);
+    window.location.origin +
+    workspacePublicPath(id, '/signup?audienceId=' + localPath(list.id));
   const snippet =
     '<script async src="' +
     window.location.origin +
-    '/widget.js" data-audience="' +
+    workspacePublicPath(id, '/widget.js') +
+    '" data-audience="' +
     localPath(list.id) +
     '"></script>';
   const copy = (value: string, label: string) =>
@@ -618,6 +626,8 @@ function SignupForms({ list }: { list: Audience }) {
 }
 
 function InactivityPanel({ id }: { id: string }) {
+  const { api, request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const [days, setDays] = useState('90');
   const [window, setWindow] = useState(90);
   const address = audiencePath(id) + '/inactivity';
@@ -646,13 +656,14 @@ function InactivityPanel({ id }: { id: string }) {
         }}
       >
         <Field label="Inactivity window in days">
-          <input
-            type="number"
+          <NumberInput
+            label="Inactivity window in days"
+
             min={30}
             max={365}
             required
             value={days}
-            onChange={(event) => setDays(event.target.value)}
+            onValueChange={setDays}
           />
         </Field>
         <Button type="submit" disabled={check.loading}>

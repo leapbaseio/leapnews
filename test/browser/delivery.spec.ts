@@ -73,8 +73,13 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
     .getByRole('button', { name: 'Review & send', exact: true })
     .click();
   await delivery.getByRole('button', { name: 'Schedule', exact: true }).click();
-  const when = delivery.getByLabel('Local send time');
-  await expect(when).toHaveValue(/^2030-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  const year = delivery.getByRole('spinbutton', { name: /year/i });
+  await expect(year).toHaveAttribute('aria-valuenow', '2030');
+  await delivery.getByRole('button', { name: 'Choose send date' }).click();
+  const calendar = page.getByRole('dialog', { name: 'Choose send date' });
+  await expect(calendar.getByRole('grid')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(calendar).toHaveCount(0);
   await delivery
     .getByRole('button', { name: 'Schedule issue', exact: true })
     .click();
@@ -82,12 +87,15 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   await closeModal(delivery);
   await page.reload();
   await expect(page.getByRole('button', { name: 'Manage send' })).toBeVisible();
-  const scheduled = await readApi<Issue>(request, '/api/issues/' + id);
+  const scheduled = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + id,
+  );
   expect(scheduled.status).toBe('scheduled');
   expect(scheduled.scheduledAt).toBeTruthy();
   await openSection(page, 'Campaigns');
   await page
-    .getByRole('navigation', { name: 'Filter issues' })
+    .getByRole('navigation', { name: 'Filter campaigns' })
     .getByRole('link', { name: 'Scheduled', exact: true })
     .click();
   await expect(
@@ -99,12 +107,12 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
     mode: 'reject-once',
   });
   await fixtureAction(request, 'tick');
-  expect((await readApi<Issue>(request, '/api/issues/' + id)).status).toBe(
-    'scheduled',
-  );
+  expect(
+    (await readApi<Issue>(request, '/api/w/default/issues/' + id)).status,
+  ).toBe('scheduled');
   await fixtureAction(request, 'tick', { minutes: 60 });
 
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   await page
     .getByRole('searchbox', { name: 'Search campaigns' })
     .fill(rawTitle);
@@ -118,7 +126,7 @@ test('flushes a personalized test, schedules handoff and retries only a rejected
   await expect(theo).toContainText('Failed');
   await expect(mira).toContainText('Accepted');
   await expect(rowsFor(page, 'rory@example.test')).toHaveCount(0);
-  const reportPath = '/api/issues/' + id + '/report';
+  const reportPath = '/api/w/default/issues/' + id + '/report';
   const first = await readApi<DeliveryReport>(request, reportPath);
   expect(first.counts).toMatchObject({ failed: 1, accepted: 2, delivered: 0 });
   await expect(page.getByText('Partial send', { exact: true })).toBeVisible();

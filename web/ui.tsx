@@ -1,8 +1,11 @@
+import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import {
   Children,
+  Suspense,
   cloneElement,
   isValidElement,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useId,
@@ -12,6 +15,14 @@ import {
 import type { ComponentProps, ReactNode } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
+import {
+  WorkspaceContext,
+  useWorkspace,
+  workspaceRoute,
+  workspaceStudioPath,
+} from './workspace';
+
+import { NumberInput, SearchInput } from './input-controls';
 
 export function StudioWordmark() {
   return (
@@ -93,9 +104,13 @@ export function Link({
   children,
   ...props
 }: ComponentProps<'a'> & { href: string; replace?: boolean }) {
+  const workspace = useContext(WorkspaceContext);
+  const destination = workspace
+    ? workspaceStudioPath(workspace.id, href)
+    : href;
   return (
     <a
-      href={href}
+      href={destination}
       {...props}
       onClick={(event) => {
         props.onClick?.(event);
@@ -107,10 +122,10 @@ export function Link({
           !event.altKey &&
           !event.shiftKey &&
           !props.target &&
-          href.startsWith('/studio')
+          destination.startsWith('/studio')
         ) {
           event.preventDefault();
-          navigate(href, { replace });
+          navigate(destination, { replace });
         }
       }}
     >
@@ -125,6 +140,27 @@ export function navigate(href: string, { replace = false } = {}) {
   else window.history.pushState({}, '', href);
   window.dispatchEvent(new PopStateEvent('popstate'));
   window.scrollTo(0, 0);
+}
+
+export function useWorkspaceNavigate() {
+  const { id } = useWorkspace();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return useCallback(
+    (href: string, options?: { replace?: boolean }) => {
+      if (
+        mounted.current &&
+        workspaceRoute(window.location.pathname)?.id === id
+      )
+        navigate(workspaceStudioPath(id, href), options);
+    },
+    [id],
+  );
 }
 
 export function useRoute() {
@@ -252,6 +288,20 @@ export function Empty({
   );
 }
 
+export function NoMatches({
+  title,
+  onClear,
+}: {
+  title: string;
+  onClear: () => void;
+}) {
+  return (
+    <Empty title={title}>
+      <Button onClick={onClear}>Clear filters</Button>
+    </Empty>
+  );
+}
+
 export function LoadError({
   error,
   retry,
@@ -279,6 +329,22 @@ export function Field({
   children: ReactNode;
 }) {
   const id = useId();
+  if (
+    isValidElement<{ id?: string; 'aria-describedby'?: string }>(children) &&
+    (children.type === NumberInput || children.type === SearchInput)
+  ) {
+    return (
+      <div className="field">
+        <label htmlFor={id}>{label}</label>
+        {cloneElement(children, {
+          id,
+          'aria-describedby': hint ? id + '-hint' : undefined,
+        })}
+        {hint && <small id={id + '-hint'}>{hint}</small>}
+      </div>
+    );
+  }
+
   return (
     <label className="field">
       <span id={id}>{label}</span>
@@ -301,17 +367,28 @@ export function Field({
   );
 }
 
-export function Modal({
-  title,
-  children,
-  onClose,
-  wide = false,
-}: {
+type DialogProps = {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
-}) {
+};
+
+export function Modal(props: DialogProps) {
+  return (
+    <Suspense
+      fallback={
+        <span className="sr-only" role="status">
+          Opening dialog…
+        </span>
+      }
+    >
+      <StudioDialog {...props} />
+    </Suspense>
+  );
+}
+
+function StudioDialog({ title, children, onClose, wide = false }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -343,7 +420,11 @@ export function Modal({
           <X size={20} />
         </IconButton>
       </header>
-      <div className="dialog-body">{children}</div>
+      <div className="dialog-body">
+        <UNSAFE_PortalProvider getContainer={() => dialog.current}>
+          {children}
+        </UNSAFE_PortalProvider>
+      </div>
     </dialog>
   );
 }

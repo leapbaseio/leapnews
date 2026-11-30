@@ -1,3 +1,4 @@
+import { publicPath } from '../workspace';
 import { HTTPException } from 'hono/http-exception';
 import {
   liveMail,
@@ -36,12 +37,17 @@ export async function webhookSigningSecret(db: D1Database) {
 }
 
 export async function requireWebhook(db: D1Database) {
-  if (liveMail() && !(await webhookSigningSecret(db)))
+  const config = liveMail();
+  if (config && !config.RESEND_API_KEY)
+    throw new HTTPException(503, {
+      message: 'Configure this workspace’s Resend API key.',
+    });
+  if (config && !(await webhookSigningSecret(db)))
     throw new HTTPException(503, { message: configureHint });
 }
 
 function endpoint(origin: string) {
-  return publicationOrigin(origin) + '/api/resend/webhook';
+  return publicationOrigin(origin) + publicPath('/api/resend/webhook');
 }
 
 export async function trackingSetup(db: D1Database, origin: string) {
