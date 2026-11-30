@@ -252,12 +252,13 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await openSection(page, 'Templates');
   await expect(
     page.getByRole('button', { name: 'Use template', exact: true }),
-  ).toHaveCount(8);
+  ).toHaveCount(7);
   const letterpress = page.locator('iframe[title="Letterpress preview"]');
   await letterpress.scrollIntoViewIfNeeded();
   await expect(letterpress.contentFrame().locator('.nl-display')).toHaveText(
     'The printmaker’s table',
   );
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
   const card = page.getByRole('article').filter({
     has: page.getByRole('heading', { name: template, exact: true }),
   });
@@ -267,9 +268,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     'Notes for Ari',
   );
   await card.getByRole('button', { name: 'Use template' }).click();
-  await modal(page, 'New campaign')
-    .getByRole('button', { name: 'Create campaign' })
-    .click();
+  await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
   await expect(page.getByLabel('Message heading')).toHaveValue(title);
   const adoptedUrl = page.url();
   expect(adoptedUrl).not.toContain(id);
@@ -282,6 +281,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
     '52',
   );
   await openSection(page, 'Templates');
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
   await page
     .getByRole('button', { name: 'Delete ' + template, exact: true })
     .click();

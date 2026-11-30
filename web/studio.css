@@ -785,9 +785,7 @@ tbody tr:hover {
   display: grid;
   gap: 13px;
 }
-.template-section + .template-section {
-  margin-top: 34px;
-}
+
 .template-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
