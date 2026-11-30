@@ -8,12 +8,12 @@ test('targets several blocks from the inspector and applies an uploaded image pr
 }) => {
   await connectedSettings(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  const created = await request.post('/api/issues', {
+  const created = await request.post('/api/w/default/issues', {
     data: { subject: 'News from the studio' },
   });
   expect(created.ok()).toBeTruthy();
   const issue: Issue = await created.json();
-  const updated = await request.patch('/api/issues/' + issue.id, {
+  const updated = await request.patch('/api/w/default/issues/' + issue.id, {
     data: {
       revision: issue.revision,
       content: {
@@ -29,7 +29,7 @@ test('targets several blocks from the inspector and applies an uploaded image pr
     },
   });
   expect(updated.ok()).toBeTruthy();
-  await page.goto('/studio/mail/' + issue.id);
+  await page.goto('/studio/w/default/mail/' + issue.id);
   await page
     .getByRole('button', { name: 'Details for markdown text block 1' })
     .click();
@@ -56,7 +56,10 @@ test('targets several blocks from the inspector and applies an uploaded image pr
   ).toBeVisible();
   await proposal.getByRole('button', { name: 'Apply changes' }).click();
   await saveIssue(page);
-  const withCopy = await readApi<Issue>(request, '/api/issues/' + issue.id);
+  const withCopy = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + issue.id,
+  );
   expect(withCopy.content.blocks.map((item) => item.text)).toEqual([
     'New wording.',
     'New wording.',
@@ -88,7 +91,10 @@ test('targets several blocks from the inspector and applies an uploaded image pr
   ).toBeVisible();
   await proposal.getByRole('button', { name: 'Apply changes' }).click();
   await saveIssue(page);
-  const saved = await readApi<Issue>(request, '/api/issues/' + issue.id);
+  const saved = await readApi<Issue>(
+    request,
+    '/api/w/default/issues/' + issue.id,
+  );
   expect(saved.content.blocks.map((item) => item.kind)).toEqual([
     'text',
     'text',

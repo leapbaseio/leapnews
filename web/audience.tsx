@@ -11,16 +11,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Audience, Issue, Member } from '../shared/model';
-import {
-  api,
-  apiPage,
-  dateLabel,
-  localPath,
-  memberNames,
-  request,
-} from './api';
+import { dateLabel, localPath, memberNames, useWorkspaceApi } from './api';
 import type { StudioReads } from './studio-cache';
 import { useStudioData } from './studio-data';
+import { useWorkspace, workspacePublicPath } from './workspace';
 import { CsvImport } from './imports';
 import { issuePath } from './publication';
 import {
@@ -40,7 +34,7 @@ import {
   Pager,
   Pending,
   Stats,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
@@ -64,6 +58,7 @@ type Inactivity = {
 const audiencePath = (id: string) => '/api/audiences/' + localPath(id);
 
 export function AudiencePage({ search }: { search: string }) {
+  const navigate = useWorkspaceNavigate();
   const list = useStudioData('audiences');
   const settings = useStudioData('settings');
   const [showNew, setShowNew] = useState(false);
@@ -135,6 +130,7 @@ function CreateAudience({
   onSaved: (id: string) => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [name, setName] = useState('');
   return (
     <Modal title="New audience" onClose={onClose}>
@@ -178,6 +174,7 @@ function AudienceDetail({
   list: List;
   refreshList: () => void;
 }) {
+  const { apiPage, apiUrl, request } = useWorkspaceApi();
   const [screen, setScreen] = useState('people');
   const [query, setQuery] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
@@ -263,7 +260,7 @@ function AudienceDetail({
               </Button>
 
               <a
-                href={route + '/export'}
+                href={apiUrl(route + '/export')}
                 download
                 className="button button--secondary"
               >
@@ -493,6 +490,7 @@ function AddMember({
   onSaved: () => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [contact, setContact] = useState({
     email: '',
     firstName: '',
@@ -556,13 +554,16 @@ function AddMember({
 }
 
 function SignupForms({ list }: { list: Audience }) {
+  const { id } = useWorkspace();
   const action = useAction();
   const form =
-    window.location.origin + '/signup?audienceId=' + localPath(list.id);
+    window.location.origin +
+    workspacePublicPath(id, '/signup?audienceId=' + localPath(list.id));
   const snippet =
     '<script async src="' +
     window.location.origin +
-    '/widget.js" data-audience="' +
+    workspacePublicPath(id, '/widget.js') +
+    '" data-audience="' +
     localPath(list.id) +
     '"></script>';
   const copy = (value: string, label: string) =>
@@ -625,6 +626,8 @@ function SignupForms({ list }: { list: Audience }) {
 }
 
 function InactivityPanel({ id }: { id: string }) {
+  const { api, request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const [days, setDays] = useState('90');
   const [window, setWindow] = useState(90);
   const address = audiencePath(id) + '/inactivity';

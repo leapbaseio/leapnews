@@ -143,7 +143,7 @@ export async function messageFor(
 }
 
 export async function connectedSettings(page: Page, repo?: string) {
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/w/default/settings', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,

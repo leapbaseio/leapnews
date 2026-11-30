@@ -8,7 +8,7 @@ import {
   themeFor,
 } from '../shared/email';
 import type { Issue, Template, Theme } from '../shared/model';
-import { api } from './api';
+import { useWorkspaceApi } from './api';
 import { ColorField, NumberField } from './editor-blocks';
 import { Button, useData } from './ui';
 
@@ -55,6 +55,7 @@ export function Design({
   device: Device;
   onDevice: (device: Device) => void;
 }) {
+  const { api } = useWorkspaceApi();
   const library = useData(() => api<Template[]>('/api/templates'));
   const template = library.data?.find((item) => item.id === issue.templateId);
   const mobile = device === 'mobile';

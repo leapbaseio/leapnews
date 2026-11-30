@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { Flow, FlowStep, Issue } from '../shared/model';
 import { useStudioData } from './studio-data';
-import { api, dateLabel, getIssue, localPath, request } from './api';
+import { dateLabel, localPath, useWorkspaceApi } from './api';
 import { flowPath, issuePath, usePageTitle } from './publication';
 import {
   AddButton,
@@ -35,7 +35,7 @@ import {
   PageHeading,
   Pending,
   Stats,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
@@ -58,6 +58,7 @@ type FlowEvent = {
 const pathFor = (id: string) => '/api/flows/' + localPath(id);
 
 export function Automations() {
+  const { api } = useWorkspaceApi();
   const flows = useData(() => api<StudioFlow[]>('/api/flows'));
   const audiences = useStudioData('audiences');
   const [starting, setStarting] = useState(false);
@@ -123,6 +124,8 @@ export function Automations() {
 }
 
 function NewFlow({ onClose }: { onClose: () => void }) {
+  const { request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const audiences = useStudioData('audiences');
   const action = useAction();
   const [name, setName] = useState('');
@@ -196,6 +199,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
 }
 
 export function FlowEditor({ id }: { id: string }) {
+  const { api, request } = useWorkspaceApi();
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
   const activity = useData(() => api<FlowEvent[]>(address + '/activity'), id);
@@ -643,6 +647,7 @@ function duration(minutes: number) {
 }
 
 function StepEmail({ step }: { step: Step }) {
+  const { getIssue } = useWorkspaceApi();
   const issue = useData<Issue>(
     () => getIssue(step.issueId ?? ''),
     step.issueId,

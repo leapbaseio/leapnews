@@ -5,6 +5,7 @@ import {
   cloneElement,
   isValidElement,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useId,
@@ -14,6 +15,12 @@ import {
 import type { ComponentProps, ReactNode } from 'react';
 import { AlertCircle, ArrowRight, LoaderCircle, Plus, X } from 'lucide-react';
 import { message } from './api';
+import {
+  WorkspaceContext,
+  useWorkspace,
+  workspaceRoute,
+  workspaceStudioPath,
+} from './workspace';
 
 import { NumberInput, SearchInput } from './input-controls';
 
@@ -97,9 +104,13 @@ export function Link({
   children,
   ...props
 }: ComponentProps<'a'> & { href: string; replace?: boolean }) {
+  const workspace = useContext(WorkspaceContext);
+  const destination = workspace
+    ? workspaceStudioPath(workspace.id, href)
+    : href;
   return (
     <a
-      href={href}
+      href={destination}
       {...props}
       onClick={(event) => {
         props.onClick?.(event);
@@ -111,10 +122,10 @@ export function Link({
           !event.altKey &&
           !event.shiftKey &&
           !props.target &&
-          href.startsWith('/studio')
+          destination.startsWith('/studio')
         ) {
           event.preventDefault();
-          navigate(href, { replace });
+          navigate(destination, { replace });
         }
       }}
     >
@@ -129,6 +140,27 @@ export function navigate(href: string, { replace = false } = {}) {
   else window.history.pushState({}, '', href);
   window.dispatchEvent(new PopStateEvent('popstate'));
   window.scrollTo(0, 0);
+}
+
+export function useWorkspaceNavigate() {
+  const { id } = useWorkspace();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return useCallback(
+    (href: string, options?: { replace?: boolean }) => {
+      if (
+        mounted.current &&
+        workspaceRoute(window.location.pathname)?.id === id
+      )
+        navigate(workspaceStudioPath(id, href), options);
+    },
+    [id],
+  );
 }
 
 export function useRoute() {

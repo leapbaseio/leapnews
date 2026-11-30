@@ -1,4 +1,5 @@
 import { useStudioData } from './studio-data';
+import { useWorkspace } from './workspace';
 import { Feedback, Link, LoadError, PageHeading, Pending } from './ui';
 import { StudioProfile, StudioTeam } from './studio-accounts';
 import { PublicationSettings } from './settings-publication';
@@ -6,12 +7,13 @@ import { Integrations } from './settings-integrations';
 import './settings.css';
 
 export function SettingsPage({ tab }: { tab: string }) {
+  const { role } = useWorkspace();
   const data = useStudioData('settings');
   const settings = data.data;
   const tabs = [
     'publication',
     'integrations',
-    ...(settings?.operator?.role === 'owner' ? ['team'] : []),
+    ...(role === 'owner' ? ['team'] : []),
     ...(settings?.operator ? ['profile'] : []),
   ];
   const section =

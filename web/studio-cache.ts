@@ -45,14 +45,20 @@ type Entry = {
 };
 
 const empty = { loading: true, error: '', revision: 0 };
-const entries = new Map<StudioRead, Entry>();
+const entries = new Map<string, Map<StudioRead, Entry>>();
 let closed = false;
+let available: Set<string> | undefined;
 
-function entryFor(key: StudioRead) {
-  let entry = entries.get(key);
+function entryFor(workspace: string, key: StudioRead) {
+  let reads = entries.get(workspace);
+  if (!reads) {
+    reads = new Map();
+    entries.set(workspace, reads);
+  }
+  let entry = reads.get(key);
   if (!entry) {
     entry = { snapshot: empty, freshUntil: 0, listeners: new Set() };
-    entries.set(key, entry);
+    reads.set(key, entry);
   }
   return entry;
 }
@@ -63,17 +69,21 @@ function publish(entry: Entry, snapshot: Snapshot<unknown>) {
 }
 
 export function studioSnapshot<K extends StudioRead>(
+  workspace: string,
   key: K | null,
 ): Snapshot<StudioReads[K]> {
-  return (key ? entryFor(key).snapshot : empty) as Snapshot<StudioReads[K]>;
+  return (key ? entryFor(workspace, key).snapshot : empty) as Snapshot<
+    StudioReads[K]
+  >;
 }
 
 export function subscribeToStudioRead(
+  workspace: string,
   key: StudioRead | null,
   listener: () => void,
 ) {
   if (!key) return () => {};
-  const entry = entryFor(key);
+  const entry = entryFor(workspace, key);
   entry.listeners.add(listener);
   return () => {
     entry.listeners.delete(listener);
@@ -81,11 +91,12 @@ export function subscribeToStudioRead(
 }
 
 export function setStudioRead<K extends StudioRead>(
+  workspace: string,
   key: K,
   data: StudioReads[K],
 ) {
-  if (closed) return;
-  const entry = entryFor(key);
+  if (closed || (available && !available.has(workspace))) return;
+  const entry = entryFor(workspace, key);
   entry.pending = undefined;
   entry.freshUntil = Date.now() + (key === 'senderDomains' ? 60_000 : 15_000);
   publish(entry, {
@@ -96,8 +107,12 @@ export function setStudioRead<K extends StudioRead>(
   });
 }
 
-export function invalidateStudioRead(key: StudioRead, clear = false) {
-  const entry = entries.get(key);
+export function invalidateStudioRead(
+  workspace: string,
+  key: StudioRead,
+  clear = false,
+) {
+  const entry = entries.get(workspace)?.get(key);
   if (!entry) return;
   entry.pending = undefined;
   entry.freshUntil = 0;
@@ -110,15 +125,37 @@ export function invalidateStudioRead(key: StudioRead, clear = false) {
 
 export function closeStudioReads() {
   closed = true;
-  for (const key of entries.keys()) invalidateStudioRead(key, true);
+  retainWorkspaceReads([]);
+}
+
+export function retainWorkspaceReads(workspaces: string[]) {
+  available = new Set(workspaces);
+  for (const [workspace, reads] of entries) {
+    if (available.has(workspace)) continue;
+    for (const key of reads.keys()) invalidateStudioRead(workspace, key, true);
+  }
+}
+
+export function updateStudioProfile(operator: StudioOperator) {
+  for (const [workspace, reads] of entries) {
+    const settings = reads.get('settings')?.snapshot.data as
+      StudioSettings | undefined;
+    if (settings?.operator?.email === operator.email)
+      setStudioRead(workspace, 'settings', {
+        ...settings,
+        operator: { ...settings.operator, name: operator.name },
+      });
+    else invalidateStudioRead(workspace, 'settings');
+  }
 }
 
 export async function loadStudioRead<K extends StudioRead>(
+  workspace: string,
   key: K,
   fetcher: () => Promise<StudioReads[K]>,
   force: boolean,
 ) {
-  const entry = entryFor(key);
+  const entry = entryFor(workspace, key);
   if (closed || entry.pending || (!force && entry.freshUntil > Date.now()))
     return;
   const pending = Symbol();
@@ -126,7 +163,7 @@ export async function loadStudioRead<K extends StudioRead>(
   publish(entry, { ...entry.snapshot, loading: true, error: '' });
   try {
     const data = await fetcher();
-    if (entry.pending === pending) setStudioRead(key, data);
+    if (entry.pending === pending) setStudioRead(workspace, key, data);
   } catch (error) {
     if (entry.pending !== pending) return;
     entry.pending = undefined;

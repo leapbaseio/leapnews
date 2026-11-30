@@ -51,7 +51,18 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   page,
 }, testInfo) => {
   const operator = { email: 'editor@example.test', role: 'editor', name: '' };
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/studio/workspaces', async (route) => {
+    const response = await route.fetch();
+    const memberships = await response.json();
+    await route.fulfill({
+      response,
+      json: memberships.map((membership: { id: string }) => ({
+        ...membership,
+        role: operator.role,
+      })),
+    });
+  });
+  await page.route('**/api/w/default/settings', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -64,7 +75,7 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
     await route.fulfill({ json: operator });
   });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/studio/overview');
+  await page.goto('/studio/w/default/overview');
   await page.getByRole('button', { name: /account menu/i }).waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expectAlignedHeader(page);
@@ -134,7 +145,7 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await openSection(page, 'Settings');
   const profileLink = page.getByRole('link', { name: 'Profile', exact: true });
   await profileLink.click();
-  await expect(page).toHaveURL(/\/studio\/settings\/profile$/);
+  await expect(page).toHaveURL(/\/studio\/w\/default\/settings\/profile$/);
   await expect(profileLink).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const profile = page.getByRole('region', { name: 'Personal profile' });
@@ -193,7 +204,7 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
 test('keeps the page title and content aligned between short and scrolling views', async ({
   page,
 }) => {
-  await page.goto('/studio/overview');
+  await page.goto('/studio/w/default/overview');
   await page.evaluate(() => document.fonts.ready);
   for (const width of [1920, 1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -242,7 +253,7 @@ for (const theme of ['dark', 'light'] as const) {
       (value) => localStorage.setItem('leapnews.theme', value),
       theme,
     );
-    await page.goto('/studio/settings');
+    await page.goto('/studio/w/default/settings');
     await page
       .getByRole('button', { name: 'Edit default broadcast audience' })
       .click();
@@ -277,7 +288,7 @@ for (const theme of ['dark', 'light'] as const) {
       theme,
     );
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/studio/templates');
+    await page.goto('/studio/w/default/templates');
     await expect(
       page.getByRole('heading', { name: 'Letterpress' }),
     ).toBeVisible();

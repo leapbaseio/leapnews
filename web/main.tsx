@@ -18,7 +18,17 @@ import { AudiencePage } from './audience';
 import { Automations, FlowEditor, Report } from './delivery';
 import { SettingsPage } from './settings';
 import { StudioAccount, StudioSignIn } from './studio-accounts';
+import { globalApi, workspaceAccessEvent } from './api';
+import { retainWorkspaceReads } from './studio-cache';
 import { useStudioData } from './studio-data';
+import { WorkspaceSwitcher } from './workspace-switcher';
+import {
+  WorkspaceContext,
+  useWorkspace,
+  workspaceRoute,
+  workspaceStudioPath,
+  type WorkspaceMembership,
+} from './workspace';
 import {
   readStudioPreference,
   writeStudioPreference,
@@ -28,8 +38,11 @@ import {
   Empty,
   IconButton,
   Link,
+  LoadError,
   Pending,
   StudioWordmark,
+  navigate,
+  useData,
   useRoute,
 } from './ui';
 import './studio.css';
@@ -49,8 +62,107 @@ const nav = [
 ];
 
 function App() {
-  const main = useRef<HTMLElement>(null);
   const route = useRoute();
+  const url = new URL(route, window.location.origin);
+  const path = url.pathname.replace(/\/$/, '') || '/';
+  const scoped = workspaceRoute(path);
+  const workspaces = useData(() =>
+    globalApi<WorkspaceMembership[]>('/api/studio/workspaces'),
+  );
+  const { data, refresh } = workspaces;
+  const fallback = data?.find(({ id }) => id === 'default') ?? data?.[0];
+  const workspace = scoped && data?.find(({ id }) => id === scoped.id);
+  const legacy =
+    path === '/' ||
+    path === '/studio' ||
+    (path.startsWith('/studio/') && !/^\/studio\/w(?:\/|$)/.test(path));
+  let redirect: string | undefined;
+  if (legacy && fallback) {
+    let target = path === '/' ? '/studio/overview' : path;
+    let search = url.search;
+    if (fallback.id !== 'default') {
+      // Historical entity links refer to the original publication.
+      target = target.split('/').slice(0, 3).join('/');
+      search = '';
+    }
+    redirect = workspaceStudioPath(fallback.id, target + search);
+  }
+
+  useEffect(() => {
+    window.addEventListener('focus', refresh);
+    window.addEventListener(workspaceAccessEvent, refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(workspaceAccessEvent, refresh);
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (data) retainWorkspaceReads(data.map(({ id }) => id));
+  }, [data]);
+  useEffect(() => {
+    if (redirect) navigate(redirect, { replace: true });
+  }, [redirect]);
+
+  if (workspace && scoped && data)
+    return (
+      <WorkspaceContext.Provider key={workspace.id} value={workspace}>
+        <Studio
+          route={route}
+          path={scoped.path}
+          search={url.search}
+          workspaces={data}
+        />
+      </WorkspaceContext.Provider>
+    );
+  return (
+    <main className="main">
+      {workspaces.error && (
+        <LoadError error={workspaces.error} retry={refresh} />
+      )}
+      {!workspaces.error &&
+        (workspaces.loading || redirect ? (
+          <Pending label="Opening studio…" />
+        ) : (
+          <Empty
+            title={
+              fallback ? 'Workspace unavailable' : 'No workspaces available'
+            }
+          >
+            {fallback && (
+              <Link
+                className="button button--primary"
+                href={workspaceStudioPath(fallback.id)}
+              >
+                Back to studio
+              </Link>
+            )}
+          </Empty>
+        ))}
+    </main>
+  );
+}
+
+function decodeRouteId(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function Studio({
+  route,
+  path,
+  search,
+  workspaces,
+}: {
+  route: string;
+  path: string;
+  search: string;
+  workspaces: WorkspaceMembership[];
+}) {
+  const main = useRef<HTMLElement>(null);
+  const workspace = useWorkspace();
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(
     () => readStudioPreference('sidebar') === 'collapsed',
@@ -58,9 +170,6 @@ function App() {
   const [theme, setTheme] = useState<StudioTheme>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   );
-  const url = new URL(route, window.location.origin);
-  const path =
-    url.pathname === '/' ? '/studio/overview' : url.pathname.replace(/\/$/, '');
   const parts = path.split('/').filter(Boolean);
   const current = nav.find(
     ({ path: candidate }) =>
@@ -70,23 +179,16 @@ function App() {
     current?.title || (path === '/studio' ? 'Campaigns' : 'Page unavailable');
   const settings = useStudioData('settings', path);
   const operator = settings.data?.operator;
-  const publication = settings.data?.publication?.trim() || 'LeapNews';
+  const publication =
+    settings.data?.publication?.trim() || workspace.publication;
   usePageTitle(active);
   useEffect(() => {
     window.scrollTo(0, 0);
     setMenuOpen(false);
   }, [route]);
-  const id = parts[2] ? decodeURIComponent(parts[2]) : '';
+  const id = parts[2] ? decodeRouteId(parts[2]) : '';
   let content;
-  if (parts[0] !== 'studio')
-    content = (
-      <Empty title="Page unavailable">
-        <Link className="button button--primary" href="/studio">
-          Back to home
-        </Link>
-      </Empty>
-    );
-  else if (parts.length === 1) content = <Mail search={url.search} />;
+  if (parts.length === 1) content = <Mail search={search} />;
   else if (parts[1] === 'overview') content = <Overview />;
   else if (parts[1] === 'mail')
     content = id ? (
@@ -98,11 +200,10 @@ function App() {
         </Suspense>
       )
     ) : (
-      <Mail search={url.search} />
+      <Mail search={search} />
     );
   else if (parts[1] === 'templates') content = <Templates />;
-  else if (parts[1] === 'audience')
-    content = <AudiencePage search={url.search} />;
+  else if (parts[1] === 'audience') content = <AudiencePage search={search} />;
   else if (parts[1] === 'automations')
     content = id ? <FlowEditor key={id} id={id} /> : <Automations />;
   else if (parts[1] === 'settings') content = <SettingsPage tab={id} />;
@@ -174,7 +275,12 @@ function App() {
                   <PanelLeftClose size={17} />
                 )}
               </IconButton>
-              <span>{publication}</span>
+              <WorkspaceSwitcher
+                route={route}
+                section={current?.path ?? '/studio/mail'}
+                publication={publication}
+                workspaces={workspaces}
+              />
               <span className="breadcrumb-slash" aria-hidden="true">
                 /
               </span>

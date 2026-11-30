@@ -11,7 +11,7 @@ import {
   parseCsv,
   statusFromFileName,
 } from '../shared/csv';
-import { memberNames, message, request } from './api';
+import { memberNames, message, useWorkspaceApi } from './api';
 import {
   Button,
   Chip,
@@ -126,6 +126,7 @@ export function CsvImport({
   onClose: () => void;
   onImported: () => void;
 }) {
+  const { request } = useWorkspaceApi();
   const [files, setFiles] = useState<ImportFile[]>([]);
   const [active, setActive] = useState('');
   const [failures, setFailures] = useState<string[]>([]);

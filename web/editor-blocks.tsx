@@ -35,6 +35,7 @@ import {
   themeNumber,
 } from '../shared/email';
 import { textPreset } from '../shared/email-design';
+import { useWorkspaceApi } from './api';
 import type {
   Block,
   BlockKind,
@@ -820,6 +821,7 @@ function ImageUpload({
   label: string;
   onUploaded: (url: string) => void;
 }) {
+  const { api } = useWorkspaceApi();
   const upload = useAction();
   const uploadId = useId();
   const latest = useRef(onUploaded);
@@ -844,13 +846,10 @@ function ImageUpload({
             void upload.run(async () => {
               const data = new FormData();
               data.append('file', file);
-              const response = await fetch('/api/images', {
+              const result = await api<{ url: string }>('/api/images', {
                 method: 'POST',
                 body: data,
               });
-              const result = await response.json();
-              if (!response.ok)
-                throw new Error(result.error || 'The upload failed.');
               latest.current(result.url);
             }, 'Image uploaded.');
           }}

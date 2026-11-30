@@ -30,7 +30,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   const third = 'A note before the next letter';
   await page.goto('/studio');
   const audience = await createAudience(page, listName);
-  const membersPath = '/api/audiences/' + audience + '/members';
+  const membersPath = '/api/w/default/audiences/' + audience + '/members';
   const audienceUrl = page.url();
   await page.getByRole('button', { name: 'Signup forms', exact: true }).click();
   const snippet = await page.getByLabel('Widget code').inputValue();
@@ -150,7 +150,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   expect(before).toEqual([
     expect.objectContaining({ email, status: 'pending' }),
   ]);
-  const activityPath = '/api/flows/' + flowId + '/activity';
+  const activityPath = '/api/w/default/flows/' + flowId + '/activity';
   expect(await readApi<unknown[]>(request, activityPath)).toEqual([]);
   await readerConfirmation
     .getByRole('button', { name: 'Confirm subscription', exact: true })
@@ -236,7 +236,7 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await expect(rowsFor(page, email)).toContainText('Skipped');
   const results = await readApi<{ counts: Record<string, number> }>(
     request,
-    '/api/issues/' + issue + '/report',
+    '/api/w/default/issues/' + issue + '/report',
   );
   expect(results.counts).toMatchObject({ total: 1, skipped: 1, accepted: 0 });
   await page.goto(audienceUrl);

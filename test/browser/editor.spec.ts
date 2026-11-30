@@ -25,7 +25,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
   request,
 }, testInfo) => {
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   await expect(
     page.getByRole('heading', { name: 'Campaigns', exact: true }),
   ).toBeVisible();
@@ -249,7 +249,7 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   await expect(page.getByLabel('Preview text')).toHaveValue(preheader);
   await openBlock(page, 'Image');
   await expect(page.getByLabel('Alt text')).toHaveValue('A lilac color swatch');
-  const original = await readApi<Issue>(request, '/api/issues/' + id);
+  const original = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(original.theme.surface).toBe('#fffbeb');
   expect(original.mobileTheme).toEqual({ titleSize: 32 });
 
@@ -322,7 +322,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   context,
   request,
 }) => {
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   const id = await createIssue(page);
   await page.getByLabel('Message heading').fill('Two editors at the press');
   await addBlock(page, 'Markdown text');
@@ -349,7 +349,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(page);
   const rejected = second.waitForResponse(
     (response) =>
-      response.url().endsWith('/api/issues/' + id) && response.status() === 409,
+      response.url().endsWith('/api/w/default/issues/' + id) &&
+      response.status() === 409,
   );
   await second
     .getByLabel('Quote', { exact: true })
@@ -376,7 +377,8 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await saveIssue(page);
   const overlap = second.waitForResponse(
     (response) =>
-      response.url().endsWith('/api/issues/' + id) && response.status() === 409,
+      response.url().endsWith('/api/w/default/issues/' + id) &&
+      response.status() === 409,
   );
   await second
     .getByLabel('Markdown', { exact: true })
@@ -453,7 +455,7 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
       { exact: true },
     ),
   ).toBeVisible();
-  const issue = await readApi<Issue>(request, '/api/issues/' + id);
+  const issue = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(issue.content.blocks[0].text).toContain(repository);
 });
 
@@ -462,7 +464,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   request,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/studio/mail');
+  await page.goto('/studio/w/default/mail');
   const id = await createIssue(page);
   const canvas = page.getByRole('region', { name: 'Message canvas' });
   await addBlock(page, 'Heading');
@@ -539,7 +541,7 @@ test('edits the rendered canvas and converts styled blocks on a narrow screen', 
   ).toBeVisible();
   await expect(converted.locator('[style*="padding:19px"]')).toHaveCount(1);
   await saveIssue(page);
-  const saved = await readApi<Issue>(request, '/api/issues/' + id);
+  const saved = await readApi<Issue>(request, '/api/w/default/issues/' + id);
   expect(saved.content.blocks[1]).toEqual({
     id: saved.content.blocks[1].id,
     kind: 'html',

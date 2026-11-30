@@ -247,7 +247,7 @@ svg {
 .topbar-path {
   min-width: 0;
 }
-.topbar-path > span:first-of-type {
+.workspace-publication {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2286,4 +2286,61 @@ textarea {
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+.workspace-switcher {
+  position: relative;
+  min-width: 0;
+}
+.workspace-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 3px 6px;
+  margin-inline-start: -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.workspace-trigger > svg,
+.workspace-options a > svg {
+  flex: none;
+}
+.workspace-trigger:hover,
+.workspace-trigger[aria-expanded='true'],
+.workspace-options a:hover,
+.workspace-options a:focus-visible {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.workspace-options {
+  position: absolute;
+  inset-block-start: calc(100% + 7px);
+  inset-inline-start: 0;
+  z-index: 1;
+  width: min(212px, calc(100vw - 72px));
+  padding: 5px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 9px;
+  background: var(--sheet);
+  box-shadow: 0 8px 24px var(--panel-shadow);
+}
+.workspace-options a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.workspace-options a > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

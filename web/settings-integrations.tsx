@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { GitBranch, Mail, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { GitHubSource, GitHubCommit } from '../shared/model';
-import { api, dateLabel, localPath, request } from './api';
+import { dateLabel, localPath, useWorkspaceApi } from './api';
 import type { StudioSettings } from './studio-cache';
 import { useStudioData } from './studio-data';
 import {
@@ -18,7 +18,7 @@ import {
   useData,
 } from './ui';
 import { SearchInput } from './input-controls';
-import { saveSettings, SettingsSection } from './settings-ui';
+import { useSaveSettings, SettingsSection } from './settings-ui';
 
 type Provider = 'Resend' | 'OpenAI' | 'GitHub';
 
@@ -88,6 +88,7 @@ function PreferenceSwitch({
   checked: boolean;
   field: 'tracking' | 'assistantEnabled' | 'githubEnabled';
 }) {
+  const saveSettings = useSaveSettings();
   const job = useAction();
   const [pending, setPending] = useState<boolean>();
   return (
@@ -251,6 +252,7 @@ interface TrackingSetup {
 }
 
 function LiveTracking() {
+  const { api, request } = useWorkspaceApi();
   const setup = useData(() => api<TrackingSetup>('/api/tracking'));
   const action = useAction();
   const [secret, setSecret] = useState('');
@@ -331,6 +333,7 @@ function Sources({
   enabled: boolean;
   liveRepo: string;
 }) {
+  const { api, request } = useWorkspaceApi();
   const sources = useData(
     () => api<GitHubSource[]>('/api/sources'),
     String(enabled),
@@ -465,6 +468,7 @@ function Repository({
   enabled: boolean;
   onRemove: () => void;
 }) {
+  const { api } = useWorkspaceApi();
   const commits = useData(
     () =>
       enabled

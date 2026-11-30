@@ -6,9 +6,9 @@ import {
   localPath,
   message,
   reconcile,
-  request,
   same,
   subjectOf,
+  useWorkspaceApi,
 } from './api';
 
 const HISTORY_LIMIT = 50;
@@ -17,6 +17,7 @@ type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
 type AuthoredEdit = { before: Issue; after: Issue };
 
 export function useDraft(seed: Issue) {
+  const { request } = useWorkspaceApi();
   const [issue, setIssue] = useState(seed);
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [saveError, setSaveError] = useState('');
@@ -100,7 +101,7 @@ export function useDraft(seed: Issue) {
     } finally {
       currentSave.current = null;
     }
-  }, [apply]);
+  }, [apply, request]);
 
   const queue = useCallback(() => {
     setSaveState('unsaved');

@@ -6,8 +6,9 @@ import type { StudioSettings } from './studio-cache';
 import { invalidateStudioRead } from './studio-cache';
 import { useStudioData } from './studio-data';
 import { ApiError } from './api';
+import { useWorkspace } from './workspace';
 import {
-  saveSettings,
+  useSaveSettings,
   SettingRow,
   SettingsForm,
   SettingsSection,
@@ -95,6 +96,7 @@ function PublicationForm({
   settings: StudioSettings;
   close: () => void;
 }) {
+  const saveSettings = useSaveSettings();
   const [initial] = useState(() => ({
     publication: settings.publication,
     logo: settings.logo ?? '',
@@ -141,6 +143,7 @@ function PublicationForm({
 }
 
 function DefaultAudience({ settings }: { settings: StudioSettings }) {
+  const saveSettings = useSaveSettings();
   const audiences = useStudioData('audiences');
   const [draft, setDraft] = useState<string>();
   const trigger = useEditTrigger(draft !== undefined);
@@ -198,17 +201,18 @@ function DefaultAudience({ settings }: { settings: StudioSettings }) {
   );
 }
 
-async function saveSenders(expectedSenders: Sender[], senders: Sender[]) {
-  try {
-    await saveSettings({ senders, expectedSenders });
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 409)
-      invalidateStudioRead('settings');
-    throw error;
-  }
-}
-
 function Senders({ settings }: { settings: StudioSettings }) {
+  const { id } = useWorkspace();
+  const saveSettings = useSaveSettings();
+  async function saveSenders(expectedSenders: Sender[], senders: Sender[]) {
+    try {
+      await saveSettings({ senders, expectedSenders });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409)
+        invalidateStudioRead(id, 'settings');
+      throw error;
+    }
+  }
   const primary = { name: settings.senderName, email: settings.senderEmail };
   const others = settings.senders ?? [];
   const [editing, setEditing] = useState<{

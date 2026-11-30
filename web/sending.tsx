@@ -3,14 +3,7 @@ import { Select, Option } from './select';
 import { lazy, Suspense, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Clock3, Send } from 'lucide-react';
 import type { Issue } from '../shared/model';
-import {
-  api,
-  dateLabel,
-  getIssue,
-  localDateTime,
-  localPath,
-  request,
-} from './api';
+import { dateLabel, localDateTime, localPath, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
 import { CampaignStatus, issuePath, usePageTitle } from './publication';
 import {
@@ -61,6 +54,7 @@ export function SendDialog({
   onClose: () => void;
   onUpdated: (value: Issue) => void;
 }) {
+  const { api, getIssue, request } = useWorkspaceApi();
   const settings = useStudioData('settings');
   const audiences = useStudioData('audiences');
   const clock = useData(() =>
@@ -382,6 +376,7 @@ interface ReportResponse {
 }
 
 export function Report({ id }: { id: string }) {
+  const { api, getIssue, request } = useWorkspaceApi();
   const issue = useData(() => getIssue(id), id);
   const report = useData(
     () => api<ReportResponse>('/api/issues/' + localPath(id) + '/report'),

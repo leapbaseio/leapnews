@@ -7,7 +7,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Moon, Plus, Sun } from 'lucide-react';
 import type { StudioOperator } from '../shared/model';
-import { request } from './api';
+import { globalRequest, useWorkspaceApi } from './api';
 import type { StudioTheme } from './studio-preferences';
 import {
   Button,
@@ -41,7 +41,7 @@ export function StudioSignIn({ confirm }: { confirm: boolean }) {
               onSubmit={(event) => {
                 event.preventDefault();
                 void action.run(async () => {
-                  await request('/api/studio/confirm', 'POST', {
+                  await globalRequest('/api/studio/confirm', 'POST', {
                     token: code.trim().toUpperCase(),
                   });
                   location.replace('/studio');
@@ -77,7 +77,7 @@ export function StudioSignIn({ confirm }: { confirm: boolean }) {
             onSubmit={(event) => {
               event.preventDefault();
               void action.run(async () => {
-                await request('/api/studio/sign-in', 'POST', { email });
+                await globalRequest('/api/studio/sign-in', 'POST', { email });
               }, 'If this email has studio access, a sign-in code is on its way.');
             }}
           >
@@ -214,7 +214,7 @@ export function StudioAccount({
           disabled={action.busy}
           onClick={() =>
             void action.run(async () => {
-              await request('/api/studio/sign-out', 'POST');
+              await globalRequest('/api/studio/sign-out', 'POST');
               location.replace('/sign-in');
             })
           }
@@ -264,7 +264,9 @@ export function StudioProfile({ operator }: { operator: StudioOperator }) {
           close={() => setDraft(undefined)}
           dirty={draft.trim() !== saved}
           save={() =>
-            request('/api/studio/profile', 'PATCH', { name: draft.trim() })
+            globalRequest('/api/studio/profile', 'PATCH', {
+              name: draft.trim(),
+            })
           }
         >
           <Field label="Display name">
@@ -283,6 +285,7 @@ export function StudioProfile({ operator }: { operator: StudioOperator }) {
 }
 
 export function StudioTeam() {
+  const { request } = useWorkspaceApi();
   const team = useData(() => request<Teammate[]>('/api/studio/team', 'GET'));
   const action = useAction();
   const [inviting, setInviting] = useState(false);

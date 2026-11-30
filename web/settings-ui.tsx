@@ -1,22 +1,28 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Button, Feedback, useAction } from './ui';
-import { request } from './api';
+import { useWorkspaceApi } from './api';
+import { useWorkspace } from './workspace';
 import type { StudioSettings } from './studio-cache';
 
 type Sender = NonNullable<StudioSettings['senders']>[number];
 type SettingsPatch = Partial<StudioSettings> & { expectedSenders?: Sender[] };
 
 // PATCH returns the whole settings snapshot, so apply writes in submission order.
-let pending = Promise.resolve();
-export function saveSettings(patch: SettingsPatch) {
-  const next = pending.then(() =>
-    request<StudioSettings>('/api/settings', 'PATCH', patch),
-  );
-  pending = next.then(
-    () => {},
-    () => {},
-  );
-  return next;
+const pendingWrites = new Map<string, Promise<void>>();
+export function useSaveSettings() {
+  const { id } = useWorkspace();
+  const { request } = useWorkspaceApi();
+  return (patch: SettingsPatch) => {
+    const next = (pendingWrites.get(id) ?? Promise.resolve()).then(() =>
+      request<StudioSettings>('/api/settings', 'PATCH', patch),
+    );
+    const complete = () => {
+      if (pendingWrites.get(id) === pending) pendingWrites.delete(id);
+    };
+    const pending = next.then(complete, complete);
+    pendingWrites.set(id, pending);
+    return next;
+  };
 }
 
 export function useEditTrigger(open: boolean) {

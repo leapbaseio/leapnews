@@ -6,20 +6,20 @@ test('edits settings in place and preserves another editor’s sender changes', 
   page,
   request,
 }) => {
-  const original = await readApi<Settings>(request, '/api/settings');
+  const original = await readApi<Settings>(request, '/api/w/default/settings');
   const patches: Record<string, unknown>[] = [];
   page.on('request', (req) => {
     if (
-      new URL(req.url()).pathname === '/api/settings' &&
+      new URL(req.url()).pathname === '/api/w/default/settings' &&
       req.method() === 'PATCH'
     )
       patches.push(req.postDataJSON());
   });
-  await page.route('**/api/settings/senders', (route) =>
+  await page.route('**/api/w/default/settings/senders', (route) =>
     route.fulfill({ json: { domains: [] } }),
   );
   try {
-    await page.goto('/studio/settings');
+    await page.goto('/studio/w/default/settings');
     await expect(page.getByRole('textbox')).toHaveCount(0);
     const details = page.getByRole('region', { name: 'Publication details' });
     await details
@@ -53,9 +53,9 @@ test('edits settings in place and preserves another editor’s sender changes', 
     });
     await edit.click();
     await defaults.getByLabel('Sender name').fill('Sundays');
-    const saved = await readApi<Settings>(request, '/api/settings');
+    const saved = await readApi<Settings>(request, '/api/w/default/settings');
     const concurrent = { name: 'Dispatch desk', email: 'desk@example.test' };
-    await request.patch('/api/settings', {
+    await request.patch('/api/w/default/settings', {
       data: { senders: [...(saved.senders ?? []), concurrent] },
     });
     await defaults.getByRole('button', { name: 'Save changes' }).click();
@@ -78,7 +78,7 @@ test('edits settings in place and preserves another editor’s sender changes', 
     await expect(edit).toHaveCount(0);
     await expect(defaults.getByText('Dispatch desk')).toBeVisible();
   } finally {
-    await request.patch('/api/settings', {
+    await request.patch('/api/w/default/settings', {
       data: { footer: original.footer, senders: original.senders },
     });
   }
@@ -89,12 +89,12 @@ test('keeps provider diagnostics and switch failures beside the affected control
 }) => {
   let failDomains = true,
     failSwitch = true;
-  await page.route('**/api/tracking', (route) =>
+  await page.route('**/api/w/default/tracking', (route) =>
     route.fulfill({
       json: { source: null, endpoint: '/test/webhook', events: [] },
     }),
   );
-  await page.route('**/api/settings/senders', (route) =>
+  await page.route('**/api/w/default/settings/senders', (route) =>
     failDomains
       ? route.fulfill({
           status: 502,
@@ -102,7 +102,7 @@ test('keeps provider diagnostics and switch failures beside the affected control
         })
       : route.fulfill({ json: { domains: ['example.test'] } }),
   );
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/w/default/settings', async (route) => {
     if (route.request().method() === 'PATCH' && failSwitch)
       return route.fulfill({
         status: 503,
@@ -110,7 +110,7 @@ test('keeps provider diagnostics and switch failures beside the affected control
       });
     return route.continue();
   });
-  await page.goto('/studio/settings/integrations');
+  await page.goto('/studio/w/default/settings/integrations');
   await expect(page.getByText('Sender domains unavailable')).toBeVisible();
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Manage Resend' }).click();
@@ -143,14 +143,14 @@ test('lists members first and keeps invitations and expired invites separate on 
     { email: 'owner@example.test', role: 'owner', status: 'active' },
     { email: 'old@example.test', role: 'editor', status: 'expired' },
   ];
-  await page.route('**/api/settings', async (route) => {
+  await page.route('**/api/w/default/settings', async (route) => {
     const resp = await route.fetch();
     await route.fulfill({
       response: resp,
       json: { ...(await resp.json()), operator: members[0] },
     });
   });
-  await page.route('**/api/studio/team', (route) => {
+  await page.route('**/api/w/default/studio/team', (route) => {
     if (route.request().method() === 'POST') {
       members = [
         ...members,
@@ -164,7 +164,7 @@ test('lists members first and keeps invitations and expired invites separate on 
     }
     return route.fulfill({ json: members });
   });
-  await page.goto('/studio/settings/team');
+  await page.goto('/studio/w/default/settings/team');
   await expect(
     page
       .getByRole('navigation', { name: 'Settings sections' })

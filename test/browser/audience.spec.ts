@@ -24,7 +24,7 @@ test('maps two CSV files, retains consent evidence, exports confirmed and withdr
   const needsProof = 'pending-' + runId + '@example.test';
   const withdrawn = 'withdrawn-' + runId + '@example.test';
   const evidence = 'Reader signed "yes";\ncard scanned in April.';
-  const membersPath = '/api/audiences/' + id + '/members';
+  const membersPath = '/api/w/default/audiences/' + id + '/members';
   await expect(
     page.getByRole('heading', { name: 'No members in this audience' }),
   ).toBeVisible();
@@ -139,9 +139,12 @@ test('browses and filters members past the first 200 results', async ({
     (_, index) =>
       `member-${String(index + 1).padStart(3, '0')}@example.test,${index >= 200 ? 'unsubscribed' : 'pending'}`,
   );
-  const seeded = await request.post('/api/audiences/' + id + '/import', {
-    data: { csv: 'email,status\n' + rows.join('\n') },
-  });
+  const seeded = await request.post(
+    '/api/w/default/audiences/' + id + '/import',
+    {
+      data: { csv: 'email,status\n' + rows.join('\n') },
+    },
+  );
   expect(seeded.ok()).toBeTruthy();
   await page.reload();
 
@@ -206,7 +209,10 @@ test('mounts the signup widget in a legacy host and keeps that audience when the
       frame.getByRole('heading', { name: 'Check your inbox' }),
     ).toBeVisible();
     expect(
-      await readApi<Member[]>(request, '/api/audiences/' + id + '/members'),
+      await readApi<Member[]>(
+        request,
+        '/api/w/default/audiences/' + id + '/members',
+      ),
     ).toEqual([
       expect.objectContaining({ email, firstName: 'Ida', status: 'pending' }),
     ]);
@@ -241,7 +247,7 @@ test('previews and imports a CSV larger than 5,000 rows and two million characte
   ).toBeVisible({ timeout: 30_000 });
   const last = await readApi<Member[]>(
     request,
-    '/api/audiences/' + id + '/members?q=csv-large-5000',
+    '/api/w/default/audiences/' + id + '/members?q=csv-large-5000',
   );
   expect(last.map((member) => member.email)).toEqual([
     'csv-large-5000@example.test',

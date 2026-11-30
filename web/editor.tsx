@@ -13,7 +13,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { Issue, Template } from '../shared/model';
-import { api, authored, getIssue, reconcile, request } from './api';
+import { authored, reconcile, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
 import { useDraft } from './draft';
 import { Assistant } from './editor-assistant';
@@ -35,7 +35,7 @@ import {
   LoadError,
   Modal,
   Pending,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
   useRoute,
@@ -43,6 +43,7 @@ import {
 import './editor.css';
 
 export function Editor({ id }: { id: string }) {
+  const { getIssue } = useWorkspaceApi();
   const result = useData(() => getIssue(id), id);
   if (result.error && !result.data)
     return <LoadError error={result.error} retry={result.refresh} />;
@@ -51,6 +52,7 @@ export function Editor({ id }: { id: string }) {
 }
 
 function IssueEditor({ seed }: { seed: Issue }) {
+  const navigate = useWorkspaceNavigate();
   const draft = useDraft(seed);
   const { issue } = draft;
   const readOnly = issue.status === 'sending';
@@ -420,6 +422,7 @@ function SaveTemplate({
   onSaved: (name: string) => void;
 }) {
   const action = useAction();
+  const { request } = useWorkspaceApi();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   return (
@@ -476,6 +479,7 @@ function Preview({
   startingDevice: 'desktop' | 'mobile';
   onClose: () => void;
 }) {
+  const { request } = useWorkspaceApi();
   const [device, setDevice] = useState(startingDevice);
   const [recipient, setRecipient] = useState({
     firstName: 'Avery',

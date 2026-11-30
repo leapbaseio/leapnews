@@ -12,7 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { Issue, IssueSummary, Template } from '../shared/model';
-import { api, dateLabel, localPath, request } from './api';
+import { dateLabel, localPath, useWorkspaceApi } from './api';
 import { useStudioData } from './studio-data';
 import {
   AddButton,
@@ -28,7 +28,7 @@ import {
   NoMatches,
   PageHeading,
   Pending,
-  navigate,
+  useWorkspaceNavigate,
   useAction,
   useData,
 } from './ui';
@@ -53,6 +53,8 @@ export function NewIssue({
   onClose: () => void;
   template?: Template;
 }) {
+  const { api, request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const library = useData(() => api<Template[]>('/api/templates'));
   const [choice, setChoice] = useState(template?.id ?? '');
   const action = useAction();
@@ -202,6 +204,8 @@ export function Overview() {
   );
 }
 export function Mail({ search }: { search: string }) {
+  const { api, request } = useWorkspaceApi();
+  const navigate = useWorkspaceNavigate();
   const list = useStudioData('campaigns');
   const clock = useData(() =>
     api<{ now: string }>('/api/clock').catch(() => ({ now: '' })),
@@ -445,6 +449,7 @@ export function Mail({ search }: { search: string }) {
 }
 
 export function Templates() {
+  const { api, apiUrl, request } = useWorkspaceApi();
   const catalog = useData(() => api<Template[]>('/api/templates'));
   const [creating, setCreating] = useState<Template>();
   const [remove, setRemove] = useState<Template>();
@@ -486,9 +491,9 @@ export function Templates() {
                       >
                         <iframe
                           title={item.name + ' preview'}
-                          src={
-                            '/api/templates/' + localPath(item.id) + '/preview'
-                          }
+                          src={apiUrl(
+                            '/api/templates/' + localPath(item.id) + '/preview',
+                          )}
                           sandbox=""
                           tabIndex={-1}
                           loading="lazy"

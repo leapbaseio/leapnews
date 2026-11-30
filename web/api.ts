@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { subjectFrom } from '../shared/email-design';
 import type {
   Block,
@@ -10,9 +11,10 @@ import {
   closeStudioReads,
   invalidateStudioRead,
   setStudioRead,
-  studioSnapshot,
+  updateStudioProfile,
   type StudioSettings,
 } from './studio-cache';
+import { useWorkspace, workspaceApiPath, workspaceRoute } from './workspace';
 
 export class ApiError extends Error {
   constructor(
@@ -24,13 +26,23 @@ export class ApiError extends Error {
   }
 }
 
-async function apiResponse(path: string, init?: RequestInit) {
+export const workspaceAccessEvent = 'studio-workspace-access';
+
+async function apiResponse(
+  path: string,
+  init?: RequestInit,
+  workspace?: string,
+) {
   const response = await fetch(path, init);
   if (response.ok) return response;
-  if (response.status === 401) {
-    closeStudioReads();
-    if (location.pathname === '/' || location.pathname.startsWith('/studio'))
-      location.replace('/sign-in');
+  if (!workspace || workspaceRoute(location.pathname)?.id === workspace) {
+    if (response.status === 401) {
+      closeStudioReads();
+      if (location.pathname === '/' || location.pathname.startsWith('/studio'))
+        location.replace('/sign-in');
+    }
+    if (response.status === 403 && workspace)
+      window.dispatchEvent(new Event(workspaceAccessEvent));
   }
   const data = (await response.json().catch(() => ({}))) as Record<
     string,
@@ -45,45 +57,14 @@ async function apiResponse(path: string, init?: RequestInit) {
   );
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await apiResponse(path, init);
-  const data =
-    response.status === 204 ? (undefined as T) : ((await response.json()) as T);
-  if (init?.method && init.method !== 'GET' && init.method !== 'HEAD') {
-    if (path === '/api/studio/sign-out') closeStudioReads();
-    if (path === '/api/settings')
-      setStudioRead('settings', data as StudioSettings);
-    if (path === '/api/studio/profile') {
-      const settings = studioSnapshot('settings').data;
-      const operator = data as StudioOperator;
-      if (settings?.operator?.email === operator.email)
-        setStudioRead('settings', { ...settings, operator });
-    }
-    if (
-      path === '/api/issues' ||
-      path.startsWith('/api/issues/') ||
-      path.endsWith('/inactivity')
-    ) {
-      invalidateStudioRead('campaigns');
-    }
-    if (path === '/api/audiences' || path.startsWith('/api/audiences/')) {
-      invalidateStudioRead('audiences');
-    }
-  }
-  return data;
+async function responseData<T>(response: Response): Promise<T> {
+  return response.status === 204
+    ? (undefined as T)
+    : ((await response.json()) as T);
 }
 
-export async function apiPage<T>(path: string) {
-  const response = await apiResponse(path);
-  const items = (await response.json()) as T[];
+function jsonRequest(method: string, body?: unknown): RequestInit {
   return {
-    items,
-    total: Number(response.headers.get('X-Total-Count') ?? items.length),
-  };
-}
-
-export function request<T>(path: string, method: string, body?: unknown) {
-  return api<T>(path, {
     method,
     ...(body === undefined
       ? {}
@@ -91,11 +72,75 @@ export function request<T>(path: string, method: string, body?: unknown) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         }),
-  });
+  };
 }
 
-export const getIssue = (id: string) =>
-  api<Issue>('/api/issues/' + encodeURIComponent(id));
+export async function globalApi<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const data = await responseData<T>(await apiResponse(path, init));
+  if (path === '/api/studio/sign-out') closeStudioReads();
+  if (path === '/api/studio/profile' && init?.method === 'PATCH')
+    updateStudioProfile(data as StudioOperator);
+  return data;
+}
+
+export function globalRequest<T>(path: string, method: string, body?: unknown) {
+  return globalApi<T>(path, jsonRequest(method, body));
+}
+
+function workspaceApi(workspace: string) {
+  const apiUrl = (path: string) => workspaceApiPath(workspace, path);
+
+  async function api<T>(path: string, init?: RequestInit): Promise<T> {
+    const data = await responseData<T>(
+      await apiResponse(apiUrl(path), init, workspace),
+    );
+    if (init?.method && init.method !== 'GET' && init.method !== 'HEAD') {
+      if (path === '/api/settings')
+        setStudioRead(workspace, 'settings', data as StudioSettings);
+      if (
+        path === '/api/issues' ||
+        path.startsWith('/api/issues/') ||
+        path.endsWith('/inactivity')
+      ) {
+        invalidateStudioRead(workspace, 'campaigns');
+      }
+      if (path === '/api/audiences' || path.startsWith('/api/audiences/')) {
+        invalidateStudioRead(workspace, 'audiences');
+      }
+    }
+    return data;
+  }
+
+  async function apiPage<T>(path: string) {
+    const response = await apiResponse(apiUrl(path), undefined, workspace);
+    const items = (await response.json()) as T[];
+    return {
+      items,
+      total: Number(response.headers.get('X-Total-Count') ?? items.length),
+    };
+  }
+
+  function request<T>(path: string, method: string, body?: unknown) {
+    return api<T>(path, jsonRequest(method, body));
+  }
+
+  return {
+    api,
+    apiPage,
+    apiUrl,
+    request,
+    getIssue: (id: string) => api<Issue>('/api/issues/' + localPath(id)),
+  };
+}
+
+export function useWorkspaceApi() {
+  const { id } = useWorkspace();
+  return useMemo(() => workspaceApi(id), [id]);
+}
+
 export const localPath = (id: string) => encodeURIComponent(id);
 export const message = (error: unknown) =>
   error instanceof Error

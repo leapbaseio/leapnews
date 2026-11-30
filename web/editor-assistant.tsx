@@ -2,7 +2,7 @@ import { Select, Option } from './select';
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { GitHubSource, Issue, Settings } from '../shared/model';
-import { api, localPath, request } from './api';
+import { localPath, useWorkspaceApi } from './api';
 import {
   Button,
   Feedback,
@@ -50,6 +50,7 @@ export function Assistant({
   onUndo: () => void;
   undoable: boolean;
 }) {
+  const { api, request } = useWorkspaceApi();
   const history = useData(
     () => api<Reply[]>('/api/issues/' + localPath(issue.id) + '/assistant'),
     issue.id,
