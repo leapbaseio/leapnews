@@ -1,4 +1,6 @@
 import { welcomeSeries } from '../../shared/welcome-series';
+import { HTTPException } from 'hono/http-exception';
+import { requireSendingSetup } from './broadcast';
 import type { Flow, Issue } from '../../shared/model';
 import {
   createIssue,
@@ -124,9 +126,18 @@ async function serializeFlow(db: D1Database, row: FlowRow) {
   };
 }
 
-export async function getFlow(db: D1Database, id: string) {
+type EmailChecks = Map<
+  string,
+  { emailSubject: string; emailProblem: string | null }
+>;
+
+export async function getFlow(
+  db: D1Database,
+  id: string,
+  checks?: EmailChecks,
+) {
   const flow = await serializeFlow(db, await flowRow(db, id));
-  const emails = await inspectFlowEmails(db, id);
+  const emails = checks ?? (await inspectFlowEmails(db, id));
   return {
     ...flow,
     steps: flow.steps.map((step) =>
@@ -260,39 +271,35 @@ function validateSteps(value: unknown, base: Step[]) {
   return steps;
 }
 
-async function inspectFlowEmails(db: D1Database, flowId: string) {
-  const [issues, settings] = await Promise.all([
-    db
-      .prepare('SELECT id, subject, content FROM issues WHERE flow_id=?')
-      .bind(flowId)
-      .all<{ id: string; subject: string; content: string }>(),
-    getSettings(db),
-  ]);
-  const sender = senderReadiness(settings);
-  return new Map(
-    issues.results.map((issue) => {
-      let emailProblem: string | null = null;
-      if (!issue.subject.trim() || issue.subject === 'Untitled issue')
-        emailProblem = 'Add a subject to this email.';
-      else if (!maySend({ content: JSON.parse(issue.content) }))
-        emailProblem = 'Add content to this email.';
-      else if (sender.status !== 'ready') emailProblem = sender.detail;
-      return [issue.id, { emailSubject: issue.subject, emailProblem }] as const;
-    }),
-  );
+function contentProblem(issue: Pick<Issue, 'subject' | 'content'>) {
+  if (!issue.subject.trim() || issue.subject.trim() === 'Untitled issue')
+    return 'Add a subject to this email.';
+  return maySend(issue) ? null : 'Add content to this email.';
 }
 
-async function validateReady(db: D1Database, steps: Step[], flowId: string) {
-  const ready = steps.filter((step) => step.kind === 'email' && step.ready);
-  if (ready.length) {
-    const emails = await inspectFlowEmails(db, flowId);
-    for (const step of ready) {
-      const email = emails.get(step.issueId ?? '');
-      if (!email) throw conflict('The linked email is missing.');
-      if (email.emailProblem) throw conflict(email.emailProblem);
+async function inspectFlowEmails(
+  db: D1Database,
+  flowId: string,
+): Promise<EmailChecks> {
+  const issues = await db
+    .prepare('SELECT id, subject, content FROM issues WHERE flow_id=?')
+    .bind(flowId)
+    .all<{ id: string; subject: string; content: string }>();
+  const emails: EmailChecks = new Map();
+  for (const { id, subject, content } of issues.results)
+    emails.set(id, {
+      emailSubject: subject,
+      emailProblem: contentProblem({ subject, content: JSON.parse(content) }),
+    });
+  if (Array.from(emails.values()).some((email) => !email.emailProblem)) {
+    try {
+      await requireSendingSetup(db);
+    } catch (error) {
+      if (!(error instanceof HTTPException)) throw error;
+      for (const email of emails.values()) email.emailProblem ??= error.message;
     }
   }
-  return ready.length;
+  return emails;
 }
 
 async function saveFlow(
@@ -304,6 +311,7 @@ async function saveFlow(
     status: Flow['status'];
     steps: Step[];
   },
+  checks?: EmailChecks,
 ) {
   const now = await clock(db);
   const token = uid();
@@ -515,7 +523,7 @@ async function saveFlow(
     throw conflict(
       'This flow changed, or enrollment locked its audience. Reload and try again.',
     );
-  return await getFlow(db, current.id);
+  return await getFlow(db, current.id, checks);
 }
 
 export async function updateFlow(db: D1Database, id: string, patch: FlowPatch) {
@@ -555,20 +563,33 @@ export async function updateFlow(db: D1Database, id: string, patch: FlowPatch) {
   const original = stepsOf(current);
   const steps =
     patch.steps === undefined ? original : validateSteps(patch.steps, original);
-  const newlyReady = steps.filter(
+  const activating = current.status !== 'live' && status === 'live';
+  const toValidate = steps.filter(
     (step) =>
+      step.kind === 'email' &&
       step.ready &&
-      !original.some((before) => before.id === step.id && before.ready),
+      (activating ||
+        !original.some((before) => before.id === step.id && before.ready)),
   );
-  if (current.status !== 'live' && status === 'live') {
-    if (!(await validateReady(db, steps, id)))
-      throw conflict(
-        'Enable at least one ready email before activating the flow.',
-      );
-  } else if (newlyReady.length) {
-    await validateReady(db, newlyReady, id);
+  if (activating && !toValidate.length)
+    throw conflict(
+      'Enable at least one ready email before activating the flow.',
+    );
+  let checks: EmailChecks | undefined;
+  if (toValidate.length) {
+    checks = await inspectFlowEmails(db, id);
+    for (const step of toValidate) {
+      const email = checks.get(step.issueId ?? '');
+      if (!email) throw conflict('The linked email is missing.');
+      if (email.emailProblem) throw conflict(email.emailProblem);
+    }
   }
-  return await saveFlow(db, current, { name, audienceId, status, steps });
+  return await saveFlow(
+    db,
+    current,
+    { name, audienceId, status, steps },
+    checks,
+  );
 }
 
 export async function insertStep(
@@ -918,12 +939,15 @@ export async function runFlow(db: D1Database, job: Job, now: string) {
     next.ready && next.issueId ? await getIssue(db, next.issueId) : null;
   const settings = issue ? await getSettings(db) : null;
   const sender = settings ? senderReadiness(settings) : null;
+  const problem = issue
+    ? contentProblem(issue)
+    : 'The linked email is missing.';
   if (
     !issue ||
     !settings ||
     !sender?.sender ||
     !['ready', 'unavailable'].includes(sender.status) ||
-    !maySend(issue)
+    problem
   ) {
     await advance(
       db,
@@ -937,7 +961,7 @@ export async function runFlow(db: D1Database, job: Job, now: string) {
         action: 'skipped',
         stepId: next.id,
         detail: next.ready
-          ? (sender?.detail ?? 'Email could not be prepared.')
+          ? (problem ?? sender?.detail ?? 'Email could not be prepared.')
           : 'The email was still a draft.',
       },
       true,

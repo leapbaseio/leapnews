@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Button as MenuButton } from 'react-aria-components/Button';
 import {
   MenuTrigger,
@@ -140,12 +140,20 @@ export function Automations() {
           </ul>
         )}
       </div>
-      {starting && <NewFlow onClose={() => setStarting(false)} />}
+      {starting && (
+        <NewFlow onClose={() => setStarting(false)} onCreated={flows.refresh} />
+      )}
     </div>
   );
 }
 
-function NewFlow({ onClose }: { onClose: () => void }) {
+function NewFlow({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+}) {
   const navigate = useWorkspaceNavigate();
   const { request } = useWorkspaceApi();
   const audiences = useStudioData('audiences');
@@ -157,7 +165,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
   const selected =
     lists.find(
       (a) => a.id === (audience || settings.data?.defaultAudienceId),
-    ) ?? lists[0];
+    ) ?? (settings.data ? lists[0] : undefined);
   return (
     <Modal
       title="New automation"
@@ -175,14 +183,14 @@ function NewFlow({ onClose }: { onClose: () => void }) {
               audienceId: selected.id,
               name: starter === 'welcome' ? 'Welcome series' : 'New automation',
             });
-            onClose();
+            onCreated();
             navigate(flowPath(flow.id));
           });
         }}
       >
         <div className="automation-library-grid">
           <div className="stack">
-            <fieldset className="automation-start">
+            <fieldset className="automation-start" disabled={action.busy}>
               <legend className="sr-only">Starting point</legend>
               {(['welcome', 'blank'] as const).map((kind) => (
                 <label key={kind} className={starter === kind ? 'chosen' : ''}>
@@ -209,7 +217,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
               label="Who enters"
               value={selected?.id ?? ''}
               onChange={setAudience}
-              disabled={!lists.length}
+              disabled={action.busy || !lists.length}
               hint="Readers enter when they confirm their subscription."
             >
               {lists.map((a) => (
@@ -220,6 +228,9 @@ function NewFlow({ onClose }: { onClose: () => void }) {
             </Select>
             {audiences.error && (
               <LoadError error={audiences.error} retry={audiences.refresh} />
+            )}
+            {settings.error && !settings.data && (
+              <LoadError error={settings.error} retry={settings.refresh} />
             )}
           </div>
           <div className="automation-preview" aria-label="Sequence preview">
@@ -253,7 +264,7 @@ function NewFlow({ onClose }: { onClose: () => void }) {
         </div>
         <Feedback error={action.error} />
         <div className="automation-footer">
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{action.busy ? 'Close' : 'Cancel'}</Button>
           <Button
             variant="primary"
             type="submit"
@@ -368,6 +379,11 @@ export function FlowEditor({ id }: { id: string }) {
   const { api, request } = useWorkspaceApi();
   const address = pathFor(id);
   const result = useData(() => api<StudioFlow>(address), id);
+  const { refresh } = result;
+  useEffect(() => {
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
   const flow = result.data;
   const audiences = useStudioData('audiences');
   const action = useAction();
@@ -397,7 +413,7 @@ export function FlowEditor({ id }: { id: string }) {
         ...body,
         revision: flow?.revision,
       });
-      result.setData(changed);
+      result.replaceData(changed);
       return changed;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) result.refresh();
@@ -408,7 +424,8 @@ export function FlowEditor({ id }: { id: string }) {
   const update = (body: object) => action.run(() => patch(body));
   const steps = flow.steps;
   function add(afterId: string | null) {
-    if (frozen) return null;
+    if (frozen)
+      return <div className="automation-connector" aria-hidden="true" />;
     const insert = (kind: string) =>
       void action.run(() =>
         write(address + '/steps', 'POST', { afterId, kind }),
@@ -456,10 +473,10 @@ export function FlowEditor({ id }: { id: string }) {
       </ActionMenu>
     );
   }
-  const rename = () => {
+  const rename = async () => {
     const next = name?.trim();
-    setName(null);
-    if (next && next !== flow.name) void update({ name: next });
+    if (!next || next === flow.name || (await update({ name: next })))
+      setName(null);
   };
   let elapsed = 0;
   return (
@@ -480,6 +497,7 @@ export function FlowEditor({ id }: { id: string }) {
           <input
             className="automation-name"
             autoFocus
+            readOnly={action.busy}
             aria-label="Automation name"
             maxLength={100}
             value={name}
@@ -516,7 +534,12 @@ export function FlowEditor({ id }: { id: string }) {
             </Button>
           )}
           <ActionMenu label="More" disabled={action.busy}>
-            <MenuItem onAction={() => setActivity(true)}>
+            <MenuItem
+              onAction={() => {
+                refresh();
+                setActivity(true);
+              }}
+            >
               Enrollment activity
             </MenuItem>
             <MenuItem onAction={result.refresh}>Refresh</MenuItem>
@@ -538,7 +561,13 @@ export function FlowEditor({ id }: { id: string }) {
             scheduled time.
           </p>
         )}
-        {block && !frozen && <p className="automation-notice">{block}</p>}
+        {block && !frozen && (
+          <p className="automation-notice">
+            {flow.status === 'live'
+              ? 'This automation is live with no enabled emails.'
+              : block}
+          </p>
+        )}
         <article className="automation-card">
           <span className="automation-symbol">
             <Zap size={17} />
@@ -611,20 +640,21 @@ export function FlowEditor({ id }: { id: string }) {
                       </div>
                       <small
                         className={
-                          step.ready
-                            ? step.emailProblem
-                              ? 'automation-problem'
-                              : 'automation-ready'
-                            : ''
+                          step.emailProblem
+                            ? 'automation-problem'
+                            : step.ready
+                              ? 'automation-ready'
+                              : ''
                         }
                       >
-                        {!step.ready
-                          ? 'Skipped until you set it live.'
-                          : step.emailProblem || (
-                              <>
-                                <Check size={13} /> Ready to send
-                              </>
-                            )}
+                        {step.emailProblem ||
+                          (!step.ready ? (
+                            'Skipped until you set it live.'
+                          ) : (
+                            <>
+                              <Check size={13} /> Ready to send
+                            </>
+                          ))}
                       </small>
                       {(!!step.sent || !!step.waiting || !!step.skipped) && (
                         <small>
@@ -647,7 +677,7 @@ export function FlowEditor({ id }: { id: string }) {
                         {!frozen && !step.ready && (
                           <Button
                             variant="primary"
-                            disabled={action.busy}
+                            disabled={action.busy || !!step.emailProblem}
                             onClick={() => toggle(step)}
                           >
                             Set live

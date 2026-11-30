@@ -1,4 +1,10 @@
-import { createContext, useContext, useLayoutEffect } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Link, useWorkspaceNavigate } from './ui';
 
@@ -36,6 +42,14 @@ export function Breadcrumbs({
   beforeLeave?: PageDetail['beforeLeave'];
 }) {
   const navigate = useWorkspaceNavigate();
+  const navigation = useRef(0);
+  useEffect(() => {
+    const invalidate = () => {
+      navigation.current++;
+    };
+    window.addEventListener('popstate', invalidate);
+    return () => window.removeEventListener('popstate', invalidate);
+  }, []);
   return (
     <nav className="breadcrumbs" aria-label="Breadcrumb">
       <ol>
@@ -57,10 +71,10 @@ export function Breadcrumbs({
                   )
                     return;
                   event.preventDefault();
-                  const origin = window.location.href;
+                  const intent = ++navigation.current;
                   void beforeLeave()
                     .then(() => {
-                      if (window.location.href === origin) navigate(href);
+                      if (intent === navigation.current) navigate(href);
                     })
                     .catch(() => undefined);
                 }}

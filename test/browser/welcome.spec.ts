@@ -19,6 +19,67 @@ import {
   widgetHost,
 } from './support';
 
+test('waits for the default audience and shows a committed creation after its dialog closes', async ({
+  page,
+  request,
+}) => {
+  const audience = await (
+    await request.post('/api/w/default/audiences', {
+      data: { name: 'Preferred ' + runId },
+    })
+  ).json();
+  const settings = Promise.withResolvers<void>();
+  const created = Promise.withResolvers<string>();
+  const finish = Promise.withResolvers<void>();
+  await page.route('**/api/w/default/settings', async (route) => {
+    const response = await route.fetch();
+    await settings.promise;
+    await route.fulfill({
+      json: { ...(await response.json()), defaultAudienceId: audience.id },
+    });
+  });
+  await page.route('**/api/w/default/flows', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    created.resolve((await response.json()).id);
+    await finish.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.goto('/studio/w/default/automations');
+    await page
+      .getByRole('button', { name: 'New automation', exact: true })
+      .first()
+      .click();
+    const dialog = modal(page, 'New automation');
+    const submit = dialog.getByRole('button', { name: 'Create automation' });
+    await expect(
+      dialog.getByRole('button', { name: /Who enters/ }),
+    ).toBeEnabled();
+    await expect(submit).toBeDisabled();
+    settings.resolve();
+    await expect(
+      dialog.getByText('When someone subscribes to ' + audience.name),
+    ).toBeVisible();
+    await submit.click();
+    const id = await created.promise;
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'New automation', exact: true })
+      .first()
+      .click();
+    finish.resolve();
+    const row = page.locator('.automation-list-row[href$="/' + id + '"]');
+    await expect(row).toHaveCount(1);
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(row).toContainText(audience.name);
+  } finally {
+    settings.resolve();
+    finish.resolve();
+  }
+});
+
 test('confirms from an embedded signup, runs welcome waits and honors a queued unsubscribe', async ({
   page,
   context,
@@ -53,8 +114,38 @@ test('confirms from an embedded signup, runs welcome waits and honors a queued u
   await page
     .getByRole('button', { name: 'Welcome series', exact: true })
     .click();
+  const flowApi = '/api/w/default/flows/' + identifier(page);
+  const snapshot = Promise.withResolvers<void>();
+  const releaseRead = Promise.withResolvers<void>();
+  let rejectRename = true;
+  await page.route('**' + flowApi, async (route) => {
+    if (route.request().method() === 'GET') {
+      const response = await route.fetch();
+      snapshot.resolve();
+      await releaseRead.promise;
+      await route.fulfill({ response });
+    } else if (rejectRename) {
+      rejectRename = false;
+      await route.fulfill({
+        status: 503,
+        json: { error: 'Rename temporarily unavailable.' },
+      });
+    } else await route.continue();
+  });
   await page.getByLabel('Automation name').fill(flowName);
   await page.getByLabel('Automation name').press('Enter');
+  await expect(page.getByText('Rename temporarily unavailable.')).toBeVisible();
+  await expect(page.getByLabel('Automation name')).toHaveValue(flowName);
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await snapshot.promise;
+    await page.getByLabel('Automation name').press('Enter');
+    await expect(page.getByRole('heading', { name: flowName })).toBeVisible();
+  } finally {
+    releaseRead.resolve();
+  }
+  await page.waitForLoadState('networkidle');
+  await page.unroute('**' + flowApi);
   await expect(page.getByRole('heading', { name: flowName })).toBeVisible();
   const flowUrl = page.url();
   const flowId = identifier(page);
@@ -320,9 +411,17 @@ test('starts a blank automation and only requires explicit opt-in for email adde
     page.getByRole('button', { name: 'Pause', exact: true }),
   ).toBeVisible();
   await insertEmail();
-  await expect(
-    page.getByRole('button', { name: 'Set live', exact: true }),
-  ).toBeVisible();
+  const setLive = page.getByRole('button', { name: 'Set live', exact: true });
+  await expect(setLive).toBeDisabled();
+  await expect(page.getByText('Add a subject to this email.')).toBeVisible();
+  const edit = page.getByRole('link', { name: 'Edit email' }).last();
+  const otherTab = await page.context().newPage();
+  await otherTab.goto((await edit.getAttribute('href'))!);
+  await otherTab.getByLabel('Message heading').fill('A new live step');
+  await saveIssue(otherTab);
+  await otherTab.close();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(setLive).toBeEnabled();
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await modal(page, 'Archive this automation?')

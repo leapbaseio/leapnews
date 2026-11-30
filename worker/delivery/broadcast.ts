@@ -97,18 +97,22 @@ async function senderFor(db: D1Database, from?: string) {
   } as const;
 }
 
+export async function requireSendingSetup(db: D1Database, from?: string) {
+  await requireWebhook(db);
+  const sender = await senderFor(db, from);
+  if (sender.status === 'unavailable') throw unavailable(sender.detail);
+  if (sender.status !== 'ready' || !sender.sender)
+    throw conflict(sender.detail);
+  return { settings: sender.settings, sender: sender.sender };
+}
+
 export async function sendingSnapshot(
   db: D1Database,
   issue: Issue,
   origin: string,
   from?: string,
 ): Promise<Snapshot> {
-  await requireWebhook(db);
-  const sender = await senderFor(db, from);
-  if (sender.status === 'unavailable') throw unavailable(sender.detail);
-  if (sender.status !== 'ready' || !sender.sender)
-    throw conflict(sender.detail);
-  return { issue, origin, settings: sender.settings, sender: sender.sender };
+  return { issue, origin, ...(await requireSendingSetup(db, from)) };
 }
 
 export async function preflight(

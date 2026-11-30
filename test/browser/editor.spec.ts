@@ -54,6 +54,45 @@ test('stays in the editor when a breadcrumb cannot save, then returns to the par
   expect((await readApi<Issue>(page.request, apiPath)).subject).toBe(subject);
 });
 
+test('an old breadcrumb click cannot redirect after leaving and reopening the same editor', async ({
+  page,
+}) => {
+  await page.goto('/studio/w/default/mail');
+  const id = await createIssue(page);
+  const url = page.url();
+  const started = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const apiPath = '/api/w/default/issues/' + id;
+  await page.route('**' + apiPath, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      started.resolve();
+      await hold.promise;
+    }
+    await route.continue();
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(apiPath) &&
+      response.request().method() === 'PATCH',
+  );
+  try {
+    await page.getByLabel('Message heading').fill('Waiting to leave');
+    await page
+      .getByRole('navigation', { name: 'Breadcrumb' })
+      .getByRole('link', { name: 'Campaigns' })
+      .click();
+    await started.promise;
+    await openSection(page, 'Templates');
+    await page.goBack();
+    await expect(page.getByLabel('Message heading')).toBeVisible();
+  } finally {
+    hold.resolve();
+  }
+  await (await saved).finished();
+  await page.waitForLoadState('networkidle');
+  await expect(page).toHaveURL(url);
+});
+
 test('authors, saves, previews and reuses an issue through the studio', async ({
   page,
   request,
