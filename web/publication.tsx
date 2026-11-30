@@ -367,7 +367,7 @@ export function Mail({ search }: { search: string }) {
                   </td>
                   <td>{dateLabel(item.updatedAt)}</td>
                   <td>
-                    <div className="row-actions">
+                    <div className="row-actions campaign-actions">
                       {['sending', 'sent', 'failed'].includes(item.status) && (
                         <Link
                           className="text-link"

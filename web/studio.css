@@ -307,6 +307,11 @@ svg {
 .actions {
   justify-content: flex-end;
 }
+.campaign-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
 .row-icon {
   display: grid;
   min-width: 34px;
