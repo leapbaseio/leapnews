@@ -416,8 +416,9 @@ function SaveTemplate({
   const action = useAction();
   const { request } = useWorkspaceApi();
   const [name, setName] = useState(issue.subject.slice(0, 90));
+  const nameInput = useRef<HTMLInputElement>(null);
   return (
-    <Modal title="Save as template" onClose={onClose}>
+    <Modal title="Save as template" onClose={onClose} initialFocus={nameInput}>
       <form
         className="stack"
         onSubmit={(event) => {
@@ -435,6 +436,7 @@ function SaveTemplate({
       >
         <Field label="Template name">
           <input
+            ref={nameInput}
             required
             maxLength={90}
             value={name}

@@ -241,8 +241,10 @@ test('authors, saves, previews and reuses an issue through the studio', async ({
   const template = 'Press proof ' + runId;
   await page.getByRole('button', { name: 'Save as template' }).click();
   const saveTemplate = modal(page, 'Save as template');
-  await saveTemplate.getByLabel('Template name').fill(template);
-  await saveTemplate.getByRole('button', { name: 'Save template' }).click();
+  const templateName = saveTemplate.getByLabel('Template name');
+  await expect(templateName).toBeFocused();
+  await templateName.fill(template);
+  await templateName.press('Enter');
   await expect(
     page.getByText('Template “' + template + '” saved.'),
   ).toBeVisible();
