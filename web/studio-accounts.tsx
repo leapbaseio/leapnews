@@ -240,6 +240,13 @@ export function StudioProfile({
   };
   return (
     <SettingsSection title="Your profile">
+      <div className="settings-account-access">
+        <dl className="field settings-account-email">
+          <dt>Sign-in email</dt>
+          <dd>{operator.email}</dd>
+        </dl>
+        <PasskeySettings />
+      </div>
       <form
         className="settings-account-profile"
         aria-label="Account settings"
@@ -267,10 +274,6 @@ export function StudioProfile({
       >
         <fieldset className="plain-fieldset" disabled={job.busy}>
           <div className="settings-edit stack">
-            <dl className="field settings-account-email">
-              <dt>Sign-in email</dt>
-              <dd>{operator.email}</dd>
-            </dl>
             <div
               className="field settings-profile-photo"
               role="group"
@@ -384,7 +387,6 @@ export function StudioProfile({
           />
         </fieldset>
       </form>
-      <PasskeySettings />
     </SettingsSection>
   );
 }

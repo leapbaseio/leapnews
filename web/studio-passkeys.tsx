@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { KeyRound, Plus } from 'lucide-react';
 import {
   browserSupportsWebAuthn,
   startAuthentication,
@@ -6,13 +7,14 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { globalApi, globalRequest } from './api';
+import { dateLabel, globalApi, globalRequest } from './api';
 import {
   Button,
   Confirm,
   Feedback,
   Field,
   LoadError,
+  Modal,
   Pending,
   StudioWordmark,
   useAction,
@@ -194,36 +196,60 @@ export function StudioSignIn() {
   );
 }
 
-type AccountPasskey = { id: string; name: string | null };
+type AccountPasskey = {
+  id: string;
+  name: string | null;
+  createdAt?: string | null;
+};
 export function PasskeySettings() {
   const keys = useData(() => globalApi<AccountPasskey[]>(endpoint));
   const job = useAction();
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
   const [remove, setRemove] = useState<AccountPasskey>();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const registered = keys.data ?? [];
   return (
-    <section
-      className="settings-account-workspaces stack"
-      aria-label="Passkeys"
-    >
-      <div className="settings-list-row">
+    <section className="settings-passkeys" aria-label="Passkeys">
+      <div className="settings-passkeys-head">
         <h3>Passkeys</h3>
-        {!adding && (
-          <Button disabled={job.busy} onClick={() => setAdding(true)}>
-            Add backup passkey
-          </Button>
-        )}
+        <Button
+          variant="quiet"
+          onClick={() => {
+            job.setError('');
+            job.setNote('');
+            setName('');
+            setAdding(true);
+          }}
+        >
+          <Plus size={14} aria-hidden="true" /> Add backup passkey
+        </Button>
       </div>
-      <Feedback note={job.note} error={job.error} />
+      {!adding && <Feedback note={job.note} />}
       {keys.error && <LoadError error={keys.error} retry={keys.refresh} />}
       {keys.loading && !keys.data && <Pending label="Loading passkeys…" />}
-      {keys.data && (
+      {registered.length > 0 && (
         <ul className="settings-members">
-          {keys.data.map((key) => (
-            <li className="settings-list-row" key={key.id}>
-              <span>{key.name || 'Passkey'}</span>
-              {(keys.data?.length ?? 0) > 1 && (
-                <Button variant="quiet" onClick={() => setRemove(key)}>
+          {registered.map((key) => (
+            <li className="settings-passkey-row" key={key.id}>
+              <KeyRound size={16} aria-hidden="true" />
+              <div className="settings-passkey-copy">
+                <span>{key.name || 'Passkey'}</span>
+                {key.createdAt && (
+                  <small className="muted">
+                    Added{' '}
+                    <time dateTime={key.createdAt}>
+                      {dateLabel(key.createdAt)}
+                    </time>
+                  </small>
+                )}
+              </div>
+              {registered.length > 1 && (
+                <Button
+                  variant="quiet"
+                  aria-label={'Remove ' + (key.name || 'passkey')}
+                  onClick={() => setRemove(key)}
+                >
                   Remove
                 </Button>
               )}
@@ -232,41 +258,51 @@ export function PasskeySettings() {
         </ul>
       )}
       {adding && (
-        <form
-          className="settings-edit stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void job.run(async () => {
-              await register(name.trim());
-              setAdding(false);
-              setName('');
-              keys.refresh();
-            }, 'Backup passkey added.');
+        <Modal
+          title="Add backup passkey"
+          initialFocus={nameInput}
+          onClose={() => {
+            if (!job.busy) setAdding(false);
           }}
         >
-          <Field label="Passkey name">
-            <input
-              autoFocus
-              required
-              maxLength={80}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. Backup security key"
-            />
-          </Field>
-          <div className="row-actions">
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!name.trim() || job.busy}
-            >
-              Create backup passkey
-            </Button>
-            <Button disabled={job.busy} onClick={() => setAdding(false)}>
-              Cancel
-            </Button>
-          </div>
-        </form>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void job.run(async () => {
+                await register(name.trim());
+                setAdding(false);
+                keys.refresh();
+              }, 'Backup passkey added.');
+            }}
+          >
+            <Field label="Passkey name">
+              <input
+                ref={nameInput}
+                required
+                maxLength={80}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. Backup security key"
+              />
+            </Field>
+            <Feedback error={job.error} />
+            <div className="actions">
+              <Button disabled={job.busy} onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!name.trim() || job.busy}
+              >
+                {job.busy
+                  ? 'Waiting for your device…'
+                  : 'Create backup passkey'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
       {remove && (
         <Confirm

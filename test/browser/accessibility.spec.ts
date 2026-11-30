@@ -181,7 +181,7 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const profileCard = page.getByRole('region', { name: 'Your profile' });
   const profile = profileCard.getByRole('form', { name: 'Account settings' });
-  const signIn = profile.locator('.settings-edit > :first-child');
+  const signIn = profileCard.locator('dl').filter({ hasText: 'Sign-in email' });
   await expect(
     signIn.getByText('Sign-in email', { exact: true }),
   ).toBeVisible();
@@ -214,6 +214,20 @@ test('keeps sidebar and appearance preferences and edits the signed-in profile',
   await profile
     .getByRole('textbox', { name: 'Display name' })
     .fill('Preview Editor');
+  const passkeys = profileCard.getByRole('region', { name: 'Passkeys' });
+  const addBackup = passkeys.getByRole('button', {
+    name: 'Add backup passkey',
+  });
+  await addBackup.click();
+  const dialog = page.getByRole('dialog', { name: 'Add backup passkey' });
+  await expect(
+    dialog.getByRole('textbox', { name: 'Passkey name' }),
+  ).toBeFocused();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(addBackup).toBeFocused();
+  await expect(
+    profile.getByRole('textbox', { name: 'Display name' }),
+  ).toHaveValue('Preview Editor');
   await submit.click();
   await expect(profile.getByText('Changes saved.')).toBeVisible();
   await expect(submit).toBeDisabled();
