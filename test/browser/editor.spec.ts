@@ -418,29 +418,23 @@ test('reconciles stale editor tabs and persists a source-grounded assistant revi
   await page.goBack();
   await expect(page).toHaveURL(editorUrl);
   await page.getByRole('button', { name: 'Assistant', exact: true }).click();
-  await page.getByLabel('Include recent commits', { exact: false }).check();
-  await chooseOption(page, 'Request type', 'Draft an issue');
+  await page.getByRole('button', { name: 'Add context' }).click();
+  await page.getByRole('menuitem', { name: 'Include recent commits' }).click();
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Draft an issue about activity in the configured repositories.');
-  await page.getByRole('button', { name: 'Ask assistant' }).click();
-  const proposal = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: 'Proposed changes' }) });
-  await proposal.getByText('Review suggestion').click();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const conversation = page.getByRole('log', { name: 'Conversation' });
+  await conversation.getByText('Sources', { exact: true }).last().click();
   await expect(
-    proposal.getByText(new RegExp(repository + '.*paper samples')),
+    conversation.getByText(new RegExp(repository + '.*paper samples')),
   ).toBeVisible();
   const previousTitle = 'Two editors at the press';
-  await expect(
-    page.getByRole('heading', { name: previousTitle, exact: true }),
-  ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Apply changes' }).click();
   const revised = 'Working notes from press ' + runId;
   await expect(
     page.getByRole('heading', { name: revised, exact: true }),
   ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Undo assistant change' }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: previousTitle, exact: true }),
   ).toBeVisible();

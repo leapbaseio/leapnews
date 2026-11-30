@@ -440,3 +440,115 @@ textarea.canvas-masthead::placeholder {
   border-radius: 100%;
   box-shadow: 0 0 0 1px #333;
 }
+.editor-chat {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--sheet);
+  height: 100%;
+}
+.editor-chat h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+  font-weight: 600;
+}
+.chat-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  scrollbar-width: thin;
+}
+.chat-empty {
+  padding: 35px 10px;
+  text-align: center;
+}
+.chat-empty h3 {
+  font-size: 14px;
+  font-weight: 550;
+  margin: 8px 0 5px;
+}
+.chat-empty p {
+  color: var(--muted);
+  margin: 0;
+}
+.chat-empty a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.chat-turn {
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+}
+.chat-turn p {
+  white-space: pre-wrap;
+  margin: 5px 0;
+}
+.chat-turn .chat-question {
+  margin: 0 0 10px 12%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--inset);
+}
+.chat-composer {
+  margin: 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 9px;
+  padding: 7px;
+  background: var(--control);
+}
+.chat-composer:focus-within {
+  border-color: var(--muted);
+}
+.chat-composer textarea {
+  resize: none;
+  width: 100%;
+  min-height: 50px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 3px;
+  color: var(--ink);
+  font: inherit;
+}
+.chat-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chat-buttons button[type='submit'] {
+  background: var(--ink);
+  color: var(--sheet);
+  border-radius: 6px;
+}
+.chat-context,
+.chat-menu [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+}
+.chat-context {
+  background: var(--inset);
+  border: 0;
+  color: var(--ink);
+  border-radius: 5px;
+  padding: 3px 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.chat-menu [role='menuitem'] {
+  padding: 8px 10px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.chat-menu [data-focused] {
+  background: var(--hover);
+}

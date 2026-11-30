@@ -1,384 +1,298 @@
-import { Select, Option } from './select';
-import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowUp, GitBranch, ImagePlus, Plus, Sparkles, X } from 'lucide-react';
+import {
+  Button as MenuButton,
+  Menu,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+} from 'react-aria-components';
 import type { GitHubSource, Issue, Settings } from '../shared/model';
 import { localPath, useWorkspaceApi } from './api';
 import {
-  Button,
   Feedback,
-  Field,
+  IconButton,
+  Link,
   LoadError,
-  Pending,
   useAction,
   useData,
 } from './ui';
 
-type Reply = {
-  id: string;
-  prompt: string;
-  reply: string;
-  sources: string[];
-  operation: string;
-  createdAt: string;
-};
-type Proposal = {
-  reply: string;
+type Turn = { id: string; prompt: string; reply: string; sources: string[] };
+type Response = Turn & { operation: string; issue: Issue };
+type Props = {
   issue: Issue;
-  sources: string[];
-  blockIds: string[];
-  operation: string;
+  settings: Settings;
+  readOnly: boolean;
+  targets: string[];
+  onRemoveTarget: (id: string) => void;
+  prepareIssue: () => Promise<Issue>;
+  onApply: (starting: Issue, proposal: Issue) => void;
 };
 
 export function Assistant({
   issue,
   settings,
-  prepareIssue,
-  blockId,
   readOnly,
-  onClearTarget,
+  targets,
+  onRemoveTarget,
+  prepareIssue,
   onApply,
-  onUndo,
-  undoable,
-}: {
-  issue: Issue;
-  settings: Settings;
-  prepareIssue: () => Promise<Issue>;
-  blockId?: string;
-  readOnly: boolean;
-  onClearTarget: () => void;
-  onApply: (starting: Issue, proposal: Issue) => void;
-  onUndo: () => void;
-  undoable: boolean;
-}) {
+}: Props) {
   const { api, request } = useWorkspaceApi();
   const history = useData(
-    () => api<Reply[]>('/api/issues/' + localPath(issue.id) + '/assistant'),
+    () => api<Turn[]>('/api/issues/' + localPath(issue.id) + '/assistant'),
     issue.id,
   );
-  const canUseGitHub =
-    settings.assistantProvider === 'openai' &&
-    !!settings.githubSourceRepo &&
-    settings.githubEnabled === true;
-  const githubSources = useData(
+  const hasSource = !!settings.githubSourceRepo && !!settings.githubEnabled;
+  const sources = useData(
     () =>
-      canUseGitHub ? api<GitHubSource[]>('/api/sources') : Promise.resolve([]),
-    String(canUseGitHub),
+      hasSource ? api<GitHubSource[]>('/api/sources') : Promise.resolve([]),
+    String(hasSource),
   );
-  const action = useAction();
+  const repo = sources.data?.find((source) => source.status === 'connected');
+  const [includeRepo, setIncludeRepo] = useState(false);
   const [prompt, setPrompt] = useState('');
-  const [mode, setMode] = useState('');
-  const [includeGitHub, setIncludeGitHub] = useState(false);
-  const [selection, setSelection] = useState<string[] | undefined>(() =>
-    blockId ? [blockId] : undefined,
-  );
-  const [file, setFile] = useState<File>();
-  const [uploaded, setUploaded] = useState<{ file: File; url: string }>();
-  const [insertImage, setInsertImage] = useState(false);
+  const [attachment, setAttachment] = useState<File>();
   const [alt, setAlt] = useState('');
-  const [candidate, setCandidate] = useState<{
-    starting: Issue;
-    proposal: Proposal;
-  }>();
-  const [applied, setApplied] = useState(false);
-  useEffect(() => {
-    if (blockId) setSelection([blockId]);
-  }, [blockId]);
-  const selected = selection?.filter((id) =>
-    issue.content.blocks.some((block) => block.id === id),
-  );
-  const chosen = new Set(selected);
-  const githubSource = canUseGitHub
-    ? githubSources.data?.find((source) => source.status === 'connected')
-    : undefined;
+  const uploaded = useRef<{ file: File; url: string } | null>(null);
+  const [lastTurn, setLastTurn] = useState<Turn>();
+  const entry = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  const action = useAction();
   const unavailable =
-    settings.assistantEnabled === false ||
-    settings.assistantAvailable === false;
-  const disabled = action.busy || readOnly || unavailable;
-  const answerOnly = candidate?.proposal.operation === 'answer';
-  const proposalBlocks = candidate?.proposal.issue.content.blocks.filter(
-    (block) =>
-      !candidate.proposal.blockIds.length ||
-      candidate.proposal.blockIds.includes(block.id) ||
-      !candidate.starting.content.blocks.some(
-        (original) => original.id === block.id,
-      ),
+    !settings.assistantProvider ||
+    !settings.assistantAvailable ||
+    settings.assistantEnabled === false;
+  const locked = unavailable || readOnly || action.busy;
+  const turns = history.data ?? [];
+  const transcriptTurns =
+    lastTurn && !turns.some((turn) => turn.id === lastTurn.id)
+      ? [...turns, lastTurn]
+      : turns;
+  const blocks = issue.content.blocks.filter((block) =>
+    targets.includes(block.id),
   );
+  useEffect(() => {
+    if (targets.length) entry.current?.focus();
+  }, [targets]);
+  useEffect(() => {
+    if (transcript.current)
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [transcriptTurns.length, action.busy]);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (locked || !prompt.trim()) return;
+    void action.run(async () => {
+      let image;
+      if (attachment) {
+        if (uploaded.current?.file !== attachment) {
+          const data = new FormData();
+          data.append('file', attachment);
+          const { url } = await api<{ url: string }>('/api/images', {
+            method: 'POST',
+            body: data,
+          });
+          uploaded.current = { file: attachment, url };
+        }
+        image = { url: uploaded.current.url, alt };
+      }
+      const starting = await prepareIssue();
+      const response = await request<Response>('/api/assistant', 'POST', {
+        issue: starting,
+        prompt: prompt.trim(),
+        blockIds: blocks.map((block) => block.id),
+        attachment: image,
+        sourceIds: includeRepo && repo ? [repo.id] : undefined,
+      });
+      if (response.operation !== 'answer') onApply(starting, response.issue);
+      setLastTurn(response);
+      setPrompt('');
+      setAttachment(undefined);
+      setAlt('');
+      uploaded.current = null;
+      history.refresh();
+      entry.current?.focus();
+    });
+  }
   return (
-    <div className="assistant-grid">
-      <section className="panel stack">
-        <div className="section-heading">
-          <div>
-            <h2>
-              <Sparkles size={18} aria-hidden="true" /> Editorial assistant
-            </h2>
-            <p>Draft, revise, or adjust issue design with OpenAI.</p>
-          </div>
-        </div>
-        {unavailable && (
-          <Feedback error="The assistant is unavailable. Check its connection in Settings." />
-        )}
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void action.run(async () => {
-              let attachment: { url: string; alt: string } | undefined;
-              if (file) {
-                let url = uploaded?.file === file ? uploaded.url : '';
-                if (!url) {
-                  const form = new FormData();
-                  form.append('file', file);
-                  ({ url } = await api<{ url: string }>('/api/images', {
-                    method: 'POST',
-                    body: form,
-                  }));
-                  setUploaded({ file, url });
-                }
-                attachment = { url, alt };
-              }
-              const starting = await prepareIssue();
-              const proposal = await request<Proposal>(
-                '/api/assistant',
-                'POST',
-                {
-                  issue: starting,
-                  prompt,
-                  mode: mode || undefined,
-                  blockIds: selected,
-                  sourceIds:
-                    githubSource && includeGitHub
-                      ? [githubSource.id]
-                      : undefined,
-                  attachment,
-                  insertImage: Boolean(attachment && insertImage),
-                },
-              );
-              setCandidate({ starting, proposal });
-              setApplied(false);
-              setPrompt('');
-              history.refresh();
-            });
-          }}
-        >
-          <Select label="Request type" value={mode} onChange={setMode}>
-            <Option value="">Choose from prompt</Option>
-            <Option value="draft">Draft an issue</Option>
-            <Option value="rewrite">Revise copy</Option>
-            <Option value="design">Adjust design</Option>
-            <Option value="subject">Suggest a subject</Option>
-            <Option value="preheader">Write preview text</Option>
-          </Select>
-          {issue.content.blocks.length > 0 && (
-            <fieldset className="plain-fieldset stack" disabled={disabled}>
-              <legend>Blocks to edit</legend>
-              {issue.content.blocks.map((block, index) => (
-                <label key={block.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={chosen.has(block.id)}
-                    onChange={(event) =>
-                      setSelection(
-                        event.target.checked
-                          ? [...chosen, block.id]
-                          : [...chosen].filter((id) => id !== block.id),
-                      )
-                    }
-                  />
-                  <span>
-                    Block {index + 1} · {block.kind}
-                    {block.text
-                      ? ' · ' + block.text.replace(/\s+/g, ' ').slice(0, 72)
-                      : ''}
-                  </span>
-                </label>
-              ))}
-              {chosen.size > 0 && (
-                <div>
-                  <Button
-                    variant="quiet"
-                    onClick={() => {
-                      setSelection([]);
-                      onClearTarget();
-                    }}
-                  >
-                    Clear block targets
-                  </Button>
-                </div>
-              )}
-            </fieldset>
-          )}
-          <Field
-            label="Prompt"
-            hint="Include any release notes or facts you want the assistant to use."
-          >
-            <textarea
-              required
-              rows={5}
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              placeholder="What would you like to change?"
-            />
-          </Field>
-          {canUseGitHub && githubSources.error && (
-            <LoadError
-              error={githubSources.error}
-              retry={githubSources.refresh}
-            />
-          )}
-          {githubSource && (
-            <div className="stack">
-              <label className="check">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={includeGitHub}
-                  disabled={disabled}
-                  onChange={(event) => setIncludeGitHub(event.target.checked)}
-                />
-                Include recent commits from {githubSource.repo} (
-                {githubSource.branch})
-              </label>
-              <p className="muted">
-                Share up to five commit subjects, dates and SHAs with OpenAI for
-                this proposal.
-              </p>
-            </div>
-          )}
-          <Field
-            label="Attach an image"
-            hint="Place the image in a proposal with your own alternative text."
-          >
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
-              disabled={disabled}
-              onChange={(event) => {
-                setFile(event.target.files?.[0]);
-                setUploaded(undefined);
-              }}
-            />
-          </Field>
-          {file && (
-            <>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={insertImage}
-                  disabled={disabled}
-                  onChange={(event) => setInsertImage(event.target.checked)}
-                />
-                Insert image in proposal
-              </label>
-              <Field label="Attachment alternative text">
-                <input
-                  value={alt}
-                  maxLength={400}
-                  disabled={disabled}
-                  onChange={(event) => setAlt(event.target.value)}
-                />
-              </Field>
-            </>
-          )}
-          <div>
-            <Button variant="primary" type="submit" disabled={disabled}>
-              <Sparkles size={16} aria-hidden="true" />
-              {action.busy ? 'Preparing a suggestion…' : 'Ask assistant'}
-            </Button>
-          </div>
-        </form>
-        <Feedback error={action.error} />
-        {candidate && (
-          <article className="proposal stack">
-            <h3>{answerOnly ? 'Assistant reply' : 'Proposed changes'}</h3>
-            <p>{candidate.proposal.reply}</p>
-            {!answerOnly && (
-              <details className="disclosure">
-                <summary>Review suggestion</summary>
-                <div className="stack">
-                  <p>
-                    <strong>{candidate.proposal.issue.subject}</strong>
-                  </p>
-                  {candidate.proposal.issue.preheader && (
-                    <p>{candidate.proposal.issue.preheader}</p>
-                  )}
-                  {proposalBlocks?.map((item) =>
-                    item.kind === 'image' && item.url ? (
-                      <p key={item.id}>
-                        <img src={item.url} alt={item.alt ?? ''} width={160} />
-                      </p>
-                    ) : (
-                      item.text && <p key={item.id}>{item.text}</p>
-                    ),
-                  )}
-                  {candidate.proposal.sources.length > 0 && (
-                    <ul>
-                      {candidate.proposal.sources.map((source) => (
-                        <li key={source}>{source}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </details>
-            )}
-            {applied ? (
-              <div className="row-actions">
-                <span>Applied to issue</span>
-                <Button
-                  onClick={() => {
-                    onUndo();
-                    setApplied(false);
-                  }}
-                  disabled={!undoable}
-                >
-                  Undo assistant change
-                </Button>
-              </div>
-            ) : (
-              <div className="actions">
-                <Button onClick={() => setCandidate(undefined)}>Dismiss</Button>
-                {!answerOnly && (
-                  <Button
-                    variant="primary"
-                    disabled={readOnly}
-                    onClick={() => {
-                      onApply(candidate.starting, candidate.proposal.issue);
-                      setApplied(true);
-                    }}
-                  >
-                    Apply changes
-                  </Button>
-                )}
-              </div>
-            )}
-          </article>
-        )}
-      </section>
-      <section className="panel stack">
-        <h2>Conversation</h2>
+    <section className="editor-chat" aria-label="Editorial assistant">
+      <h2>
+        <Sparkles size={16} aria-hidden="true" />
+        Assistant
+      </h2>
+      <div
+        className="chat-transcript"
+        ref={transcript}
+        role="log"
+        aria-label="Conversation"
+      >
         {history.error && (
           <LoadError error={history.error} retry={history.refresh} />
         )}
-        {history.loading && !history.data && (
-          <Pending label="Loading conversation…" />
+        {!history.loading && !history.error && !transcriptTurns.length && (
+          <div className="chat-empty">
+            <Sparkles size={21} />
+            <h3>Write with the assistant</h3>
+            {unavailable && (
+              <p>
+                <Link href="/studio/settings/integrations">Connect OpenAI</Link>{' '}
+                to chat.
+              </p>
+            )}
+          </div>
         )}
-        {history.data?.length === 0 && (
-          <p className="muted">
-            Requests and responses for this issue appear here.
-          </p>
+        {transcriptTurns.map((turn) => (
+          <div className="chat-turn" key={turn.id}>
+            <p className="chat-question">{turn.prompt}</p>
+            <p>{turn.reply}</p>
+            {turn.sources.length > 0 && (
+              <details>
+                <summary>Sources</summary>
+                {turn.sources.map((source) => (
+                  <p key={source}>{source}</p>
+                ))}
+              </details>
+            )}
+          </div>
+        ))}
+        {action.busy && <p role="status">Thinking…</p>}
+        <Feedback error={action.error} />
+      </div>
+      <form className="chat-composer" onSubmit={submit}>
+        {blocks.map((block) => (
+          <button
+            type="button"
+            className="chat-context"
+            key={block.id}
+            disabled={locked}
+            onClick={() => onRemoveTarget(block.id)}
+            aria-label={
+              'Remove block ' +
+              (issue.content.blocks.indexOf(block) + 1) +
+              ' from context'
+            }
+          >
+            Block {issue.content.blocks.indexOf(block) + 1}
+            <X size={12} />
+          </button>
+        ))}
+        {includeRepo && repo && (
+          <button
+            type="button"
+            className="chat-context"
+            disabled={locked}
+            onClick={() => setIncludeRepo(false)}
+          >
+            {repo.repo}
+            <X size={12} />
+          </button>
         )}
-        <ol className="assistant-history">
-          {history.data?.map((turn) => (
-            <li key={turn.id}>
-              <strong>{turn.prompt}</strong>
-              <p>{turn.reply}</p>
-              {turn.sources.length > 0 && (
-                <small>{turn.sources.join(' · ')}</small>
-              )}
-            </li>
-          ))}
-        </ol>
-      </section>
-    </div>
+        {attachment && (
+          <div className="chat-file">
+            <button
+              type="button"
+              className="chat-context"
+              disabled={locked}
+              onClick={() => {
+                setAttachment(undefined);
+                setAlt('');
+              }}
+            >
+              {attachment.name}
+              <X size={12} />
+            </button>
+            <input
+              aria-label="Attachment alternative text"
+              placeholder="Image description"
+              value={alt}
+              disabled={locked}
+              onChange={(e) => setAlt(e.target.value)}
+              maxLength={400}
+            />
+          </div>
+        )}
+        <textarea
+          ref={entry}
+          aria-label="Prompt"
+          rows={2}
+          value={prompt}
+          disabled={locked}
+          placeholder={
+            readOnly
+              ? 'Sending in progress'
+              : unavailable
+                ? 'Connect OpenAI to chat'
+                : 'Message the assistant…'
+          }
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
+        />
+        <div className="chat-buttons">
+          <MenuTrigger>
+            <MenuButton
+              className="icon-button"
+              isDisabled={locked}
+              aria-label="Add context"
+            >
+              <Plus size={16} />
+            </MenuButton>
+            <Popover
+              className="control-popover chat-menu"
+              placement="top start"
+            >
+              <Menu
+                aria-label="Add context"
+                onAction={(key) => {
+                  if (key === 'image') file.current?.click();
+                  else setIncludeRepo(true);
+                }}
+              >
+                <MenuItem id="image">
+                  <ImagePlus size={14} />
+                  Attach image
+                </MenuItem>
+                {repo && !includeRepo && (
+                  <MenuItem id="repo">
+                    <GitBranch size={14} />
+                    Include recent commits
+                  </MenuItem>
+                )}
+              </Menu>
+            </Popover>
+          </MenuTrigger>
+          <IconButton
+            label="Send message"
+            type="submit"
+            disabled={locked || !prompt.trim()}
+          >
+            <ArrowUp size={16} />
+          </IconButton>
+        </div>
+        <input
+          hidden
+          ref={file}
+          type="file"
+          aria-label="Attach an image"
+          accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+          onChange={(e) => {
+            setAttachment(e.target.files?.[0]);
+            setAlt('');
+            e.target.value = '';
+            entry.current?.focus();
+          }}
+        />
+      </form>
+    </section>
   );
 }

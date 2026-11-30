@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Issue } from '../../shared/model';
 import { connectedSettings, modal, readApi, saveIssue } from './support';
 
-test('targets several blocks from the inspector and applies an uploaded image proposal', async ({
+test('targets several blocks from the inspector and edits the draft from a chat with an attachment', async ({
   page,
   request,
 }) => {
@@ -36,25 +36,24 @@ test('targets several blocks from the inspector and applies an uploaded image pr
   await modal(page, 'Block details')
     .getByRole('button', { name: 'Ask assistant about block 1' })
     .click();
-  const scope = page.getByRole('group', { name: 'Blocks to edit' });
-  const block = (no: number) =>
-    scope.getByRole('checkbox', { name: new RegExp('Block ' + no + ' ·') });
-  await expect(block(1)).toBeChecked();
-  await block(2).check();
-  await expect(block(3)).not.toBeChecked();
+  await expect(
+    page.getByRole('button', { name: 'Remove block 1 from context' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Compose', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Details for markdown text block 2' })
+    .click();
+  await modal(page, 'Block details')
+    .getByRole('button', { name: 'Ask assistant about block 2' })
+    .click();
   await page
     .getByLabel('Prompt', { exact: true })
     .fill('Rewrite to "New wording."');
-  await page
-    .getByRole('button', { name: 'Ask assistant', exact: true })
-    .click();
-  const proposal = page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name: 'Proposed changes' }) });
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  const conversation = page.getByRole('log', { name: 'Conversation' });
   await expect(
-    proposal.getByText('Prepared a rewrite for 2 selected blocks.'),
+    conversation.getByText('Prepared a rewrite for 2 selected blocks.'),
   ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Apply changes' }).click();
   await saveIssue(page);
   const withCopy = await readApi<Issue>(
     request,
@@ -77,19 +76,13 @@ test('targets several blocks from the inspector and applies an uploaded image pr
   await page
     .getByLabel('Attachment alternative text', { exact: true })
     .fill('A blue ink sample');
-  await page.getByLabel('Insert image in proposal', { exact: true }).check();
-  await page.getByLabel('Prompt', { exact: true }).fill('Place the attachment');
   await page
-    .getByRole('button', { name: 'Ask assistant', exact: true })
-    .click();
+    .getByLabel('Prompt', { exact: true })
+    .fill('Insert the attached image');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(
-    proposal.getByText('Placed the attached image in the proposal.'),
+    conversation.getByText('Placed the attached image in the proposal.'),
   ).toBeVisible();
-  await proposal.getByText('Review suggestion', { exact: true }).click();
-  await expect(
-    proposal.getByRole('img', { name: 'A blue ink sample' }),
-  ).toBeVisible();
-  await proposal.getByRole('button', { name: 'Apply changes' }).click();
   await saveIssue(page);
   const saved = await readApi<Issue>(
     request,

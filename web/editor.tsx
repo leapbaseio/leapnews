@@ -62,7 +62,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
     window.matchMedia('(max-width: 760px)').matches ? 'mobile' : 'desktop',
   );
   const [dialog, setDialog] = useState<'preview' | 'send' | 'template'>();
-  const [blockId, setBlockId] = useState<string>();
+  const [targets, setTargets] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const route = issuePath(issue.id);
   const location = useRoute();
@@ -192,7 +192,6 @@ function IssueEditor({ seed }: { seed: Issue }) {
                 aria-pressed={activeScreen === section}
                 onClick={() => {
                   setScreen(section);
-                  if (section === 'assistant') setBlockId(undefined);
                 }}
               >
                 {section === 'assistant' && (
@@ -261,7 +260,7 @@ function IssueEditor({ seed }: { seed: Issue }) {
           onAssist={
             showAssistant
               ? (id) => {
-                  setBlockId(id);
+                  setTargets((ids) => (ids.includes(id) ? ids : [...ids, id]));
                   setScreen('assistant');
                 }
               : undefined
@@ -374,9 +373,11 @@ function IssueEditor({ seed }: { seed: Issue }) {
           issue={issue}
           settings={settings.data}
           prepareIssue={draft.flush}
-          blockId={blockId}
+          targets={targets}
           readOnly={readOnly}
-          onClearTarget={() => setBlockId(undefined)}
+          onRemoveTarget={(id) =>
+            setTargets((items) => items.filter((item) => item !== id))
+          }
           onApply={(starting, proposal) => {
             draft.change((current) => ({
               ...current,
@@ -384,8 +385,6 @@ function IssueEditor({ seed }: { seed: Issue }) {
             }));
             setNote('Assistant changes applied.');
           }}
-          onUndo={() => draft.restore('undo')}
-          undoable={draft.historyCount.undo > 0}
         />
       )}
       {dialog === 'preview' && (
